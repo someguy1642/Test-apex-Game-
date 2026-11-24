@@ -1,0 +1,256 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email == 'lukas.raganitsch@icloud.com';
+    }
+
+    function isValidCarId(carId) {
+      return carId is string &&
+        carId.size() <= 20 &&
+        carId in ['viper', 'interceptor', 'titan', 'phantom', 'volt', 'valkyrie'];
+    }
+
+    function isValidUpgrades(up) {
+      return up is map &&
+        up.keys().hasAll(['engine', 'turbo', 'handling', 'armor']) &&
+        up.keys().hasOnly(['engine', 'turbo', 'handling', 'armor']) &&
+        up.engine is int && up.engine >= 1 && up.engine <= 5 &&
+        up.turbo is int && up.turbo >= 1 && up.turbo <= 5 &&
+        up.handling is int && up.handling >= 1 && up.handling <= 5 &&
+        up.armor is int && up.armor >= 1 && up.armor <= 5;
+    }
+
+    function isValidDailyMissions(dm) {
+      return dm is map &&
+        dm.keys().hasAll(['dateKey', 'missions']) &&
+        dm.keys().hasOnly(['dateKey', 'missions']) &&
+        dm.dateKey is string &&
+        dm.dateKey.size() == 10 &&
+        dm.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        dm.missions is list &&
+        dm.missions.size() <= 5 &&
+        (dm.missions.size() == 0 || dataFirstIsMap(dm.missions));
+    }
+
+    function dataFirstIsMap(items) {
+      return items[0] is map;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data is map &&
+        data.keys().hasAll([
+          'uid',
+          'playerName',
+          'nameChosen',
+          'coins',
+          'carModel',
+          'paintColor',
+          'unlockedCars',
+          'upgrades',
+          'wins',
+          'racesPlayed',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'playerName',
+          'nameChosen',
+          'coins',
+          'carModel',
+          'paintColor',
+          'unlockedCars',
+          'upgrades',
+          'wins',
+          'racesPlayed',
+          'bestLapMs',
+          'infiniteCoins',
+          'dailyMissions',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.playerName is string &&
+        data.playerName.size() >= 1 &&
+        data.playerName.size() <= 14 &&
+        data.nameChosen is bool &&
+        data.coins is int &&
+        data.coins >= 0 &&
+        isValidCarId(data.carModel) &&
+        data.paintColor is string &&
+        data.paintColor.size() <= 16 &&
+        data.paintColor.matches('^#[0-9a-fA-F]{6}$') &&
+        data.unlockedCars is list &&
+        data.unlockedCars.size() >= 1 &&
+        data.unlockedCars.size() <= 6 &&
+        data.unlockedCars[0] is string &&
+        data.unlockedCars.hasOnly(['viper', 'interceptor', 'titan', 'phantom', 'volt', 'valkyrie']) &&
+        isValidUpgrades(data.upgrades) &&
+        data.wins is int &&
+        data.wins >= 0 &&
+        data.racesPlayed is int &&
+        data.racesPlayed >= 0 &&
+        (!('bestLapMs' in data) || data.bestLapMs == null || ((data.bestLapMs is int || data.bestLapMs is float) && data.bestLapMs >= 0)) &&
+        (!('infiniteCoins' in data) || data.infiniteCoins is bool) &&
+        (!('dailyMissions' in data) || isValidDailyMissions(data.dailyMissions)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data is map &&
+        data.keys().hasAll([
+          'uid',
+          'playerName',
+          'carModel',
+          'paintColor',
+          'bestLapMs',
+          'wins',
+          'racesPlayed',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'playerName',
+          'carModel',
+          'paintColor',
+          'bestLapMs',
+          'wins',
+          'racesPlayed',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.playerName is string &&
+        data.playerName.size() >= 1 &&
+        data.playerName.size() <= 14 &&
+        isValidCarId(data.carModel) &&
+        data.paintColor is string &&
+        data.paintColor.size() <= 16 &&
+        data.paintColor.matches('^#[0-9a-fA-F]{6}$') &&
+        (data.bestLapMs is int || data.bestLapMs is float) &&
+        data.bestLapMs > 0 &&
+        data.bestLapMs <= 3600000 &&
+        data.wins is int &&
+        data.wins >= 0 &&
+        data.racesPlayed is int &&
+        data.racesPlayed >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'playerName',
+              'nameChosen',
+              'coins',
+              'carModel',
+              'paintColor',
+              'unlockedCars',
+              'upgrades',
+              'wins',
+              'racesPlayed',
+              'bestLapMs',
+              'infiniteCoins',
+              'dailyMissions',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() &&
+        resource.data.bestLapMs > 0 &&
+        request.query.limit <= 10;
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidLeaderboardEntry(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidLeaderboardEntry(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'playerName',
+              'carModel',
+              'paintColor',
+              'bestLapMs',
+              'wins',
+              'racesPlayed',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+  }
+}

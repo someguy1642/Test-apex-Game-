@@ -1,0 +1,6 @@
+{
+  "name": "Apex Overdrive",
+  "description": "3D arcade combat racing game with Cannon-es physics, multiplayer synchronization, power-ups, road hazards, and a 3D upgrade garage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

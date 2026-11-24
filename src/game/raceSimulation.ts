@@ -1,0 +1,3507 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import * as CANNON from 'cannon-es';
+import type { Socket } from 'socket.io-client';
+import type {
+  CarModelId,
+  HudSnapshot,
+  LobbyPlayer,
+  PlayerProfile,
+  PodiumEntry,
+  PowerUpType,
+  RaceMissionStats,
+  RaceReplayData,
+  RacerNetState,
+  ReplayCameraAngle,
+  ReplayHudState,
+  ReplayKeyframe,
+  ReplayRacerMeta,
+  ReplayRacerSample,
+  TrollActionType,
+  TrollEventPayload,
+  UpgradeLevels,
+} from '../shared/types';
+import { computeCarStats, PODIUM_REWARDS, type ComputedCarStats } from './catalog';
+import { createProceduralTextures, type ProceduralTextureSet } from './materials';
+import { buildCarRig, type CarRig } from './carMesh';
+import { createTrackWorld, TRACK_HALF_WIDTH, TRACK_SAMPLES, TOTAL_CHECKPOINTS, type TrackWorld } from './track';
+import {
+  buildMilitaryJetRig,
+  createMilitaryBaseWorld,
+  MILITARY_BASE_BOUNDS,
+  MILITARY_CAR_SPAWN_POS,
+  MILITARY_JET_PARK_POS,
+  type MilitaryBaseWorld,
+  type MilitaryJetRig,
+} from './militaryBase';
+import { RaceEffectsManager, type MissileActor } from './effects';
+import { createConfiguredRenderer, scheduleSoftwareFrame } from './glUtils';
+import { soundFX } from './audio';
+
+export interface InputState {
+  forward: boolean;
+  backward: boolean;
+  left: boolean;
+  right: boolean;
+  drift: boolean;
+  jetClimb: boolean;
+  jetDive: boolean;
+  useItemPressed: boolean;
+  joystickActive: boolean;
+  joystickSteer: number; // -1 (right) .. +1 (left)
+  joystickThrottle: number; // -1 (brake/reverse) .. +1 (full gas)
+}
+
+interface RacerEntity {
+  id: string;
+  name: string;
+  isPlayer: boolean;
+  isBot: boolean;
+  isRemoteHuman: boolean;
+  carModel: CarModelId;
+  paintColor: string;
+  gridSlot: number;
+  stats: ComputedCarStats;
+  rig: CarRig;
+  body: CANNON.Body | null;
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  vel: THREE.Vector3;
+  targetRemotePos: THREE.Vector3;
+  targetRemoteQuat: THREE.Quaternion;
+  speed: number;
+  steerAngle: number;
+  nearestIdx: number;
+  lap: number;
+  checkpoint: number;
+  totalProgress: number;
+  lapStartTimeMs: number;
+  bestLapMs: number | null;
+  finished: boolean;
+  finishTimeMs: number | null;
+  activePowerUp: PowerUpType | null;
+  nitroTimer: number;
+  shieldTimer: number;
+  spinTimer: number;
+  empSlowTimer: number;
+  boostPadCooldown: number;
+  oilCooldown: number;
+  driftCharge: number;
+  isDrifting: boolean;
+  wasDrifting: boolean;
+  grounded: boolean;
+  suspensionBounce: number;
+  suspensionVel: number;
+  botLaneOffset: number;
+  botItemDelay: number;
+  skidAccum: number;
+  vehicleMode: 'car' | 'jet';
+  remoteJetRig: MilitaryJetRig | null;
+  reverseTimer: number;
+  freezeTimer: number;
+  sizeTimer: number;
+  targetScale: number;
+  currentScale: number;
+  hyperChaosTimer: number;
+}
+
+interface FloatingPopupInternal {
+  id: number;
+  text: string;
+  color: string;
+  worldPos: THREE.Vector3;
+  life: number;
+  maxLife: number;
+}
+
+const TOTAL_LAPS = 3;
+const POWERUP_POOL: PowerUpType[] = ['nitro', 'missile', 'shield', 'emp'];
+
+// Module-scope reusable math objects (zero GC in render loop)
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
+const _forward = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _up = new THREE.Vector3();
+const _q1 = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _m1 = new THREE.Matrix4();
+const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _projVec = new THREE.Vector3();
+
+export interface RaceEngineCallbacks {
+  onHudUpdate: (hud: HudSnapshot) => void;
+  onRaceFinished: (
+    standings: PodiumEntry[],
+    coinsEarned: number,
+    bestLapMs: number | null,
+    missionStats: RaceMissionStats,
+  ) => void;
+  onReplayUpdate?: (replayHud: ReplayHudState) => void;
+}
+
+export class RaceSimulationEngine {
+  private container: HTMLElement;
+  private isSoftwareGl: boolean;
+  private renderer: THREE.WebGLRenderer;
+  private cleanupGl: () => void;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private textures: ProceduralTextureSet;
+  private track: TrackWorld;
+  private militaryBase: MilitaryBaseWorld;
+  private effects: RaceEffectsManager;
+  private world: CANNON.World;
+
+  private clock = new THREE.Clock();
+  private elapsed = 0;
+  private frameId = 0;
+  private cancelPendingFrame: (() => void) | null = null;
+  private envTexture: THREE.Texture | null = null;
+  private disposed = false;
+
+  private mode: 'title' | 'racing' | 'paused' | 'finished' | 'replay' = 'title';
+  private pausedAtMs: number | null = null;
+  private titleCarKey = '';
+  private racers: RacerEntity[] = [];
+  private missiles: MissileActor[] = [];
+  private popups: FloatingPopupInternal[] = [];
+  private popupNextId = 1;
+
+  // Post-race replay recording & playback state
+  private replayFrames: ReplayKeyframe[] = [];
+  private replayRacersMeta: ReplayRacerMeta[] = [];
+  private replaySampleAccum = 0;
+  private lastFinishedReplay: RaceReplayData | null = null;
+  private replayRecorderFocusId = 'local-player';
+  private replayRecorderName = 'RACER';
+
+  private activeReplay: RaceReplayData | null = null;
+  private replayPlaying = false;
+  private replayTimeMs = 0;
+  private replaySpeed: 0.5 | 1 | 2 | 4 = 1;
+  private replayCameraAngle: ReplayCameraAngle = 'chase';
+  private replayFocusId = '';
+  private replayOrbitYaw = 0.65;
+  private replayCinematicPos = new THREE.Vector3();
+  private replayCinematicValid = false;
+  private replayHudAccum = 0;
+  private replayEntities: Map<
+    string,
+    {
+      meta: ReplayRacerMeta;
+      rig: CarRig;
+      jetRig: MilitaryJetRig | null;
+      pos: THREE.Vector3;
+      quat: THREE.Quaternion;
+      speed: number;
+      steerAngle: number;
+      lap: number;
+      prog: number;
+      nitro: boolean;
+      shield: boolean;
+      drifting: boolean;
+      spinning: boolean;
+      isJet: boolean;
+      scale: number;
+      skidAccum: number;
+    }
+  > = new Map();
+
+  private playerId = 'local-player';
+  private isHost = true;
+  private socket: Socket | null = null;
+  private raceStartTimeMs = 0;
+  private lastCountdownStep = 4;
+  private raceCoinsEarned = 0;
+  private combatHits = 0;
+  private powerUpsUsed = 0;
+  private driftBoosts = 0;
+  private boostPadsHit = 0;
+  private lapsCompleted = 0;
+  private bannerText: string | null = null;
+  private bannerTone: HudSnapshot['bannerTone'] = 'info';
+  private bannerTimer = 0;
+  private cameraShake = 0;
+  private hitstopTimer = 0;
+  private netSyncAccum = 0;
+  private hudAccum = 0;
+  private playerRpmRatio = 0.14;
+  private playerGear = 1;
+  private playerSmoothedSteer = 0;
+
+  // Secret Military Base & F-22 Fighter Jet state
+  private militaryMode: 'none' | 'base' | 'jet' = 'none';
+  private playerJetRig: MilitaryJetRig | null = null;
+  private jetPos = new THREE.Vector3();
+  private jetYaw = 0;
+  private jetPitch = 0;
+  private jetRoll = 0;
+  private jetSpeed = 64;
+  private rocketCooldown = 0;
+  private rocketWingSide = 1;
+  private moonGravity = false;
+  private isSpectating = false;
+  private spectatorOnly = false;
+  private spectateTargetId: string | null = null;
+  private spectateCamMode: 'chase' | 'heli' = 'chase';
+
+  private input: InputState = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    drift: false,
+    jetClimb: false,
+    jetDive: false,
+    useItemPressed: false,
+    joystickActive: false,
+    joystickSteer: 0,
+    joystickThrottle: 0,
+  };
+
+  private callbacks: RaceEngineCallbacks;
+  private titleCarRig: CarRig | null = null;
+
+  constructor(container: HTMLElement, callbacks: RaceEngineCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+    const glSetup = createConfiguredRenderer(container);
+    this.renderer = glSetup.renderer;
+    this.isSoftwareGl = glSetup.isSoftwareGl;
+    this.cleanupGl = glSetup.cleanup;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x131726);
+    this.scene.fog = new THREE.FogExp2(0x131726, 0.0021);
+
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environment = this.envTexture;
+      pmrem.dispose();
+    } catch {
+      this.envTexture = null;
+    }
+
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.4, 950);
+
+    // 3-point warm/cool outdoor studio rig
+    const hemi = new THREE.HemisphereLight(0x88b4ff, 0x4b261d, 0.72);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xffdfb8, 1.85);
+    sun.position.set(160, 210, 90);
+    sun.castShadow = !this.isSoftwareGl;
+    sun.shadow.mapSize.width = 1024;
+    sun.shadow.mapSize.height = 1024;
+    sun.shadow.camera.near = 20;
+    sun.shadow.camera.far = 520;
+    const d = 190;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.03;
+    this.scene.add(sun);
+
+    const rim = new THREE.DirectionalLight(0x38bdf8, 0.65);
+    rim.position.set(-140, 80, -120);
+    this.scene.add(rim);
+
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.textures = createProceduralTextures(maxAniso);
+    this.track = createTrackWorld(this.textures, this.isSoftwareGl);
+    this.scene.add(this.track.group);
+
+    this.militaryBase = createMilitaryBaseWorld(this.isSoftwareGl, maxAniso);
+    this.scene.add(this.militaryBase.group);
+
+    this.playerJetRig = buildMilitaryJetRig(this.isSoftwareGl, '#00f0ff');
+    this.playerJetRig.root.visible = false;
+    this.scene.add(this.playerJetRig.root);
+
+    this.effects = new RaceEffectsManager(this.scene);
+
+    this.world = new CANNON.World({
+      gravity: new CANNON.Vec3(0, -26, 0),
+    });
+    this.world.broadphase = new CANNON.SAPBroadphase(this.world);
+    this.world.defaultContactMaterial.restitution = 0.25;
+    this.world.defaultContactMaterial.friction = 0.05;
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    window.addEventListener('resize', this.handleResize);
+    this.startLoop();
+  }
+
+  public setTitleShowcase(profile: PlayerProfile): void {
+    const key = `${profile.carModel}:${profile.paintColor}:${profile.upgrades.engine}-${profile.upgrades.turbo}-${profile.upgrades.handling}-${profile.upgrades.armor}`;
+    if (this.mode === 'title' && this.titleCarRig && this.titleCarKey === key) {
+      return;
+    }
+
+    this.clearReplayEntities();
+    this.clearRaceEntities();
+    this.mode = 'title';
+    this.militaryMode = 'none';
+    if (this.playerJetRig) this.playerJetRig.root.visible = false;
+    this.militaryBase.setParkedJetVisible(true);
+    this.pausedAtMs = null;
+    soundFX.stopEngineLoop();
+
+    if (this.titleCarRig) {
+      this.scene.remove(this.titleCarRig.root);
+      this.titleCarRig.dispose();
+    }
+    this.titleCarKey = key;
+    this.titleCarRig = buildCarRig({
+      carModel: profile.carModel,
+      paintColor: profile.paintColor,
+      upgrades: profile.upgrades,
+      isSoftwareGl: this.isSoftwareGl,
+      contactShadowMap: this.textures.contactShadowMap,
+    });
+    const grid = this.track.getGridTransform(0);
+    this.titleCarRig.root.position.copy(grid.position);
+    this.titleCarRig.root.quaternion.copy(grid.quaternion);
+    this.scene.add(this.titleCarRig.root);
+  }
+
+  public startRace(options: {
+    roster: LobbyPlayer[];
+    localPlayerId: string;
+    isHost: boolean;
+    socket: Socket | null;
+    startTimeMs: number;
+    profile: PlayerProfile;
+    spectator?: boolean;
+  }): void {
+    this.clearReplayEntities();
+    this.clearRaceEntities();
+    if (this.titleCarRig) {
+      this.scene.remove(this.titleCarRig.root);
+      this.titleCarRig.dispose();
+      this.titleCarRig = null;
+    }
+
+    this.replayFrames = [];
+    this.replayRacersMeta = [];
+    this.replaySampleAccum = 0.05;
+    this.lastFinishedReplay = null;
+    this.replayRecorderFocusId = options.spectator
+      ? (options.roster[0]?.id ?? options.localPlayerId)
+      : options.localPlayerId;
+    this.replayRecorderName = options.profile.playerName;
+
+    this.mode = 'racing';
+    this.pausedAtMs = null;
+    this.playerId = options.localPlayerId;
+    this.isHost = options.isHost;
+    this.socket = options.socket;
+    this.raceStartTimeMs = options.startTimeMs;
+    this.lastCountdownStep = options.startTimeMs > Date.now() ? 4 : 0;
+    this.raceCoinsEarned = 0;
+    this.combatHits = 0;
+    this.powerUpsUsed = 0;
+    this.driftBoosts = 0;
+    this.boostPadsHit = 0;
+    this.lapsCompleted = 0;
+    this.bannerText = null;
+    this.bannerTimer = 0;
+    this.cameraShake = 0;
+    this.hitstopTimer = 0;
+    this.playerRpmRatio = 0.14;
+    this.playerGear = 1;
+    this.playerSmoothedSteer = 0;
+    this.militaryMode = 'none';
+    this.rocketCooldown = 0;
+    this.moonGravity = false;
+    this.spectatorOnly = Boolean(options.spectator);
+    this.isSpectating = this.spectatorOnly;
+    this.spectateTargetId = null;
+    this.spectateCamMode = 'chase';
+    this.world.gravity.set(0, -26, 0);
+    if (this.playerJetRig) this.playerJetRig.root.visible = false;
+    this.militaryBase.setParkedJetVisible(true);
+
+    // Reset track collectibles
+    for (const box of this.track.itemBoxes) {
+      box.active = true;
+      box.respawnTimer = 0;
+      box.respawnAtMs = 0;
+      box.mesh.visible = true;
+    }
+    for (const coin of this.track.coins) {
+      coin.active = true;
+      coin.respawnTimer = 0;
+      coin.mesh.visible = true;
+    }
+
+    for (const lp of options.roster) {
+      const isPlayer = !this.spectatorOnly && lp.id === this.playerId;
+      const isBot = lp.isBot;
+      const isRemoteHuman = !isPlayer && !isBot;
+      const simulatedLocally = isPlayer || (isBot && this.isHost);
+
+      const upgrades: UpgradeLevels = isPlayer ? options.profile.upgrades : lp.upgrades;
+      const carModel: CarModelId = isPlayer ? options.profile.carModel : lp.carModel;
+      const paintColor: string = isPlayer ? options.profile.paintColor : lp.paintColor;
+
+      const rig = buildCarRig({
+        carModel,
+        paintColor,
+        upgrades,
+        isSoftwareGl: this.isSoftwareGl,
+        contactShadowMap: this.textures.contactShadowMap,
+      });
+
+      const grid = this.track.getGridTransform(lp.gridSlot);
+      rig.root.position.copy(grid.position);
+      rig.root.quaternion.copy(grid.quaternion);
+      this.scene.add(rig.root);
+
+      let body: CANNON.Body | null = null;
+      if (simulatedLocally) {
+        const mass =
+          carModel === 'titan'
+            ? 180
+            : carModel === 'valkyrie'
+              ? 130
+              : carModel === 'interceptor'
+                ? 138
+                : 145;
+        body = new CANNON.Body({
+          mass,
+          shape: new CANNON.Box(new CANNON.Vec3(1.05, 0.45, 2.2)),
+          position: new CANNON.Vec3(grid.position.x, grid.position.y + 0.42, grid.position.z),
+          quaternion: new CANNON.Quaternion(grid.quaternion.x, grid.quaternion.y, grid.quaternion.z, grid.quaternion.w),
+          linearDamping: 0.14,
+          angularDamping: 0.88,
+        });
+        body.allowSleep = false;
+        this.world.addBody(body);
+      }
+
+      const nearest = this.track.findNearestSample(grid.position);
+
+      this.racers.push({
+        id: lp.id,
+        name: lp.name,
+        isPlayer,
+        isBot,
+        isRemoteHuman,
+        carModel,
+        paintColor,
+        gridSlot: lp.gridSlot,
+        stats: computeCarStats(carModel, upgrades),
+        rig,
+        body,
+        pos: grid.position.clone(),
+        quat: grid.quaternion.clone(),
+        vel: new THREE.Vector3(),
+        targetRemotePos: grid.position.clone(),
+        targetRemoteQuat: grid.quaternion.clone(),
+        speed: 0,
+        steerAngle: 0,
+        nearestIdx: nearest.index,
+        lap: 1,
+        checkpoint: 0,
+        totalProgress: -0.04 + lp.gridSlot * -0.004,
+        lapStartTimeMs: options.startTimeMs,
+        bestLapMs: null,
+        finished: false,
+        finishTimeMs: null,
+        activePowerUp: null,
+        nitroTimer: 0,
+        shieldTimer: 0,
+        spinTimer: 0,
+        empSlowTimer: 0,
+        boostPadCooldown: 0,
+        oilCooldown: 0,
+        driftCharge: 0,
+        isDrifting: false,
+        wasDrifting: false,
+        grounded: true,
+        suspensionBounce: 0,
+        suspensionVel: 0,
+        botLaneOffset: ((lp.gridSlot % 3) - 1) * 3.8,
+        botItemDelay: 1.5 + lp.gridSlot * 0.6,
+        skidAccum: 0,
+        vehicleMode: 'car',
+        remoteJetRig: null,
+        reverseTimer: 0,
+        freezeTimer: 0,
+        sizeTimer: 0,
+        targetScale: 1,
+        currentScale: 1,
+        hyperChaosTimer: 0,
+      });
+    }
+
+    // Bind collision event on player body for camera shake & bump audio
+    const player = this.getPlayerRacer();
+    if (player?.body) {
+      player.body.addEventListener('collide', (ev: { body: CANNON.Body }) => {
+        if (ev.body && ev.body !== player.body) {
+          this.cameraShake = Math.max(this.cameraShake, 0.45);
+          this.effects.spawnBurst(player.pos, 10, 0xffaa00, 9, 0.4, 0.8);
+        }
+      });
+    }
+
+      if (this.spectatorOnly && this.racers.length > 0) {
+      const lead = this.racers[0];
+      this.spectateTargetId = lead.id;
+      const grid = this.track.getGridTransform(lead.gridSlot);
+      _forward.set(0, 0, -1).applyQuaternion(grid.quaternion);
+      this.camera.position.copy(grid.position).addScaledVector(_forward, -10).add(new THREE.Vector3(0, 4.6, 0));
+      this.showBanner(`SPECTATING RACE · ${lead.name}`, 'info', 2.2);
+    }
+
+    this.replayRacersMeta = this.racers.map((r) => ({
+      id: r.id,
+      name: r.name,
+      isBot: r.isBot,
+      isPlayer: r.isPlayer,
+      carModel: r.carModel,
+      paintColor: r.paintColor,
+      upgrades:
+        r.isPlayer
+          ? { ...options.profile.upgrades }
+          : (options.roster.find((lp) => lp.id === r.id)?.upgrades ?? {
+              engine: 1,
+              turbo: 1,
+              handling: 1,
+              armor: 1,
+            }),
+      gridSlot: r.gridSlot,
+    }));
+
+    // Pre-warm car, nitro flame, shield, and effect shaders before countdown finishes
+    // so first nitro boost or shield activation never triggers a synchronous WebGL compile hitch.
+    if (!this.isSoftwareGl) {
+      const restoreVis: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
+      for (const r of this.racers) {
+        for (const fl of r.rig.nitroFlames) {
+          if (!fl.visible) {
+            restoreVis.push({ obj: fl, vis: false });
+            fl.visible = true;
+          }
+        }
+        if (!r.rig.shieldMesh.visible) {
+          restoreVis.push({ obj: r.rig.shieldMesh, vis: false });
+          r.rig.shieldMesh.visible = true;
+        }
+      }
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } finally {
+        for (const item of restoreVis) {
+          item.obj.visible = item.vis;
+        }
+      }
+    }
+
+    soundFX.startEngineLoop();
+  }
+
+  public setSpectating(enabled: boolean, targetId?: string | null): void {
+    if (this.spectatorOnly && !enabled) return;
+    this.isSpectating = enabled;
+    if (enabled) {
+      this.clearInputs();
+      if (targetId && this.racers.some((r) => r.id === targetId)) {
+        this.spectateTargetId = targetId;
+      } else if (!this.spectateTargetId || !this.racers.some((r) => r.id === this.spectateTargetId)) {
+        const preferred = this.racers.find((r) => !r.isPlayer) ?? this.racers[0];
+        this.spectateTargetId = preferred?.id ?? null;
+      }
+      const target = this.racers.find((r) => r.id === this.spectateTargetId);
+      this.showBanner(target ? `SPECTATING · ${target.name}` : 'SPECTATOR MODE', 'info', 1.4);
+    } else {
+      this.showBanner('DRIVER CONTROL RESTORED', 'boost', 1.2);
+    }
+    this.hudAccum = 1;
+  }
+
+  public setSpectateTarget(targetId: string): void {
+    const target = this.racers.find((r) => r.id === targetId);
+    if (!target) return;
+    this.spectateTargetId = target.id;
+    if (!this.isSpectating && !this.spectatorOnly) {
+      this.isSpectating = true;
+      this.clearInputs();
+    }
+    this.showBanner(`CAM: ${target.name}`, 'info', 1.1);
+    this.hudAccum = 1;
+  }
+
+  public cycleSpectateTarget(dir: 1 | -1): void {
+    if (this.racers.length === 0) return;
+    const currentIdx = this.racers.findIndex((r) => r.id === this.spectateTargetId);
+    const startIdx = currentIdx >= 0 ? currentIdx : 0;
+    const nextIdx = (startIdx + dir + this.racers.length) % this.racers.length;
+    this.setSpectateTarget(this.racers[nextIdx].id);
+  }
+
+  public toggleSpectateCamMode(): void {
+    this.spectateCamMode = this.spectateCamMode === 'chase' ? 'heli' : 'chase';
+    this.showBanner(this.spectateCamMode === 'heli' ? 'HELI OVERVIEW CAM' : 'CHASE CAM', 'info', 1.1);
+    this.hudAccum = 1;
+  }
+
+  public skipCountdown(): void {
+    if (this.mode !== 'racing') return;
+    const nowMs = Date.now();
+    if (this.raceStartTimeMs > nowMs) {
+      this.raceStartTimeMs = nowMs;
+      this.lastCountdownStep = 0;
+      for (const r of this.racers) {
+        r.lapStartTimeMs = nowMs;
+      }
+      soundFX.playCountdownBeep(true);
+      this.showBanner('RACE STARTED BY ADMIN', 'boost', 1.6);
+      this.hudAccum = 1;
+    }
+  }
+
+  public forceFinishRace(): void {
+    if (this.mode !== 'racing' && this.mode !== 'paused') return;
+    if (this.pausedAtMs !== null) {
+      this.pausedAtMs = null;
+      soundFX.setPaused(false);
+    }
+    const subject = this.getPlayerRacer() ?? this.racers[0];
+    if (!subject) {
+      this.mode = 'finished';
+      soundFX.stopEngineLoop();
+      this.callbacks.onRaceFinished([], 0, null, {
+        place: 1,
+        coinsCollected: 0,
+        powerUpsUsed: 0,
+        combatHits: 0,
+        driftBoosts: 0,
+        boostPadsHit: 0,
+        lapsCompleted: 0,
+      });
+      return;
+    }
+    this.finishRace(subject);
+  }
+
+  public showAdminBanner(text: string): void {
+    this.showBanner(text, 'combat', 2.8);
+    this.hudAccum = 1;
+  }
+
+  public grantAdminBoost(): void {
+    const player = this.getPlayerRacer();
+    if (!player) return;
+    player.nitroTimer = Math.max(player.nitroTimer, 4.5);
+    player.shieldTimer = Math.max(player.shieldTimer, 15.0);
+    if (player.body) {
+      _forward.set(0, 0, -1).applyQuaternion(player.quat);
+      player.body.velocity.x += _forward.x * 26;
+      player.body.velocity.z += _forward.z * 26;
+    }
+    soundFX.playNitroBoost();
+    this.showBanner('ADMIN OVERDRIVE · NITRO + SHIELD', 'boost', 1.5);
+    this.hudAccum = 1;
+  }
+
+  public setPaused(paused: boolean): void {
+    if (this.mode === 'racing' && paused) {
+      this.mode = 'paused';
+      this.pausedAtMs = Date.now();
+      soundFX.setPaused(true);
+    } else if (this.mode === 'paused' && !paused) {
+      if (this.pausedAtMs !== null) {
+        const pauseDelta = Math.max(0, Date.now() - this.pausedAtMs);
+        this.pausedAtMs = null;
+        this.raceStartTimeMs += pauseDelta;
+        for (const r of this.racers) {
+          r.lapStartTimeMs += pauseDelta;
+        }
+        for (const box of this.track.itemBoxes) {
+          if (box.respawnAtMs > 0) box.respawnAtMs += pauseDelta;
+        }
+      }
+      this.mode = 'racing';
+      soundFX.setPaused(false);
+      this.clock.getDelta();
+    }
+  }
+
+  public setInput(next: Partial<InputState>): void {
+    soundFX.ensureUnlocked();
+    if (next.useItemPressed) {
+      this.input.useItemPressed = true;
+    }
+    if (typeof next.forward === 'boolean') this.input.forward = next.forward;
+    if (typeof next.backward === 'boolean') this.input.backward = next.backward;
+    if (typeof next.left === 'boolean') this.input.left = next.left;
+    if (typeof next.right === 'boolean') this.input.right = next.right;
+    if (typeof next.drift === 'boolean') this.input.drift = next.drift;
+    if (typeof next.jetClimb === 'boolean') this.input.jetClimb = next.jetClimb;
+    if (typeof next.jetDive === 'boolean') this.input.jetDive = next.jetDive;
+    if (typeof next.joystickActive === 'boolean') this.input.joystickActive = next.joystickActive;
+    if (typeof next.joystickSteer === 'number') {
+      this.input.joystickSteer = THREE.MathUtils.clamp(next.joystickSteer, -1, 1);
+    }
+    if (typeof next.joystickThrottle === 'number') {
+      this.input.joystickThrottle = THREE.MathUtils.clamp(next.joystickThrottle, -1, 1);
+    }
+  }
+
+  public clearInputs(): void {
+    this.input.forward = false;
+    this.input.backward = false;
+    this.input.left = false;
+    this.input.right = false;
+    this.input.drift = false;
+    this.input.jetClimb = false;
+    this.input.jetDive = false;
+    this.input.useItemPressed = false;
+    this.input.joystickActive = false;
+    this.input.joystickSteer = 0;
+    this.input.joystickThrottle = 0;
+    this.playerSmoothedSteer = 0;
+  }
+
+  public getMilitaryMode(): 'none' | 'base' | 'jet' {
+    return this.militaryMode;
+  }
+
+  public teleportToMilitaryBase(enterJetImmediately = false): void {
+    const player = this.getPlayerRacer();
+    if (!player || !player.body) return;
+
+    // Skip remaining countdown if teleported early via cheat command
+    const nowMs = Date.now();
+    if (this.raceStartTimeMs > nowMs) {
+      this.raceStartTimeMs = nowMs;
+      this.lastCountdownStep = 0;
+    }
+
+    this.militaryMode = 'base';
+    this.rocketCooldown = 0;
+    player.vehicleMode = 'car';
+    player.rig.root.visible = true;
+    if (this.playerJetRig) this.playerJetRig.root.visible = false;
+    this.militaryBase.setParkedJetVisible(true);
+
+    player.body.position.set(
+      MILITARY_CAR_SPAWN_POS.x,
+      MILITARY_CAR_SPAWN_POS.y + 0.42,
+      MILITARY_CAR_SPAWN_POS.z,
+    );
+    player.body.velocity.set(0, 0, 0);
+    player.body.angularVelocity.set(0, 0, 0);
+    // Face north along the runway toward the parked fighter jet
+    player.body.quaternion.set(0, 0, 0, 1);
+    player.pos.copy(MILITARY_CAR_SPAWN_POS);
+    player.quat.set(0, 0, 0, 1);
+    player.speed = 0;
+    player.spinTimer = 0;
+
+    this.camera.position.set(
+      MILITARY_CAR_SPAWN_POS.x,
+      MILITARY_CAR_SPAWN_POS.y + 4.2,
+      MILITARY_CAR_SPAWN_POS.z + 10.5,
+    );
+    this.effects.spawnBurst(MILITARY_CAR_SPAWN_POS, 24, 0x00f0ff, 12, 0.55, 1.1);
+    soundFX.playTeleportWhoosh();
+
+    if (enterJetImmediately) {
+      this.toggleMilitaryJet();
+    } else {
+      this.showBanner('FORT HELIOS AIRBASE · ROCKETS ARMED', 'combat', 2.4);
+    }
+  }
+
+  public toggleMilitaryJet(): void {
+    const player = this.getPlayerRacer();
+    if (!player || !player.body) return;
+    if (this.militaryMode === 'none') return;
+
+    if (this.militaryMode === 'base') {
+      // Board & launch the F-22 Fighter Jet!
+      this.militaryMode = 'jet';
+      player.vehicleMode = 'jet';
+      player.rig.root.visible = false;
+      this.militaryBase.setParkedJetVisible(false);
+      if (this.playerJetRig) this.playerJetRig.root.visible = true;
+
+      this.jetPos.set(MILITARY_JET_PARK_POS.x, MILITARY_JET_PARK_POS.y + 18, MILITARY_JET_PARK_POS.z);
+      // Point east-northeast toward the Helios Gorge race circuit so players are right ahead!
+      this.jetYaw = -Math.PI * 0.45;
+      this.jetPitch = 0.08;
+      this.jetRoll = 0;
+      this.jetSpeed = 72;
+      this.rocketCooldown = 0;
+
+      player.body.velocity.set(0, 0, 0);
+      player.body.angularVelocity.set(0, 0, 0);
+      _euler.set(this.jetPitch * 0.6, this.jetYaw, 0, 'YXZ');
+      _q2.setFromEuler(_euler);
+      _forward.set(0, 0, -1).applyQuaternion(_q2).normalize();
+      this.camera.position
+        .copy(this.jetPos)
+        .addScaledVector(_forward, -16.2)
+        .add(new THREE.Vector3(0, 5.4, 0));
+      this.effects.spawnBurst(this.jetPos, 24, 0xff8a00, 14, 0.55, 1.25);
+      soundFX.playNitroBoost();
+      this.showBanner('F-22 APEX STRIKE AIRBORNE · SPACE TO FIRE ROCKETS', 'boost', 2.4);
+    } else if (this.militaryMode === 'jet') {
+      // Exit Fighter Jet back to car on Fort Helios runway
+      this.militaryMode = 'base';
+      player.vehicleMode = 'car';
+      if (this.playerJetRig) this.playerJetRig.root.visible = false;
+      this.militaryBase.setParkedJetVisible(true);
+      player.rig.root.visible = true;
+
+      player.body.position.set(
+        MILITARY_CAR_SPAWN_POS.x,
+        MILITARY_CAR_SPAWN_POS.y + 0.42,
+        MILITARY_CAR_SPAWN_POS.z,
+      );
+      player.body.velocity.set(0, 0, 0);
+      player.body.angularVelocity.set(0, 0, 0);
+      player.body.quaternion.set(0, 0, 0, 1);
+      player.pos.copy(MILITARY_CAR_SPAWN_POS);
+      player.quat.set(0, 0, 0, 1);
+      player.speed = 0;
+
+      this.camera.position.set(
+        MILITARY_CAR_SPAWN_POS.x,
+        MILITARY_CAR_SPAWN_POS.y + 4.2,
+        MILITARY_CAR_SPAWN_POS.z + 10.5,
+      );
+      soundFX.playTeleportWhoosh();
+      this.showBanner('EXITED JET · FORT HELIOS RUNWAY', 'info', 1.8);
+    }
+  }
+
+  public returnToRaceTrack(): void {
+    const player = this.getPlayerRacer();
+    if (!player || !player.body) return;
+    if (this.militaryMode === 'none') return;
+
+    this.militaryMode = 'none';
+    player.vehicleMode = 'car';
+    if (this.playerJetRig) this.playerJetRig.root.visible = false;
+    this.militaryBase.setParkedJetVisible(true);
+    player.rig.root.visible = true;
+
+    const sample = this.track.samples[player.nearestIdx % TRACK_SAMPLES];
+    const forward = sample.tangent.clone().normalize();
+    const right = sample.right.clone().normalize();
+    const up = sample.up.clone().normalize();
+    _m1.makeBasis(right, up, forward.clone().negate());
+    _q1.setFromRotationMatrix(_m1);
+
+    player.body.position.set(sample.point.x, sample.point.y + 0.45, sample.point.z);
+    player.body.velocity.set(0, 0, 0);
+    player.body.angularVelocity.set(0, 0, 0);
+    player.body.quaternion.set(_q1.x, _q1.y, _q1.z, _q1.w);
+    player.pos.copy(sample.point);
+    player.quat.copy(_q1);
+    player.speed = 0;
+    this.camera.position
+      .copy(sample.point)
+      .addScaledVector(forward, -9.0)
+      .add(new THREE.Vector3(0, 4.0, 0));
+
+    this.effects.spawnBurst(sample.point, 20, 0x00f0ff, 10, 0.45, 1.0);
+    soundFX.playTeleportWhoosh();
+    this.showBanner('BACK ON HELIOS GORGE CIRCUIT', 'info', 1.8);
+  }
+
+  public fireMilitaryRocket(): void {
+    const player = this.getPlayerRacer();
+    if (!player || this.militaryMode === 'none' || this.rocketCooldown > 0) return;
+
+    const target = this.findMilitaryRocketTarget(player);
+    this.rocketCooldown = 0.42;
+
+    if (this.militaryMode === 'jet' && this.playerJetRig) {
+      _forward.set(0, 0, -1).applyQuaternion(this.playerJetRig.root.quaternion).normalize();
+      _right.set(1, 0, 0).applyQuaternion(this.playerJetRig.root.quaternion).normalize();
+      this.rocketWingSide *= -1;
+      const spawnPos = this.jetPos
+        .clone()
+        .addScaledVector(_forward, 2.5)
+        .addScaledVector(_right, this.rocketWingSide * 2.8)
+        .add(new THREE.Vector3(0, -0.45, 0));
+
+      const launchDir = target
+        ? _v1.subVectors(target.pos, spawnPos).add(new THREE.Vector3(0, 0.7, 0)).normalize().clone()
+        : _forward.clone();
+      // Blend slightly with nose direction for dramatic wing launch arc
+      launchDir.lerp(_forward, 0.35).normalize();
+
+      this.spawnHomingRocket(player.id, spawnPos, launchDir, target, 134, 8.0);
+    } else {
+      // Firing from Military Base tarmac (elevated arc over the canyon toward the locked racer!)
+      _forward.set(0, 0, -1).applyQuaternion(player.quat).normalize();
+      const spawnPos = player.pos.clone().add(new THREE.Vector3(0, 1.85, 0));
+      const launchDir = target
+        ? _v1.subVectors(target.pos, spawnPos).add(new THREE.Vector3(0, 22, 0)).normalize().clone()
+        : _forward.clone().add(new THREE.Vector3(0, 0.25, 0)).normalize();
+
+      this.spawnHomingRocket(player.id, spawnPos, launchDir, target, 128, 8.5);
+    }
+
+    soundFX.playMissileLaunch();
+    this.cameraShake = Math.max(this.cameraShake, 0.2);
+    this.showBanner(target ? `ROCKET LOCK: ${target.name}` : 'ROCKET FIRED!', 'combat', 0.9);
+  }
+
+  private findMilitaryRocketTarget(player: RacerEntity): RacerEntity | null {
+    let best: RacerEntity | null = null;
+    let bestScore = Infinity;
+    const origin = this.militaryMode === 'jet' ? this.jetPos : player.pos;
+    const aimDir =
+      this.militaryMode === 'jet' && this.playerJetRig
+        ? _forward.set(0, 0, -1).applyQuaternion(this.playerJetRig.root.quaternion).normalize()
+        : _forward.set(0, 0, -1).applyQuaternion(player.quat).normalize();
+
+    for (const other of this.racers) {
+      if (other.id === player.id) continue;
+      const dist = origin.distanceTo(other.pos);
+      _v2.subVectors(other.pos, origin).normalize();
+      const alignBonus = (1 - Math.max(0, _v2.dot(aimDir))) * 140;
+      const humanPriority = !other.isBot ? -55 : 0;
+      const score = dist + alignBonus + humanPriority;
+      if (score < bestScore) {
+        bestScore = score;
+        best = other;
+      }
+    }
+    return best;
+  }
+
+  private spawnHomingRocket(
+    ownerId: string,
+    spawnPos: THREE.Vector3,
+    direction: THREE.Vector3,
+    target: RacerEntity | null,
+    speed: number,
+    life: number,
+  ): void {
+    const missileId = `rkt-${ownerId}-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+    const mesh = this.effects.createMissileMesh();
+    mesh.position.copy(spawnPos);
+    _v1.copy(spawnPos).add(direction);
+    mesh.lookAt(_v1);
+
+    this.missiles.push({
+      id: missileId,
+      ownerId,
+      targetId: target?.id ?? null,
+      mesh,
+      pos: spawnPos,
+      vel: direction.clone().multiplyScalar(speed),
+      life,
+      isRemote: false,
+    });
+
+    if (this.socket) {
+      this.socket.emit('race:fire_missile', {
+        missileId,
+        ownerId,
+        position: { x: spawnPos.x, y: spawnPos.y, z: spawnPos.z },
+        direction: { x: direction.x, y: direction.y, z: direction.z },
+        targetId: target?.id ?? null,
+      });
+    }
+  }
+
+  // Incoming network handlers
+  public applyRemoteRacerState(state: RacerNetState): void {
+    const r = this.racers.find((x) => x.id === state.id);
+    if (!r || r.isPlayer || (r.isBot && this.isHost)) return;
+    if (
+      !Number.isFinite(state.pos?.x) ||
+      !Number.isFinite(state.pos?.y) ||
+      !Number.isFinite(state.pos?.z) ||
+      !Number.isFinite(state.quat?.x) ||
+      !Number.isFinite(state.quat?.y) ||
+      !Number.isFinite(state.quat?.z) ||
+      !Number.isFinite(state.quat?.w)
+    ) {
+      return;
+    }
+    r.targetRemotePos.set(state.pos.x, state.pos.y, state.pos.z);
+    r.targetRemoteQuat.set(state.quat.x, state.quat.y, state.quat.z, state.quat.w).normalize();
+    if (Number.isFinite(state.vel?.x) && Number.isFinite(state.vel?.y) && Number.isFinite(state.vel?.z)) {
+      r.vel.set(state.vel.x, state.vel.y, state.vel.z);
+    }
+    r.speed = Number.isFinite(state.speed) ? state.speed : 0;
+    r.steerAngle = Number.isFinite(state.steerAngle) ? state.steerAngle : 0;
+    r.lap = state.lap;
+    r.checkpoint = state.checkpoint;
+    r.totalProgress = Number.isFinite(state.totalProgress) ? state.totalProgress : r.totalProgress;
+    r.activePowerUp = state.activePowerUp;
+    r.shieldTimer = state.shieldActive ? Math.max(r.shieldTimer, 0.5) : 0;
+    r.nitroTimer = state.nitroActive ? Math.max(r.nitroTimer, 0.3) : 0;
+    r.spinTimer = state.spinning ? Math.max(r.spinTimer, 0.3) : 0;
+    r.empSlowTimer = state.empSlowed ? Math.max(r.empSlowTimer, 0.3) : 0;
+    r.finished = state.finished;
+    r.finishTimeMs = state.finishTimeMs;
+    r.bestLapMs = state.bestLapMs;
+    r.vehicleMode = state.vehicleMode === 'jet' ? 'jet' : 'car';
+    if (r.vehicleMode === 'jet' && !r.remoteJetRig) {
+      r.remoteJetRig = buildMilitaryJetRig(this.isSoftwareGl, r.paintColor);
+      this.scene.add(r.remoteJetRig.root);
+    }
+  }
+
+  public spawnRemoteMissile(payload: {
+    missileId: string;
+    ownerId: string;
+    position: { x: number; y: number; z: number };
+    direction: { x: number; y: number; z: number };
+    targetId: string | null;
+  }): void {
+    const mesh = this.effects.createMissileMesh();
+    const pos = new THREE.Vector3(payload.position.x, payload.position.y, payload.position.z);
+    const vel = new THREE.Vector3(payload.direction.x, payload.direction.y, payload.direction.z).multiplyScalar(115);
+    mesh.position.copy(pos);
+    _v1.copy(pos).add(vel);
+    mesh.lookAt(_v1);
+    this.missiles.push({
+      id: payload.missileId,
+      ownerId: payload.ownerId,
+      targetId: payload.targetId,
+      mesh,
+      pos,
+      vel,
+      life: 8.0,
+      isRemote: true,
+    });
+  }
+
+  public handleRemoteEmp(payload: { ownerId: string; position: { x: number; y: number; z: number } }): void {
+    const origin = new THREE.Vector3(payload.position.x, payload.position.y, payload.position.z);
+    this.effects.spawnEmpRing(origin);
+    soundFX.playEmpPulse();
+    const player = this.getPlayerRacer();
+    if (player && player.id !== payload.ownerId && player.pos.distanceTo(origin) < 17) {
+      this.applyHitToRacer(player, 'emp', payload.ownerId);
+    }
+  }
+
+  public handleRemoteItemConsumed(boxId: string, respawnAtMs: number): void {
+    const box = this.track.itemBoxes.find((b) => b.id === boxId);
+    if (!box) return;
+    box.active = false;
+    box.respawnAtMs = respawnAtMs;
+    box.respawnTimer = 3.0;
+    box.mesh.visible = false;
+  }
+
+  public handleRemotePlayerHit(targetId: string, attackerId: string, sourceType: 'missile' | 'emp'): void {
+    const target = this.racers.find((r) => r.id === targetId);
+    if (!target) return;
+    if (target.isPlayer) {
+      this.applyHitToRacer(target, sourceType, attackerId);
+    }
+  }
+
+  public grantGodShield(): void {
+    const player = this.getPlayerRacer();
+    if (!player) return;
+    player.shieldTimer = Math.max(player.shieldTimer, 15.0);
+    soundFX.playShieldActivate();
+    this.effects.spawnBurst(player.pos, 18, 0x38bdf8, 10, 0.45, 0.9);
+    this.showBanner('MEGA SHIELD ONLINE (15s)', 'info', 1.5);
+  }
+
+  public triggerTrollAction(
+    action: TrollActionType,
+    targetId: string | 'opponents' | 'all',
+    senderName: string,
+  ): void {
+    const nextMoon = action === 'moon_gravity' ? !this.moonGravity : undefined;
+    const payload: TrollEventPayload = {
+      action,
+      senderId: this.playerId,
+      senderName,
+      targetId,
+      enabled: nextMoon,
+    };
+    this.applyTrollPayload(payload, false);
+    if (this.socket) {
+      this.socket.emit('race:troll_action', payload);
+    }
+  }
+
+  public handleRemoteTrollEffect(payload: TrollEventPayload): void {
+    this.applyTrollPayload(payload, true);
+  }
+
+  private applyTrollPayload(payload: TrollEventPayload, isRemote: boolean): void {
+    if (payload.action === 'moon_gravity') {
+      const enabled = typeof payload.enabled === 'boolean' ? payload.enabled : !this.moonGravity;
+      this.moonGravity = enabled;
+      this.world.gravity.set(0, enabled ? -9.5 : -26, 0);
+      soundFX.playTeleportWhoosh();
+      this.showBanner(
+        enabled ? `MOON GRAVITY ON (${payload.senderName})` : 'NORMAL GRAVITY RESTORED',
+        'boost',
+        1.8,
+      );
+      return;
+    }
+
+    const targets = this.racers.filter((r) => {
+      if (payload.targetId === 'all') return true;
+      if (payload.targetId === 'opponents') return r.id !== payload.senderId;
+      return r.id === payload.targetId;
+    });
+
+    if (targets.length === 0) return;
+
+    const actionLabels: Record<Exclude<TrollActionType, 'moon_gravity'>, string> = {
+      yeet: 'SKY LAUNCH!',
+      reverse: 'CONTROLS REVERSED!',
+      freeze: 'FROZEN SOLID!',
+      oil_rain: 'OIL AMBUSH!',
+      rocket_barrage: 'ROCKET BARRAGE!',
+      tiny: 'MINI CAR!',
+      giant: 'GIANT MONSTER CAR!',
+      hyper_chaos: 'HYPER SPEED CHAOS!',
+      emp_storm: 'EMP STORM!',
+    };
+
+    for (const r of targets) {
+      const locallyOwned = Boolean(r.body) && (r.isPlayer || (r.isBot && this.isHost));
+
+      if (payload.action === 'yeet') {
+        this.effects.spawnBurst(r.pos, 22, 0xffaa00, 14, 0.55, 1.2);
+        this.addPopup('YEET!', '#facc15', r.pos);
+        if (r.isPlayer && this.militaryMode === 'jet') {
+          this.jetPos.y = Math.min(118, this.jetPos.y + 22);
+          this.jetSpeed = Math.min(165, this.jetSpeed + 34);
+          r.spinTimer = Math.max(r.spinTimer, 1.35);
+        } else if (locallyOwned && r.body) {
+          r.body.velocity.y = Math.max(r.body.velocity.y + 28, 28);
+          r.spinTimer = Math.max(r.spinTimer, 1.35);
+        }
+        if (r.isPlayer) {
+          this.cameraShake = Math.max(this.cameraShake, 0.7);
+          soundFX.playExplosion();
+        }
+      } else if (payload.action === 'reverse') {
+        r.reverseTimer = 7.0;
+        this.effects.spawnBurst(r.pos, 16, 0xe879f9, 10, 0.45, 0.9);
+        this.addPopup('INVERTED!', '#e879f9', r.pos);
+        if (r.isPlayer) soundFX.playEmpPulse();
+      } else if (payload.action === 'freeze') {
+        r.freezeTimer = 3.5;
+        this.effects.spawnBurst(r.pos, 20, 0x38bdf8, 9, 0.55, 1.0);
+        this.addPopup('FROZEN!', '#38bdf8', r.pos);
+        if (locallyOwned && r.body) {
+          r.body.velocity.set(0, 0, 0);
+        }
+        if (r.isPlayer) soundFX.playShieldActivate();
+      } else if (payload.action === 'oil_rain') {
+        this.effects.spawnBurst(r.pos, 22, 0x334155, 11, 0.55, 1.15);
+        this.addPopup('OIL AMBUSH!', '#fb923c', r.pos);
+        if (locallyOwned && r.body) {
+          r.spinTimer = Math.max(r.spinTimer, 1.8);
+          r.body.velocity.x *= 0.4;
+          r.body.velocity.z *= 0.4;
+        }
+        if (r.isPlayer) {
+          this.cameraShake = Math.max(this.cameraShake, 0.55);
+          soundFX.playExplosion();
+        }
+      } else if (payload.action === 'rocket_barrage') {
+        // Only the sender spawns authoritative rockets (broadcast automatically to peers via spawnHomingRocket)
+        if (!isRemote) {
+          for (let k = 0; k < 3; k++) {
+            const angle = (k / 3) * Math.PI * 2;
+            const spawnPos = r.pos
+              .clone()
+              .add(new THREE.Vector3(Math.cos(angle) * 26, 36 + k * 7, Math.sin(angle) * 26));
+            const dir = r.pos.clone().sub(spawnPos).normalize();
+            this.spawnHomingRocket(payload.senderId, spawnPos, dir, r, 118, 6.0);
+          }
+        }
+        this.addPopup('INCOMING!', '#ff3b5c', r.pos);
+      } else if (payload.action === 'tiny') {
+        r.targetScale = 0.46;
+        r.sizeTimer = 10.0;
+        this.effects.spawnBurst(r.pos, 16, 0x34d399, 9, 0.4, 0.85);
+        this.addPopup('MINI!', '#34d399', r.pos);
+      } else if (payload.action === 'giant') {
+        r.targetScale = 1.95;
+        r.sizeTimer = 10.0;
+        this.effects.spawnBurst(r.pos, 18, 0x38bdf8, 11, 0.45, 1.1);
+        this.addPopup('GIANT!', '#38bdf8', r.pos);
+      } else if (payload.action === 'hyper_chaos') {
+        r.hyperChaosTimer = 4.0;
+        r.nitroTimer = Math.max(r.nitroTimer, 4.0);
+        this.effects.spawnBurst(r.pos, 22, 0xff2e55, 14, 0.5, 1.1);
+        this.addPopup('HYPER CHAOS!', '#ff2e55', r.pos);
+        if (locallyOwned && r.body) {
+          _forward.set(0, 0, -1).applyQuaternion(r.quat).normalize();
+          r.body.velocity.x += _forward.x * 38;
+          r.body.velocity.z += _forward.z * 38;
+        }
+        if (r.isPlayer) soundFX.playNitroBoost();
+      } else if (payload.action === 'emp_storm') {
+        this.effects.spawnEmpRing(r.pos);
+        this.addPopup('EMP STORM!', '#c084fc', r.pos);
+        if (locallyOwned) {
+          r.empSlowTimer = Math.max(r.empSlowTimer, 4.0);
+        }
+      }
+    }
+
+    if (payload.action === 'rocket_barrage') {
+      soundFX.playMissileLaunch();
+    } else if (payload.action === 'emp_storm') {
+      soundFX.playEmpPulse();
+    } else if (payload.action === 'tiny' || payload.action === 'giant') {
+      soundFX.playPowerUpChime();
+    } else if (!isRemote) {
+      soundFX.playExplosion();
+    }
+
+    // Flush HUD immediately so debuff badges & Moon Grav state update right away
+    this.hudAccum = 1;
+
+    const hitLocalPlayer = targets.some((t) => t.isPlayer);
+    const label = actionLabels[payload.action];
+    if (hitLocalPlayer && isRemote) {
+      this.showBanner(`${payload.senderName}: ${label}`, 'warning', 1.8);
+    } else if (!isRemote) {
+      this.showBanner(`TROLL: ${label}`, 'combat', 1.4);
+    }
+  }
+
+  public removeRemotePlayer(id: string): void {
+    const idx = this.racers.findIndex((r) => r.id === id);
+    if (idx === -1) return;
+    const r = this.racers[idx];
+    this.scene.remove(r.rig.root);
+    r.rig.dispose();
+    if (r.remoteJetRig) {
+      this.scene.remove(r.remoteJetRig.root);
+      r.remoteJetRig.dispose();
+      r.remoteJetRig = null;
+    }
+    if (r.body) this.world.removeBody(r.body);
+    this.racers.splice(idx, 1);
+  }
+
+  public promoteToHost(): void {
+    if (this.isHost) return;
+    this.isHost = true;
+    for (const r of this.racers) {
+      if (r.isBot && !r.body) {
+        const mass =
+          r.carModel === 'titan'
+            ? 180
+            : r.carModel === 'valkyrie'
+              ? 130
+              : r.carModel === 'interceptor'
+                ? 138
+                : 145;
+        const body = new CANNON.Body({
+          mass,
+          shape: new CANNON.Box(new CANNON.Vec3(1.05, 0.45, 2.2)),
+          position: new CANNON.Vec3(r.pos.x, r.pos.y + 0.42, r.pos.z),
+          quaternion: new CANNON.Quaternion(r.quat.x, r.quat.y, r.quat.z, r.quat.w),
+          velocity: new CANNON.Vec3(r.vel.x, r.vel.y, r.vel.z),
+          linearDamping: 0.14,
+          angularDamping: 0.88,
+        });
+        body.allowSleep = false;
+        this.world.addBody(body);
+        r.body = body;
+      }
+    }
+  }
+
+  private getPlayerRacer(): RacerEntity | undefined {
+    return this.racers.find((r) => r.isPlayer);
+  }
+
+  private showBanner(text: string, tone: HudSnapshot['bannerTone'], duration = 1.6): void {
+    this.bannerText = text;
+    this.bannerTone = tone;
+    this.bannerTimer = duration;
+  }
+
+  private addPopup(text: string, color: string, worldPos: THREE.Vector3): void {
+    this.popups.push({
+      id: this.popupNextId++,
+      text,
+      color,
+      worldPos: worldPos.clone().add(new THREE.Vector3(0, 2.2, 0)),
+      life: 1.15,
+      maxLife: 1.15,
+    });
+  }
+
+  private startLoop(): void {
+    const tick = () => {
+      if (this.disposed) return;
+      const rawDt = this.clock.getDelta();
+      const dt = Math.min(rawDt, 0.05);
+      this.elapsed += dt;
+
+      if (this.mode === 'title') {
+        this.updateTitleCamera(dt);
+        this.track.updateDynamicProps(dt, this.elapsed);
+      } else if (this.mode === 'replay') {
+        this.stepReplay(dt);
+      } else if (this.mode === 'racing') {
+        if (this.hitstopTimer > 0) {
+          this.hitstopTimer -= dt;
+        } else {
+          this.stepRace(dt);
+        }
+      }
+
+      this.renderer.render(this.scene, this.camera);
+
+      if (this.isSoftwareGl) {
+        this.cancelPendingFrame = scheduleSoftwareFrame(this.renderer, tick);
+      } else {
+        this.frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    if (this.isSoftwareGl) {
+      this.cancelPendingFrame = scheduleSoftwareFrame(this.renderer, tick);
+    } else {
+      this.frameId = requestAnimationFrame(tick);
+    }
+  }
+
+  private updateTitleCamera(dt: number): void {
+    const grid = this.track.getGridTransform(0);
+    const orbitAngle = this.elapsed * 0.28;
+    const radius = 8.4;
+    const targetCamX = grid.position.x + Math.cos(orbitAngle) * radius;
+    const targetCamZ = grid.position.z + Math.sin(orbitAngle) * radius;
+    const targetCamY = grid.position.y + 3.0 + Math.sin(this.elapsed * 0.6) * 0.45;
+
+    this.camera.position.set(
+      THREE.MathUtils.damp(this.camera.position.x, targetCamX, 4, dt),
+      THREE.MathUtils.damp(this.camera.position.y, targetCamY, 4, dt),
+      THREE.MathUtils.damp(this.camera.position.z, targetCamZ, 4, dt),
+    );
+    _v1.set(grid.position.x, grid.position.y + 0.9, grid.position.z);
+    this.camera.lookAt(_v1);
+    if (this.titleCarRig) {
+      this.titleCarRig.updateVisuals({
+        dt,
+        speed: 0,
+        steerAngle: Math.sin(this.elapsed * 0.8) * 0.25,
+        pitch: 0,
+        roll: 0,
+        bounceY: Math.sin(this.elapsed * 2.4) * 0.015,
+        nitroActive: false,
+        shieldActive: false,
+        braking: false,
+        spinning: false,
+      });
+    }
+  }
+
+  private stepRace(dt: number): void {
+    const nowMs = Date.now();
+    const untilStartMs = this.raceStartTimeMs - nowMs;
+    const raceActive = untilStartMs <= 0;
+
+    // Countdown audio & banner
+    let countdownText: string | null = null;
+    if (untilStartMs > 0) {
+      const sec = Math.ceil(untilStartMs / 1000);
+      countdownText = String(Math.min(3, sec));
+      if (sec < this.lastCountdownStep && sec >= 1 && sec <= 3) {
+        this.lastCountdownStep = sec;
+        soundFX.playCountdownBeep(false);
+      }
+    } else if (untilStartMs > -900) {
+      countdownText = 'GO!';
+      if (this.lastCountdownStep > 0) {
+        this.lastCountdownStep = 0;
+        soundFX.playCountdownBeep(true);
+      }
+    }
+
+    this.track.updateDynamicProps(dt, this.elapsed);
+    this.militaryBase.update(dt, this.elapsed);
+    if (this.rocketCooldown > 0) this.rocketCooldown = Math.max(0, this.rocketCooldown - dt);
+
+    // 1. Apply racer steering/propulsion BEFORE physics integration
+    for (const r of this.racers) {
+      if (r.isPlayer && this.militaryMode === 'jet') {
+        this.stepJetFlight(r, dt);
+        continue;
+      }
+      if (r.body && (r.isPlayer || (r.isBot && this.isHost))) {
+        if (raceActive) {
+          this.stepSimulatedRacer(r, dt, nowMs);
+        } else {
+          // Hold racers on their starting grid X/Z until GO!, while still allowing Troll vertical launches & spinouts
+          const grid = this.track.getGridTransform(r.gridSlot);
+          r.body.position.x = grid.position.x;
+          r.body.position.z = grid.position.z;
+          r.body.velocity.x = 0;
+          r.body.velocity.z = 0;
+          r.body.angularVelocity.set(0, 0, 0);
+          if (r.spinTimer > 0) r.spinTimer = Math.max(0, r.spinTimer - dt);
+          if (r.freezeTimer > 0) r.freezeTimer = Math.max(0, r.freezeTimer - dt);
+        }
+      }
+    }
+
+    // 2. Step Cannon-es physics world smoothly at 60Hz substeps (analytic walls & separation handle containment)
+    if (raceActive) {
+      this.world.step(1 / 60, dt, 3);
+    } else {
+      // Allow vertical Troll launches ("yeet") and moon gravity bounce during countdown without leaving grid slots
+      this.world.step(1 / 60, dt, 2);
+      for (const r of this.racers) {
+        if (r.body && (r.isPlayer || (r.isBot && this.isHost))) {
+          const grid = this.track.getGridTransform(r.gridSlot);
+          const minY = grid.position.y + 0.42;
+          r.body.position.x = grid.position.x;
+          r.body.position.z = grid.position.z;
+          r.body.velocity.x = 0;
+          r.body.velocity.z = 0;
+          if (r.body.position.y < minY) {
+            r.body.position.y = minY;
+            if (r.body.velocity.y < 0) r.body.velocity.y = 0;
+          }
+        }
+      }
+    }
+
+    // 3. Post-step separation BEFORE hard map containment so car-to-car pushes never noclip through walls
+    if (raceActive) {
+      this.enforceCarSeparation();
+      for (const r of this.racers) {
+        if (r.isPlayer && this.militaryMode === 'jet') continue;
+        if (r.body && (r.isPlayer || (r.isBot && this.isHost))) {
+          this.enforceMapContainment(r);
+        }
+      }
+    }
+
+    // 4. Sync render transforms & visuals
+    for (const r of this.racers) {
+      if (r.isPlayer && this.militaryMode === 'jet') {
+        r.rig.root.visible = false;
+        continue;
+      }
+
+      if (r.body && (r.isPlayer || (r.isBot && this.isHost))) {
+        r.pos.set(r.body.position.x, r.body.position.y - 0.42, r.body.position.z);
+        r.quat.set(r.body.quaternion.x, r.body.quaternion.y, r.body.quaternion.z, r.body.quaternion.w);
+      } else {
+        r.pos.lerp(r.targetRemotePos, 1 - Math.exp(-12 * dt));
+        r.quat.slerp(r.targetRemoteQuat, 1 - Math.exp(-12 * dt));
+      }
+
+      const isRemoteJet = !r.isPlayer && r.vehicleMode === 'jet' && r.remoteJetRig;
+      if (isRemoteJet && r.remoteJetRig) {
+        r.rig.root.visible = false;
+        r.remoteJetRig.root.visible = true;
+        r.remoteJetRig.root.position.copy(r.pos);
+        r.remoteJetRig.root.quaternion.copy(r.quat);
+        r.remoteJetRig.updateVisuals({
+          dt,
+          throttle: Math.min(1, r.speed / 100),
+          afterburner: r.speed > 85,
+          airborne: true,
+        });
+        continue;
+      } else if (r.remoteJetRig) {
+        r.remoteJetRig.root.visible = false;
+      }
+
+      // Smooth visual scale animation for Tiny / Giant Troll effects
+      if (r.sizeTimer > 0) {
+        r.sizeTimer = Math.max(0, r.sizeTimer - dt);
+        if (r.sizeTimer <= 0) r.targetScale = 1;
+      }
+      r.currentScale = THREE.MathUtils.damp(r.currentScale, r.targetScale, 8, dt);
+
+      r.rig.root.visible = true;
+      r.rig.root.position.copy(r.pos);
+      r.rig.root.quaternion.copy(r.quat);
+      r.rig.root.scale.setScalar(r.currentScale);
+
+      if (r.freezeTimer > 0 && Math.random() < 0.35) {
+        this.effects.spawnBurst(r.pos, 1, 0x7dd3fc, 2.6, 0.25, 0.65);
+      }
+
+      const isBraking = r.isPlayer
+        ? (this.input.backward || (this.input.joystickActive && this.input.joystickThrottle < -0.15)) && r.speed > 2
+        : false;
+      const pitch = THREE.MathUtils.clamp((r.nitroTimer > 0 ? 0.05 : 0) + (isBraking ? -0.05 : 0), -0.08, 0.08);
+      const roll = THREE.MathUtils.clamp(-r.steerAngle * (r.speed / 60) * 0.14, -0.14, 0.14);
+
+      r.rig.updateVisuals({
+        dt,
+        speed: r.speed,
+        steerAngle: r.steerAngle,
+        pitch,
+        roll,
+        bounceY: r.suspensionBounce,
+        nitroActive: r.nitroTimer > 0,
+        shieldActive: r.shieldTimer > 0,
+        braking: isBraking,
+        spinning: r.spinTimer > 0,
+      });
+
+      // Drift sparks & tire skid marks
+      if (r.isDrifting && r.grounded && r.speed > 18) {
+        r.skidAccum += dt;
+        if (r.skidAccum >= 0.045) {
+          r.skidAccum = 0;
+          _right.set(1, 0, 0).applyQuaternion(r.quat);
+          _forward.set(0, 0, -1).applyQuaternion(r.quat);
+          _v1.copy(r.pos).addScaledVector(_forward, -1.45).addScaledVector(_right, -0.95);
+          _v2.copy(r.pos).addScaledVector(_forward, -1.45).addScaledVector(_right, 0.95);
+          this.effects.spawnSkid(_v1, r.quat);
+          this.effects.spawnSkid(_v2, r.quat);
+
+          const sparkColor = r.driftCharge >= 1 ? 0xd946ef : r.driftCharge >= 0.7 ? 0xff9f1c : 0x00f0ff;
+          this.effects.spawnBurst(_v1, 1, sparkColor, 4.5, 0.28, 0.65);
+          this.effects.spawnBurst(_v2, 1, sparkColor, 4.5, 0.28, 0.65);
+        }
+      }
+    }
+
+    // Update missiles
+    this.stepMissiles(dt);
+
+    // Update particles & rings
+    this.effects.update(dt);
+
+    // Update popups
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const p = this.popups[i];
+      p.life -= dt;
+      p.worldPos.y += dt * 2.2;
+      if (p.life <= 0) this.popups.splice(i, 1);
+    }
+
+    if (this.bannerTimer > 0) {
+      this.bannerTimer -= dt;
+      if (this.bannerTimer <= 0) this.bannerText = null;
+    }
+
+    // Update Player / Spectator Camera & Dynamic RPM-Driven Engine Audio
+    const player = this.getPlayerRacer();
+    let spectateTarget = this.isSpectating
+      ? this.racers.find((r) => r.id === this.spectateTargetId) ?? this.racers[0]
+      : undefined;
+    if (spectateTarget) {
+      this.spectateTargetId = spectateTarget.id;
+    }
+    const cameraSubject = this.isSpectating ? (spectateTarget ?? player ?? this.racers[0]) : (player ?? this.racers[0]);
+
+    if (cameraSubject) {
+      if (!this.isSpectating && player && this.militaryMode === 'jet') {
+        this.updateJetCamera(dt);
+      } else if (this.isSpectating && this.spectateCamMode === 'heli') {
+        this.updateSpectatorHeliCamera(cameraSubject, dt);
+      } else {
+        this.updateChaseCamera(cameraSubject, dt);
+      }
+      this.updatePlayerEngineAudio(cameraSubject, dt, raceActive);
+    }
+
+    // Network sync @ 25Hz
+    if (this.socket && raceActive) {
+      this.netSyncAccum += dt;
+      if (this.netSyncAccum >= 0.04) {
+        this.netSyncAccum = 0;
+        for (const r of this.racers) {
+          if (r.isPlayer || (r.isBot && this.isHost)) {
+            this.socket.emit('race:state', this.serializeRacer(r));
+          }
+        }
+      }
+    }
+
+    // Check race finish
+    if (this.mode === 'racing') {
+      if (!this.spectatorOnly && player && player.finished) {
+        this.finishRace(player);
+      } else if (this.spectatorOnly) {
+        const finishedLeader = this.racers.find((r) => r.finished);
+        if (finishedLeader) {
+          this.finishRace(finishedLeader);
+        }
+      }
+    }
+
+    // Record post-race replay keyframe @ 20Hz while race is live
+    if (raceActive && this.mode === 'racing' && this.replayFrames.length < 12000) {
+      this.replaySampleAccum += dt;
+      if (this.replaySampleAccum >= 0.05) {
+        this.replaySampleAccum = 0;
+        this.captureReplayKeyframe(Math.max(0, nowMs - this.raceStartTimeMs));
+      }
+    }
+
+    // Emit HUD snapshot @ ~20Hz (critical events flush immediately via hudAccum = 1)
+    this.hudAccum += dt;
+    if (this.hudAccum >= 0.05 && cameraSubject) {
+      this.hudAccum = 0;
+      this.emitHudSnapshot(cameraSubject, nowMs, countdownText, untilStartMs > 0);
+    }
+  }
+
+  private stepSimulatedRacer(r: RacerEntity, dt: number, nowMs: number): void {
+    const body = r.body!;
+
+    // Timers
+    if (r.nitroTimer > 0) r.nitroTimer = Math.max(0, r.nitroTimer - dt);
+    if (r.shieldTimer > 0) r.shieldTimer = Math.max(0, r.shieldTimer - dt);
+    if (r.spinTimer > 0) r.spinTimer = Math.max(0, r.spinTimer - dt);
+    if (r.empSlowTimer > 0) r.empSlowTimer = Math.max(0, r.empSlowTimer - dt);
+    if (r.boostPadCooldown > 0) r.boostPadCooldown = Math.max(0, r.boostPadCooldown - dt);
+    if (r.oilCooldown > 0) r.oilCooldown = Math.max(0, r.oilCooldown - dt);
+    if (r.reverseTimer > 0) r.reverseTimer = Math.max(0, r.reverseTimer - dt);
+    if (r.freezeTimer > 0) r.freezeTimer = Math.max(0, r.freezeTimer - dt);
+    if (r.hyperChaosTimer > 0) r.hyperChaosTimer = Math.max(0, r.hyperChaosTimer - dt);
+
+    // Determine controls (player or AI bot / spectator autopilot)
+    let throttle = 0;
+    let steerInput = 0;
+    let wantDrift = false;
+    let wantUseItem = false;
+
+    if (r.isPlayer && !r.finished && !this.isSpectating) {
+      const kbThrottle = (this.input.forward ? 1 : 0) - (this.input.backward ? 1 : 0);
+      const kbSteer = (this.input.left ? 1 : 0) - (this.input.right ? 1 : 0);
+      throttle = kbThrottle !== 0 ? kbThrottle : this.input.joystickActive ? this.input.joystickThrottle : 0;
+      const rawSteer =
+        kbSteer !== 0 ? kbSteer : this.input.joystickActive ? this.input.joystickSteer * 0.92 : 0;
+      const steerDampRate = kbSteer !== 0 ? 8.5 : 13.0;
+      this.playerSmoothedSteer = THREE.MathUtils.damp(this.playerSmoothedSteer, rawSteer, steerDampRate, dt);
+      steerInput = this.playerSmoothedSteer;
+      wantDrift = this.input.drift;
+      if (this.input.useItemPressed) {
+        wantUseItem = true;
+        this.input.useItemPressed = false;
+      }
+    } else {
+      // AI Bot navigation (also drives player car smoothly after crossing finish line)
+      const lookIdx = (r.nearestIdx + 12) % TRACK_SAMPLES;
+      const targetSample = this.track.samples[lookIdx];
+      _v1.copy(targetSample.point).addScaledVector(targetSample.right, r.botLaneOffset);
+      _v2.subVectors(_v1, r.pos);
+      _forward.set(0, 0, -1).applyQuaternion(r.quat);
+      _right.set(1, 0, 0).applyQuaternion(r.quat);
+
+      const rightDot = _v2.dot(_right);
+      const fwdDot = _v2.dot(_forward);
+      const angleErr = Math.atan2(rightDot, fwdDot);
+
+      steerInput = THREE.MathUtils.clamp(-angleErr * 2.2, -1, 1);
+      throttle = Math.abs(angleErr) > 0.65 && r.speed > 38 ? 0.25 : 0.94;
+      wantDrift = Math.abs(angleErr) > 0.55 && Math.abs(angleErr) < 1.8 && r.speed > 34;
+
+      if (r.activePowerUp && !r.finished) {
+        r.botItemDelay -= dt;
+        if (r.botItemDelay <= 0) {
+          wantUseItem = true;
+          r.botItemDelay = 2.0 + Math.random() * 2.0;
+        }
+      }
+    }
+
+    if (r.reverseTimer > 0) {
+      steerInput = -steerInput;
+    }
+
+    if (r.hyperChaosTimer > 0) {
+      throttle = 1;
+    }
+
+    if (r.freezeTimer > 0) {
+      throttle = 0;
+      steerInput = 0;
+      wantDrift = false;
+      body.velocity.x *= Math.exp(-16 * dt);
+      body.velocity.z *= Math.exp(-16 * dt);
+    }
+
+    if (r.spinTimer > 0) {
+      throttle = 0;
+      steerInput = 0;
+      wantDrift = false;
+    }
+
+    if (wantUseItem) {
+      if (r.isPlayer && this.militaryMode === 'base') {
+        this.fireMilitaryRocket();
+      } else if (r.activePowerUp) {
+        this.activatePowerUp(r);
+      }
+    }
+
+    // Prevent physics collisions from tumbling chassis through the road
+    body.angularVelocity.set(0, 0, 0);
+
+    const inBase = r.isPlayer && this.militaryMode === 'base';
+    let surfaceUp: THREE.Vector3;
+    let surfaceY: number;
+    let rampLiftSlope = 0;
+
+    if (inBase) {
+      surfaceUp = _up.set(0, 1, 0);
+      surfaceY = MILITARY_BASE_BOUNDS.floorY;
+    } else {
+      // Track surface query (exact banked height) + Ramp height
+      _v1.set(body.position.x, body.position.y, body.position.z);
+      const nearest = this.track.findNearestSample(_v1, r.nearestIdx);
+      r.nearestIdx = nearest.index;
+      surfaceUp = nearest.up;
+      surfaceY = nearest.surfaceY;
+
+      for (const ramp of this.track.ramps) {
+        _v2.subVectors(_v1, ramp.position);
+        const along = _v2.dot(ramp.tangent);
+        const across = _v2.dot(ramp.right);
+        if (Math.abs(along) <= ramp.length * 0.5 && Math.abs(across) <= ramp.width * 0.54) {
+          const frac = (along + ramp.length * 0.5) / ramp.length;
+          const rampTopY =
+            ramp.position.y +
+            ramp.tangent.y * along +
+            ramp.right.y * across +
+            ramp.up.y * (frac * ramp.height);
+          if (body.position.y >= rampTopY - 0.55) {
+            surfaceY = Math.max(surfaceY, rampTopY);
+            rampLiftSlope = ramp.height / ramp.length;
+          }
+        }
+      }
+    }
+
+    const carCenterTargetY = surfaceY + 0.42;
+    const heightDiff = body.position.y - carCenterTargetY;
+    const wasGrounded = r.grounded;
+    r.grounded = heightDiff <= 0.75;
+
+    // Suspension bounce spring
+    if (r.grounded && !wasGrounded && body.velocity.y < -4) {
+      r.suspensionVel = Math.max(-0.9, body.velocity.y * 0.08);
+      if (r.isPlayer) this.cameraShake = Math.max(this.cameraShake, 0.22);
+    }
+    const springF = -68 * r.suspensionBounce - 11 * r.suspensionVel;
+    r.suspensionVel += springF * dt;
+    r.suspensionBounce = THREE.MathUtils.clamp(r.suspensionBounce + r.suspensionVel * dt, -0.22, 0.22);
+
+    const slopeTangentVy =
+      -(body.velocity.x * surfaceUp.x + body.velocity.z * surfaceUp.z) / Math.max(0.5, surfaceUp.y);
+
+    if (body.position.y <= carCenterTargetY + 0.04) {
+      body.position.y = carCenterTargetY;
+      if (rampLiftSlope === 0) {
+        body.velocity.y = Math.max(body.velocity.y, slopeTangentVy);
+      }
+    } else if (r.grounded && rampLiftSlope === 0) {
+      // Gently hug slopes & crests when grounded without detaching
+      body.velocity.y = THREE.MathUtils.lerp(body.velocity.y, slopeTangentVy - 1.8, Math.min(1, 14 * dt));
+    }
+
+    // Current orientation vectors
+    _q1.set(body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w);
+    _forward.set(0, 0, -1).applyQuaternion(_q1).normalize();
+    _right.set(1, 0, 0).applyQuaternion(_q1).normalize();
+    _up.set(0, 1, 0).applyQuaternion(_q1).normalize();
+
+    _v3.set(body.velocity.x, body.velocity.y, body.velocity.z);
+    const forwardSpeed = _v3.dot(_forward);
+    const lateralSpeed = _v3.dot(_right);
+    r.speed = forwardSpeed;
+
+    // Align chassis up-axis smoothly with track surface normal when grounded
+    if (r.grounded) {
+      _q2.setFromUnitVectors(_up, surfaceUp);
+      _q1.premultiply(_q2).normalize();
+      body.quaternion.set(_q1.x, _q1.y, _q1.z, _q1.w);
+    }
+
+    // Steering & Drift mechanics (minimum steering floor prevents ever getting wedged in curves)
+    const activeDrive = Math.abs(forwardSpeed) > 0.8 || Math.abs(throttle) > 0.08;
+    const baseSpeedFactor = THREE.MathUtils.clamp(Math.abs(forwardSpeed) / 10, 0, 1);
+    const speedFactor = activeDrive ? Math.max(0.54, baseSpeedFactor) : baseSpeedFactor;
+    const reverseSign = forwardSpeed < -1.5 ? -1 : 1;
+    r.isDrifting = wantDrift && r.grounded && Math.abs(forwardSpeed) > 16 && Math.abs(steerInput) > 0.1;
+
+    if (r.isDrifting) {
+      r.driftCharge = Math.min(1.15, r.driftCharge + dt * r.stats.driftChargeRate);
+    } else {
+      if (r.wasDrifting && r.driftCharge >= 0.35) {
+        const tierBoost = r.driftCharge >= 1 ? 24 : r.driftCharge >= 0.7 ? 16 : 10;
+        body.velocity.x += _forward.x * tierBoost;
+        body.velocity.z += _forward.z * tierBoost;
+        r.nitroTimer = Math.max(r.nitroTimer, r.driftCharge >= 1 ? 1.1 : 0.65);
+        if (r.isPlayer) {
+          this.driftBoosts++;
+          soundFX.playNitroBoost();
+          this.showBanner('DRIFT BOOST!', 'boost', 1.0);
+        }
+      }
+      r.driftCharge = 0;
+    }
+    r.wasDrifting = r.isDrifting;
+
+    r.steerAngle = THREE.MathUtils.damp(r.steerAngle, steerInput * 0.68, 12, dt);
+    const turnMultiplier = r.isDrifting ? 1.38 : 1.08;
+    const highSpeedSens = r.isPlayer
+      ? THREE.MathUtils.lerp(1.0, 0.85, THREE.MathUtils.clamp(Math.abs(forwardSpeed) / r.stats.maxSpeed, 0, 1))
+      : 1.0;
+    const yawRate = steerInput * r.stats.turnRate * turnMultiplier * highSpeedSens * speedFactor * reverseSign;
+
+    if (Math.abs(yawRate) > 0.001) {
+      _q2.setFromAxisAngle(surfaceUp, yawRate * dt);
+      _q1.premultiply(_q2).normalize();
+      body.quaternion.set(_q1.x, _q1.y, _q1.z, _q1.w);
+    }
+
+    // Acceleration & Top Speed
+    const empPenalty = r.empSlowTimer > 0 ? 0.56 : 1.0;
+    const hyperMult = r.hyperChaosTimer > 0 ? 1.65 : 1.0;
+    const nitroMult = r.nitroTimer > 0 ? 1.36 : 1.0;
+    const effectiveMaxSpeed = r.stats.maxSpeed * empPenalty * nitroMult * hyperMult;
+    const effectiveAccel = r.stats.accel * (r.nitroTimer > 0 ? 1.65 : 1.0) * hyperMult * empPenalty;
+
+    if (r.grounded && throttle !== 0) {
+      const accelPush = throttle > 0 ? effectiveAccel : effectiveAccel * 0.72;
+      if (throttle > 0 && forwardSpeed < effectiveMaxSpeed) {
+        body.velocity.x += _forward.x * throttle * accelPush * dt;
+        body.velocity.z += _forward.z * throttle * accelPush * dt;
+      } else if (throttle < 0 && forwardSpeed > -22) {
+        body.velocity.x += _forward.x * throttle * accelPush * dt;
+        body.velocity.z += _forward.z * throttle * accelPush * dt;
+      }
+    }
+
+    // Ramp upward launch velocity
+    if (rampLiftSlope > 0 && forwardSpeed > 18) {
+      const targetVy = forwardSpeed * rampLiftSlope * 1.12 + slopeTangentVy;
+      if (body.velocity.y < targetVy) {
+        body.velocity.y = targetVy;
+      }
+    }
+
+    // Lateral tire grip damping
+    if (r.grounded) {
+      const grip = r.isDrifting ? 2.1 : r.stats.lateralGrip;
+      const latKill = lateralSpeed * Math.min(1, grip * dt);
+      body.velocity.x -= _right.x * latKill;
+      body.velocity.z -= _right.z * latKill;
+
+      // Natural coasting drag when off throttle
+      if (throttle === 0) {
+        const drag = Math.exp(-1.1 * dt);
+        body.velocity.x *= drag;
+        body.velocity.z *= drag;
+      }
+    }
+
+    // Clamp excessive horizontal speed
+    const horizSpeed = Math.hypot(body.velocity.x, body.velocity.z);
+    if (horizSpeed > effectiveMaxSpeed * 1.15) {
+      const scale = (effectiveMaxSpeed * 1.15) / horizSpeed;
+      body.velocity.x *= scale;
+      body.velocity.z *= scale;
+    }
+
+    // Track Interactions & Lap Progression (only on the race circuit)
+    if (!inBase) {
+      this.checkTrackInteractions(r, nowMs);
+      this.updateLapProgress(r, r.nearestIdx, nowMs);
+    }
+  }
+
+  private stepJetFlight(player: RacerEntity, dt: number): void {
+    // Tick Troll / status timers cleanly while airborne
+    if (player.reverseTimer > 0) player.reverseTimer = Math.max(0, player.reverseTimer - dt);
+    if (player.freezeTimer > 0) player.freezeTimer = Math.max(0, player.freezeTimer - dt);
+    if (player.hyperChaosTimer > 0) player.hyperChaosTimer = Math.max(0, player.hyperChaosTimer - dt);
+    if (player.empSlowTimer > 0) player.empSlowTimer = Math.max(0, player.empSlowTimer - dt);
+    if (player.spinTimer > 0) player.spinTimer = Math.max(0, player.spinTimer - dt);
+    if (player.shieldTimer > 0) player.shieldTimer = Math.max(0, player.shieldTimer - dt);
+    if (player.sizeTimer > 0) {
+      player.sizeTimer = Math.max(0, player.sizeTimer - dt);
+      if (player.sizeTimer <= 0) player.targetScale = 1;
+    }
+    player.currentScale = THREE.MathUtils.damp(player.currentScale, player.targetScale, 8, dt);
+
+    const kbThrottle = (this.input.forward ? 1 : 0) - (this.input.backward ? 1 : 0);
+    const kbSteer = (this.input.left ? 1 : 0) - (this.input.right ? 1 : 0);
+    let throttleInput = kbThrottle !== 0 ? kbThrottle : this.input.joystickActive ? this.input.joystickThrottle : 0;
+    let rawSteer = kbSteer !== 0 ? kbSteer : this.input.joystickActive ? this.input.joystickSteer : 0;
+    let climbInput = (this.input.drift || this.input.jetClimb ? 1 : 0) - (this.input.jetDive ? 1 : 0);
+
+    if (player.reverseTimer > 0) {
+      rawSteer = -rawSteer;
+      climbInput = -climbInput;
+    }
+    if (player.hyperChaosTimer > 0) {
+      throttleInput = 1;
+    }
+    if (player.freezeTimer > 0) {
+      throttleInput = -1;
+      rawSteer = 0;
+      climbInput = 0;
+    }
+
+    this.playerSmoothedSteer = THREE.MathUtils.damp(this.playerSmoothedSteer, rawSteer, 8.5, dt);
+
+    // Smooth yaw & dramatic wing banking (or spin barrel-roll on Yeet)
+    this.jetYaw += this.playerSmoothedSteer * 1.55 * dt;
+    const targetRoll = player.spinTimer > 0 ? this.jetRoll + dt * 11.5 : this.playerSmoothedSteer * 0.72;
+    this.jetRoll = player.spinTimer > 0 ? targetRoll : THREE.MathUtils.damp(this.jetRoll, targetRoll, 7.5, dt);
+    this.jetPitch = THREE.MathUtils.damp(this.jetPitch, climbInput * 0.28, 6.5, dt);
+
+    // Cruise speed 64 m/s, Afterburner up to 124 m/s (168 in Hyper Chaos), Airbrake down to 34 m/s
+    let targetSpeed =
+      throttleInput > 0.15
+        ? 64 + throttleInput * 60
+        : throttleInput < -0.15
+          ? 64 + throttleInput * 30
+          : 64;
+    if (player.hyperChaosTimer > 0) targetSpeed = 168;
+    if (player.empSlowTimer > 0) targetSpeed *= 0.65;
+    if (player.freezeTimer > 0) targetSpeed = 24;
+    this.jetSpeed = THREE.MathUtils.damp(this.jetSpeed, targetSpeed, 3.6, dt);
+
+    // Compute forward flight vector from yaw & pitch (nose is -Z)
+    _euler.set(this.jetPitch, this.jetYaw, this.jetRoll, 'YXZ');
+    _q1.setFromEuler(_euler);
+    _forward.set(0, 0, -1).applyQuaternion(_q1).normalize();
+
+    this.jetPos.addScaledVector(_forward, this.jetSpeed * dt);
+    // Direct vertical altitude assist for responsive climbing/diving
+    if (climbInput !== 0) {
+      this.jetPos.y += climbInput * 14 * dt;
+    }
+
+    // Airspace ceiling & safe minimum canyon altitude clamp (zero ground noclip)
+    this.jetPos.y = THREE.MathUtils.clamp(this.jetPos.y, 15, 118);
+    this.jetPos.x = THREE.MathUtils.clamp(this.jetPos.x, -420, 420);
+    this.jetPos.z = THREE.MathUtils.clamp(this.jetPos.z, -310, 450);
+
+    if (this.playerJetRig) {
+      this.playerJetRig.root.position.copy(this.jetPos);
+      this.playerJetRig.root.quaternion.copy(_q1);
+      this.playerJetRig.root.scale.setScalar(player.currentScale);
+      this.playerJetRig.updateVisuals({
+        dt,
+        throttle: THREE.MathUtils.clamp((this.jetSpeed - 30) / 94, 0, 1),
+        afterburner: throttleInput > 0.45,
+        airborne: true,
+      });
+
+      // Afterburner exhaust vapor trail
+      if (Math.random() < (throttleInput > 0.45 ? 0.85 : 0.35)) {
+        _v1.copy(this.jetPos).addScaledVector(_forward, -5.6);
+        this.effects.spawnBurst(_v1, 1, throttleInput > 0.45 ? 0x38bdf8 : 0x94a3b8, 2.5, 0.35, 0.7);
+      }
+    }
+
+    // Sync player entity & physics proxy so multiplayer, radar, and HUD stay 100% consistent
+    player.pos.copy(this.jetPos);
+    player.quat.copy(_q1);
+    player.speed = this.jetSpeed;
+    player.vel.copy(_forward).multiplyScalar(this.jetSpeed);
+    player.nitroTimer = throttleInput > 0.45 ? 0.25 : 0;
+    if (player.body) {
+      player.body.position.set(this.jetPos.x, this.jetPos.y, this.jetPos.z);
+      player.body.velocity.set(0, 0, 0);
+      player.body.angularVelocity.set(0, 0, 0);
+      player.body.quaternion.set(_q1.x, _q1.y, _q1.z, _q1.w);
+    }
+
+    if (this.input.useItemPressed) {
+      this.input.useItemPressed = false;
+      this.fireMilitaryRocket();
+    }
+  }
+
+  private checkTrackInteractions(r: RacerEntity, nowMs: number): void {
+    const body = r.body!;
+    // Use current car body center so elevated item boxes/coins and ground pads match accurately
+    _v1.set(body.position.x, body.position.y, body.position.z);
+
+    // Speed Boost Strips
+    if (r.boostPadCooldown <= 0) {
+      for (const pad of this.track.boostPads) {
+        if (_v1.distanceToSquared(pad.position) < pad.radius * pad.radius) {
+          r.boostPadCooldown = 0.85;
+          r.nitroTimer = Math.max(r.nitroTimer, 1.35);
+          body.velocity.x += pad.tangent.x * 24;
+          body.velocity.z += pad.tangent.z * 24;
+          if (r.isPlayer) {
+            this.boostPadsHit++;
+            soundFX.playNitroBoost();
+            this.cameraShake = Math.max(this.cameraShake, 0.25);
+            this.addPopup('BOOST PAD!', '#00f0ff', _v1);
+          }
+          break;
+        }
+      }
+    }
+
+    // Oil Slicks (with per-racer cooldown so car never gets stuck in an infinite spin-out loop)
+    if (r.spinTimer <= 0 && r.oilCooldown <= 0) {
+      for (const oil of this.track.oilSlicks) {
+        if (_v1.distanceToSquared(oil.position) < oil.radius * oil.radius) {
+          r.oilCooldown = 2.6;
+          if (r.shieldTimer > 0) {
+            r.shieldTimer = 0;
+            if (r.isPlayer) {
+              soundFX.playShieldActivate();
+              this.addPopup('SHIELD BLOCKED OIL!', '#00f0ff', _v1);
+            }
+          } else {
+            r.spinTimer = r.stats.stunDuration;
+            body.velocity.x *= 0.45;
+            body.velocity.z *= 0.45;
+            if (r.isPlayer) {
+              soundFX.playExplosion();
+              this.cameraShake = Math.max(this.cameraShake, 0.55);
+              this.showBanner('OIL SLICK SPIN-OUT!', 'warning', 1.3);
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    // Mystery Item Boxes (3s respawn)
+    for (const box of this.track.itemBoxes) {
+      if (!box.active) continue;
+      if (_v1.distanceToSquared(box.position) < 3.4 * 3.4) {
+        box.active = false;
+        box.respawnTimer = 3.0;
+        box.respawnAtMs = nowMs + 3000;
+        box.mesh.visible = false;
+        this.effects.spawnBurst(box.position, 14, 0xffd166, 9, 0.45, 0.9);
+
+        if (this.socket) {
+          this.socket.emit('race:item_pickup', { boxId: box.id });
+        }
+
+        if (!r.activePowerUp) {
+          const picked = POWERUP_POOL[Math.floor(Math.random() * POWERUP_POOL.length)];
+          r.activePowerUp = picked;
+          if (r.isPlayer) {
+            soundFX.playPowerUpChime();
+            this.addPopup(picked.toUpperCase() + '!', '#ffd166', _v1);
+          }
+        }
+        break;
+      }
+    }
+
+    // Coin Pickups
+    if (r.isPlayer) {
+      for (const coin of this.track.coins) {
+        if (!coin.active) continue;
+        if (_v1.distanceToSquared(coin.position) < 3.0 * 3.0) {
+          coin.active = false;
+          coin.respawnTimer = 10.0;
+          coin.mesh.visible = false;
+          this.raceCoinsEarned += 25;
+          soundFX.playCoinPickup();
+          this.effects.spawnBurst(coin.position, 8, 0xffd700, 7, 0.35, 0.7);
+          this.addPopup('+25 COINS', '#ffd700', coin.position);
+          break;
+        }
+      }
+    }
+  }
+
+  private activatePowerUp(r: RacerEntity): void {
+    const item = r.activePowerUp;
+    if (!item) return;
+    r.activePowerUp = null;
+    if (r.isPlayer) this.powerUpsUsed++;
+
+    if (item === 'nitro') {
+      r.nitroTimer = r.stats.nitroDuration;
+      if (r.body) {
+        _forward.set(0, 0, -1).applyQuaternion(r.quat);
+        r.body.velocity.x += _forward.x * 22;
+        r.body.velocity.z += _forward.z * 22;
+      }
+      if (r.isPlayer) {
+        soundFX.playNitroBoost();
+        this.cameraShake = Math.max(this.cameraShake, 0.35);
+        this.showBanner('NITRO SURGE!', 'boost', 1.2);
+      }
+    } else if (item === 'shield') {
+      r.shieldTimer = r.stats.shieldDuration;
+      if (r.isPlayer) {
+        soundFX.playShieldActivate();
+        this.showBanner('ENERGY SHIELD ONLINE', 'info', 1.2);
+      }
+    } else if (item === 'emp') {
+      this.effects.spawnEmpRing(r.pos);
+      if (r.isPlayer) soundFX.playEmpPulse();
+      if (this.socket) {
+        this.socket.emit('race:emp_pulse', {
+          ownerId: r.id,
+          position: { x: r.pos.x, y: r.pos.y, z: r.pos.z },
+        });
+      }
+      for (const other of this.racers) {
+        if (other.id === r.id) continue;
+        if (other.pos.distanceTo(r.pos) < 17) {
+          if (r.isPlayer) {
+            this.combatHits++;
+            this.raceCoinsEarned += 35;
+            this.addPopup('EMP HIT +35', '#00f0ff', other.pos);
+          }
+          if (other.body) {
+            this.applyHitToRacer(other, 'emp', r.id);
+          } else if (this.socket) {
+            this.socket.emit('race:hit_player', { targetId: other.id, attackerId: r.id, sourceType: 'emp' });
+          }
+        }
+      }
+    } else if (item === 'missile') {
+      // Find nearest opponent ahead along progress (or nearest overall)
+      let target: RacerEntity | null = null;
+      let bestScore = Infinity;
+      for (const other of this.racers) {
+        if (other.id === r.id || other.finished) continue;
+        const deltaProg = other.totalProgress - r.totalProgress;
+        const score = deltaProg >= -0.02 ? deltaProg : deltaProg + 4;
+        if (score < bestScore) {
+          bestScore = score;
+          target = other;
+        }
+      }
+
+      _forward.set(0, 0, -1).applyQuaternion(r.quat).normalize();
+      const spawnPos = r.pos.clone().addScaledVector(_forward, 3.2).add(new THREE.Vector3(0, 0.9, 0));
+      const missileId = `msl-${r.id}-${Date.now()}`;
+      const mesh = this.effects.createMissileMesh();
+      mesh.position.copy(spawnPos);
+      _v1.copy(spawnPos).add(_forward);
+      mesh.lookAt(_v1);
+
+      this.missiles.push({
+        id: missileId,
+        ownerId: r.id,
+        targetId: target?.id ?? null,
+        mesh,
+        pos: spawnPos,
+        vel: _forward.clone().multiplyScalar(92),
+        life: 4.5,
+        isRemote: false,
+      });
+
+      if (r.isPlayer) {
+        soundFX.playMissileLaunch();
+        this.showBanner(target ? `MISSILE LOCKED: ${target.name}` : 'MISSILE FIRED!', 'combat', 1.1);
+      }
+
+      if (this.socket) {
+        this.socket.emit('race:fire_missile', {
+          missileId,
+          ownerId: r.id,
+          position: { x: spawnPos.x, y: spawnPos.y, z: spawnPos.z },
+          direction: { x: _forward.x, y: _forward.y, z: _forward.z },
+          targetId: target?.id ?? null,
+        });
+      }
+    }
+  }
+
+  private stepMissiles(dt: number): void {
+    for (let i = this.missiles.length - 1; i >= 0; i--) {
+      const m = this.missiles[i];
+      m.life -= dt;
+
+      // Homing guidance toward target (zero GC, preserves high rocket speeds)
+      const missileSpeed = Math.max(92, m.vel.length());
+      if (m.targetId) {
+        const target = this.racers.find((r) => r.id === m.targetId);
+        if (target) {
+          _v1.subVectors(target.pos, m.pos);
+          _v1.y += 0.7;
+          _v1.normalize();
+          const currentDir = _v2.copy(m.vel).normalize();
+          currentDir.lerp(_v1, 1 - Math.exp(-7.2 * dt)).normalize();
+          m.vel.copy(currentDir).multiplyScalar(missileSpeed);
+        }
+      }
+
+      m.pos.addScaledVector(m.vel, dt);
+      m.mesh.position.copy(m.pos);
+      _v1.copy(m.pos).add(m.vel);
+      m.mesh.lookAt(_v1);
+
+      // Smoke trail
+      if (Math.random() < 0.75) {
+        this.effects.spawnBurst(m.pos, 1, 0xffaa44, 2.2, 0.25, 0.6);
+      }
+
+      // Check impact against racers (remote missiles detonate visually too)
+      let impacted = false;
+      const hitRadiusSq = missileSpeed > 105 ? 4.4 * 4.4 : 3.4 * 3.4;
+      for (const r of this.racers) {
+        if (r.id === m.ownerId) continue;
+        if (r.pos.distanceToSquared(m.pos) < hitRadiusSq) {
+          impacted = true;
+          this.effects.spawnBurst(m.pos, 28, 0xff4d29, 15, 0.62, 1.35);
+          soundFX.playExplosion();
+          if (!m.isRemote) {
+            if (m.ownerId === this.playerId) {
+              this.hitstopTimer = 0.045;
+              this.cameraShake = Math.max(this.cameraShake, 0.45);
+              this.combatHits++;
+              this.raceCoinsEarned += 50;
+              this.addPopup('DIRECT HIT +50', '#ff3b5c', r.pos);
+            }
+            if (r.body) {
+              this.applyHitToRacer(r, 'missile', m.ownerId);
+            } else if (this.socket) {
+              this.socket.emit('race:hit_player', {
+                targetId: r.id,
+                attackerId: m.ownerId,
+                sourceType: 'missile',
+              });
+            }
+          }
+          break;
+        }
+      }
+
+      // Detonate if hitting canyon ground floor
+      if (!impacted && m.pos.y < -1.2) {
+        impacted = true;
+        this.effects.spawnBurst(m.pos, 18, 0xff6b2b, 11, 0.45, 1.1);
+        soundFX.playExplosion();
+      }
+
+      if (impacted || m.life <= 0) {
+        this.effects.removeMissileMesh(m.mesh);
+        this.missiles.splice(i, 1);
+      }
+    }
+  }
+
+  private applyHitToRacer(target: RacerEntity, source: 'missile' | 'emp', attackerId: string): void {
+    void attackerId;
+    if (target.shieldTimer > 0) {
+      target.shieldTimer = 0;
+      this.effects.spawnBurst(target.pos, 16, 0x00f0ff, 10, 0.45, 0.9);
+      if (target.isPlayer) {
+        soundFX.playShieldActivate();
+        this.showBanner('SHIELD ABSORBED HIT!', 'info', 1.2);
+      }
+      return;
+    }
+
+    if (source === 'missile') {
+      target.spinTimer = target.stats.stunDuration;
+      if (target.body) {
+        target.body.velocity.x *= 0.35;
+        target.body.velocity.z *= 0.35;
+        target.body.velocity.y += 7.5;
+      }
+      if (target.isPlayer) {
+        soundFX.playExplosion();
+        this.hitstopTimer = 0.05;
+        this.cameraShake = Math.max(this.cameraShake, 0.72);
+        this.showBanner('MISSILE IMPACT!', 'warning', 1.4);
+      }
+    } else if (source === 'emp') {
+      target.empSlowTimer = 2.6;
+      if (target.isPlayer) {
+        this.cameraShake = Math.max(this.cameraShake, 0.4);
+        this.showBanner('EMP SHOCKWAVE!', 'warning', 1.2);
+      }
+    }
+  }
+
+  private updateLapProgress(r: RacerEntity, sampleIdx: number, nowMs: number): void {
+    const cp = Math.floor((sampleIdx / TRACK_SAMPLES) * TOTAL_CHECKPOINTS);
+    const diff = (cp - r.checkpoint + TOTAL_CHECKPOINTS) % TOTAL_CHECKPOINTS;
+
+    // Allow forward checkpoint advancement (1..4 checkpoints per tick)
+    if (diff >= 1 && diff <= 4) {
+      const prevCp = r.checkpoint;
+      // Crossed finish line from checkpoint >= 12 into 0..2
+      if (prevCp >= TOTAL_CHECKPOINTS - 4 && cp < 3) {
+        const lapDuration = nowMs - r.lapStartTimeMs;
+        if (lapDuration > 8000) {
+          r.checkpoint = cp;
+          if (r.bestLapMs === null || lapDuration < r.bestLapMs) {
+            r.bestLapMs = lapDuration;
+          }
+          r.lapStartTimeMs = nowMs;
+          if (r.isPlayer) this.lapsCompleted++;
+          if (r.lap >= TOTAL_LAPS) {
+            r.finished = true;
+            r.finishTimeMs = Math.max(0, nowMs - this.raceStartTimeMs);
+          } else {
+            r.lap += 1;
+            if (r.isPlayer) {
+              soundFX.playPowerUpChime();
+              this.showBanner(r.lap === TOTAL_LAPS ? 'FINAL LAP!' : `LAP ${r.lap} / ${TOTAL_LAPS}`, 'info', 1.6);
+            }
+          }
+        }
+      } else {
+        r.checkpoint = cp;
+      }
+    }
+
+    const t = sampleIdx / TRACK_SAMPLES;
+    // Prevent start-line reversal exploit on any lap when checkpoint <= 2
+    if (r.checkpoint <= 2 && t > 0.75) {
+      r.totalProgress = (r.lap - 1) + (t - 1);
+    } else if (r.checkpoint >= TOTAL_CHECKPOINTS - 3 && t < 0.25) {
+      r.totalProgress = r.lap + t;
+    } else {
+      r.totalProgress = (r.lap - 1) + t;
+    }
+  }
+
+  private setCameraFov(targetFov: number, dampRate: number, dt: number): void {
+    const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, dampRate, dt);
+    if (Math.abs(nextFov - this.camera.fov) > 0.015) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private updateChaseCamera(player: RacerEntity, dt: number): void {
+    const targetFov = player.nitroTimer > 0 ? 78 : 62 + Math.min(8, (Math.abs(player.speed) / 70) * 8);
+    this.setCameraFov(targetFov, 7, dt);
+
+    _forward.set(0, 0, -1).applyQuaternion(player.quat);
+    _up.set(0, 1, 0);
+
+    const distBack = player.nitroTimer > 0 ? 9.4 : 8.4;
+    const heightUp = 3.65;
+    _v1.copy(player.pos).addScaledVector(_forward, -distBack).addScaledVector(_up, heightUp);
+
+    this.camera.position.set(
+      THREE.MathUtils.damp(this.camera.position.x, _v1.x, 10, dt),
+      THREE.MathUtils.damp(this.camera.position.y, _v1.y, 8, dt),
+      THREE.MathUtils.damp(this.camera.position.z, _v1.z, 10, dt),
+    );
+
+    if (this.cameraShake > 0) {
+      this.camera.position.x += (Math.random() - 0.5) * this.cameraShake;
+      this.camera.position.y += (Math.random() - 0.5) * this.cameraShake * 0.7;
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 2.4);
+    }
+
+    // Prevent chase camera from clipping below the banked road, military tarmac, or canyon terrain
+    const minCamY =
+      player.isPlayer && this.militaryMode === 'base'
+        ? MILITARY_BASE_BOUNDS.floorY + 1.45
+        : Math.max(-0.2, this.track.findNearestSample(this.camera.position, player.nearestIdx).surfaceY + 1.45);
+    if (this.camera.position.y < minCamY) {
+      this.camera.position.y = minCamY;
+    }
+
+    _v2.copy(player.pos).addScaledVector(_forward, 7.5).addScaledVector(_up, 1.25);
+    this.camera.lookAt(_v2);
+  }
+
+  private updateSpectatorHeliCamera(target: RacerEntity, dt: number): void {
+    this.setCameraFov(58, 6, dt);
+
+    _forward.set(0, 0, -1).applyQuaternion(target.quat);
+    _v1.copy(target.pos).addScaledVector(_forward, -16);
+    _v1.y += 18;
+
+    this.camera.position.set(
+      THREE.MathUtils.damp(this.camera.position.x, _v1.x, 5.5, dt),
+      THREE.MathUtils.damp(this.camera.position.y, _v1.y, 5.0, dt),
+      THREE.MathUtils.damp(this.camera.position.z, _v1.z, 5.5, dt),
+    );
+
+    _v2.copy(target.pos).addScaledVector(_forward, 6);
+    _v2.y += 1.2;
+    this.camera.lookAt(_v2);
+  }
+
+  private updateJetCamera(dt: number): void {
+    const afterburner = this.jetSpeed > 88;
+    const targetFov = afterburner ? 84 : 68 + Math.min(8, ((this.jetSpeed - 34) / 90) * 8);
+    this.setCameraFov(targetFov, 6, dt);
+
+    _euler.set(this.jetPitch * 0.6, this.jetYaw, 0, 'YXZ');
+    _q2.setFromEuler(_euler);
+    _forward.set(0, 0, -1).applyQuaternion(_q2).normalize();
+    _up.set(0, 1, 0);
+
+    const distBack = afterburner ? 18.5 : 16.2;
+    const heightUp = 5.4;
+    _v1.copy(this.jetPos).addScaledVector(_forward, -distBack).addScaledVector(_up, heightUp);
+
+    this.camera.position.set(
+      THREE.MathUtils.damp(this.camera.position.x, _v1.x, 8.5, dt),
+      THREE.MathUtils.damp(this.camera.position.y, _v1.y, 7.5, dt),
+      THREE.MathUtils.damp(this.camera.position.z, _v1.z, 8.5, dt),
+    );
+
+    if (this.cameraShake > 0) {
+      this.camera.position.x += (Math.random() - 0.5) * this.cameraShake;
+      this.camera.position.y += (Math.random() - 0.5) * this.cameraShake * 0.7;
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 2.4);
+    }
+
+    if (this.camera.position.y < 6.0) {
+      this.camera.position.y = 6.0;
+    }
+
+    _v2.copy(this.jetPos).addScaledVector(_forward, 24);
+    _v2.y -= 1.8;
+    this.camera.lookAt(_v2);
+  }
+
+  private enforceMapContainment(r: RacerEntity): void {
+    const body = r.body!;
+    body.angularVelocity.set(0, 0, 0);
+
+    // Fort Helios Military Base plateau containment when off-circuit
+    if (r.isPlayer && this.militaryMode === 'base') {
+      if (body.position.x < MILITARY_BASE_BOUNDS.minX) {
+        body.position.x = MILITARY_BASE_BOUNDS.minX;
+        if (body.velocity.x < 0) body.velocity.x *= -0.35;
+      } else if (body.position.x > MILITARY_BASE_BOUNDS.maxX) {
+        body.position.x = MILITARY_BASE_BOUNDS.maxX;
+        if (body.velocity.x > 0) body.velocity.x *= -0.35;
+      }
+      if (body.position.z < MILITARY_BASE_BOUNDS.minZ) {
+        body.position.z = MILITARY_BASE_BOUNDS.minZ;
+        if (body.velocity.z < 0) body.velocity.z *= -0.35;
+      } else if (body.position.z > MILITARY_BASE_BOUNDS.maxZ) {
+        body.position.z = MILITARY_BASE_BOUNDS.maxZ;
+        if (body.velocity.z > 0) body.velocity.z *= -0.35;
+      }
+      const baseFloorY = MILITARY_BASE_BOUNDS.floorY + 0.42;
+      if (body.position.y < baseFloorY) {
+        body.position.y = baseFloorY;
+        if (body.velocity.y < 0) body.velocity.y = 0;
+      }
+      return;
+    }
+
+    _v1.set(body.position.x, body.position.y, body.position.z);
+    const nearest = this.track.findNearestSample(_v1, r.nearestIdx);
+    r.nearestIdx = nearest.index;
+    const trackRight = nearest.right;
+
+    // 1. Arcade Wall-Glide Containment (keeps car inside neon barriers & auto-guides nose cleanly around curves)
+    const maxLat = TRACK_HALF_WIDTH - 1.45;
+    let effectiveLat = nearest.lateralOffset;
+    if (Math.abs(effectiveLat) > maxLat) {
+      const sign = Math.sign(effectiveLat);
+      const pushIn = Math.abs(effectiveLat) - maxLat + 0.22;
+      body.position.x -= trackRight.x * sign * pushIn;
+      body.position.z -= trackRight.z * sign * pushIn;
+      effectiveLat = sign * (maxLat - 0.22);
+
+      const trackTan = nearest.tangent;
+      const vn = body.velocity.x * trackRight.x + body.velocity.z * trackRight.z;
+      const vTan = body.velocity.x * trackTan.x + body.velocity.z * trackTan.z;
+      if (vn * sign > 0) {
+        // Redirect impact cleanly along the curve tangent with a gentle inward kick off the rail
+        const keptTan = vTan * 0.94;
+        const inwardKick = Math.min(7.5, Math.max(2.6, Math.abs(vn) * 0.24));
+        body.velocity.x = trackTan.x * keptTan - trackRight.x * sign * inwardKick;
+        body.velocity.z = trackTan.z * keptTan - trackRight.z * sign * inwardKick;
+        if (r.isPlayer && Math.abs(vn) > 7) {
+          this.cameraShake = Math.max(this.cameraShake, 0.24);
+          this.effects.spawnBurst(r.pos, 7, 0x00e5ff, 6, 0.3, 0.7);
+        }
+      }
+
+      // Smoothly guide car's nose away from the barrier toward the curve tangent so it never wedges in a turn
+      _q1.set(body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w);
+      _forward.set(0, 0, -1).applyQuaternion(_q1).normalize();
+      const noseIntoWall = _forward.dot(trackRight) * sign;
+      if (noseIntoWall > 0.04) {
+        const travelSign = _forward.dot(trackTan) >= -0.25 ? 1 : -1;
+        _v2.copy(trackTan).multiplyScalar(travelSign).addScaledVector(trackRight, -sign * 0.14).normalize();
+        _up.copy(nearest.up).normalize();
+        _right.crossVectors(_v2, _up).normalize();
+        _v3.crossVectors(_up, _right).normalize();
+        _m1.makeBasis(_right, _up, _v3.negate());
+        _q2.setFromRotationMatrix(_m1);
+        const alignRate = noseIntoWall > 0.45 ? 0.34 : 0.18;
+        _q1.slerp(_q2, alignRate).normalize();
+        body.quaternion.set(_q1.x, _q1.y, _q1.z, _q1.w);
+      }
+    }
+
+    // Exact banked road height at the clamped lateral offset
+    const bankedFloorY = nearest.centerPoint.y + trackRight.y * effectiveLat;
+
+    // 2. Solid Ramp Containment (rides smoothly on top, blocks clipping through sides/rear wall)
+    let minFloorY = bankedFloorY + 0.42;
+    for (const ramp of this.track.ramps) {
+      _v2.set(
+        body.position.x - ramp.position.x,
+        body.position.y - ramp.position.y,
+        body.position.z - ramp.position.z,
+      );
+      const along = _v2.dot(ramp.tangent);
+      const across = _v2.dot(ramp.right);
+
+      const halfLen = ramp.length * 0.5 + 1.4;
+      const halfW = ramp.width * 0.5 + 1.05;
+      if (Math.abs(along) < halfLen && Math.abs(across) < halfW) {
+        const frac = THREE.MathUtils.clamp((along + ramp.length * 0.5) / ramp.length, 0, 1);
+        const rampTopY =
+          ramp.position.y +
+          ramp.tangent.y * along +
+          ramp.right.y * across +
+          ramp.up.y * (frac * ramp.height);
+        if (body.position.y >= rampTopY - 0.5) {
+          minFloorY = Math.max(minFloorY, rampTopY + 0.42);
+        } else {
+          // Car collided with solid side or tall rear face of ramp: push outside ramp volume
+          const penSide = halfW - Math.abs(across);
+          const penRear = halfLen - along;
+          if (penRear < penSide && along > 0) {
+            body.position.x += ramp.tangent.x * penRear;
+            body.position.z += ramp.tangent.z * penRear;
+            const vAlong = body.velocity.x * ramp.tangent.x + body.velocity.z * ramp.tangent.z;
+            if (vAlong < 0) {
+              body.velocity.x -= ramp.tangent.x * vAlong * 1.2;
+              body.velocity.z -= ramp.tangent.z * vAlong * 1.2;
+            }
+          } else {
+            const sideSign = across >= 0 ? 1 : -1;
+            body.position.x += ramp.right.x * sideSign * penSide;
+            body.position.z += ramp.right.z * sideSign * penSide;
+            const vSide = body.velocity.x * ramp.right.x + body.velocity.z * ramp.right.z;
+            if (vSide * sideSign < 0) {
+              body.velocity.x -= ramp.right.x * vSide * 1.2;
+              body.velocity.z -= ramp.right.z * vSide * 1.2;
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Strict Banked Road & Terrain Floor Clamp (never fall or clip below road/ground)
+    if (body.position.y < minFloorY) {
+      body.position.y = minFloorY;
+      if (body.velocity.y < 0) body.velocity.y = 0;
+    }
+  }
+
+  private enforceCarSeparation(): void {
+    const minDist = 2.35;
+    const minDistSq = minDist * minDist;
+    for (let i = 0; i < this.racers.length; i++) {
+      const a = this.racers[i];
+      if (!a.body || (a.isPlayer && this.militaryMode === 'jet')) continue;
+      for (let j = i + 1; j < this.racers.length; j++) {
+        const b = this.racers[j];
+        if ((b.isPlayer && this.militaryMode === 'jet') || b.vehicleMode === 'jet') continue;
+        const bx = b.body ? b.body.position.x : b.pos.x;
+        const by = b.body ? b.body.position.y : b.pos.y + 0.42;
+        const bz = b.body ? b.body.position.z : b.pos.z;
+        if (Math.abs(a.body.position.y - by) > 1.8) continue;
+
+        const dx = bx - a.body.position.x;
+        const dz = bz - a.body.position.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq > 0.0001 && dSq < minDistSq) {
+          const d = Math.sqrt(dSq);
+          const nx = dx / d;
+          const nz = dz / d;
+          const overlap = (minDist - d) * 0.5;
+          if (b.body) {
+            a.body.position.x -= nx * overlap;
+            a.body.position.z -= nz * overlap;
+            b.body.position.x += nx * overlap;
+            b.body.position.z += nz * overlap;
+          } else {
+            a.body.position.x -= nx * overlap * 2;
+            a.body.position.z -= nz * overlap * 2;
+          }
+        }
+      }
+    }
+  }
+
+  private finishRace(player: RacerEntity): void {
+    this.mode = 'finished';
+    soundFX.stopEngineLoop();
+    soundFX.playPowerUpChime();
+
+    // Sort racers by finished time first, then totalProgress
+    const sorted = [...this.racers].sort((a, b) => {
+      if (a.finished && b.finished) return (a.finishTimeMs ?? 0) - (b.finishTimeMs ?? 0);
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      return b.totalProgress - a.totalProgress;
+    });
+
+    const standings: PodiumEntry[] = sorted.map((r, idx) => {
+      const place = idx + 1;
+      const baseReward = PODIUM_REWARDS[Math.min(3, idx)] ?? 100;
+      const totalReward = r.isPlayer ? baseReward + this.raceCoinsEarned : baseReward;
+      return {
+        id: r.id,
+        name: r.name,
+        isBot: r.isBot,
+        place,
+        paintColor: r.paintColor,
+        carModel: r.carModel,
+        finishTimeMs: r.finishTimeMs,
+        bestLapMs: r.bestLapMs,
+        rewardCoins: totalReward,
+      };
+    });
+
+    const playerStanding = standings.find((s) => s.id === player.id);
+
+    // Finalize recorded post-race replay
+    const finalElapsedMs = Math.max(0, Date.now() - this.raceStartTimeMs);
+    if (this.replayFrames.length === 0) {
+      this.captureReplayKeyframe(0);
+    }
+    this.captureReplayKeyframe(Math.max(finalElapsedMs, (this.replayFrames[this.replayFrames.length - 1]?.t ?? 0) + 50));
+    const focusMeta =
+      this.replayRacersMeta.find((m) => m.id === this.replayRecorderFocusId) ?? this.replayRacersMeta[0];
+    this.lastFinishedReplay =
+      this.replayFrames.length >= 2 && this.replayRacersMeta.length > 0
+        ? {
+            version: 1,
+            trackName: 'Helios Gorge GP',
+            recordedAt: new Date().toISOString(),
+            playerName: this.replayRecorderName,
+            focusRacerId: focusMeta?.id ?? player.id,
+            durationMs: this.replayFrames[this.replayFrames.length - 1].t,
+            bestLapMs: player.bestLapMs,
+            standings,
+            racers: this.replayRacersMeta,
+            frames: this.replayFrames,
+          }
+        : null;
+
+    const missionStats: RaceMissionStats = {
+      place: playerStanding?.place ?? 4,
+      coinsCollected: this.raceCoinsEarned,
+      powerUpsUsed: this.powerUpsUsed,
+      combatHits: this.combatHits,
+      driftBoosts: this.driftBoosts,
+      boostPadsHit: this.boostPadsHit,
+      lapsCompleted: this.lapsCompleted,
+    };
+    this.callbacks.onRaceFinished(
+      standings,
+      playerStanding?.rewardCoins ?? 150,
+      player.bestLapMs,
+      missionStats,
+    );
+  }
+
+  private serializeRacer(r: RacerEntity): RacerNetState {
+    return {
+      id: r.id,
+      name: r.name,
+      isBot: r.isBot,
+      carModel: r.carModel,
+      paintColor: r.paintColor,
+      gridSlot: r.gridSlot,
+      pos: { x: r.pos.x, y: r.pos.y, z: r.pos.z },
+      quat: { x: r.quat.x, y: r.quat.y, z: r.quat.z, w: r.quat.w },
+      vel: r.body
+        ? { x: r.body.velocity.x, y: r.body.velocity.y, z: r.body.velocity.z }
+        : { x: r.vel.x, y: r.vel.y, z: r.vel.z },
+      speed: r.speed,
+      steerAngle: r.steerAngle,
+      lap: r.lap,
+      checkpoint: r.checkpoint,
+      totalProgress: r.totalProgress,
+      activePowerUp: r.activePowerUp,
+      shieldActive: r.shieldTimer > 0,
+      nitroActive: r.nitroTimer > 0,
+      spinning: r.spinTimer > 0,
+      empSlowed: r.empSlowTimer > 0,
+      finished: r.finished,
+      finishTimeMs: r.finishTimeMs,
+      bestLapMs: r.bestLapMs,
+      vehicleMode: r.vehicleMode,
+    };
+  }
+
+  private updatePlayerEngineAudio(player: RacerEntity, dt: number, raceActive: boolean): void {
+    const throttleLoad = this.input.forward
+      ? 1
+      : this.input.joystickActive && this.input.joystickThrottle > 0.08
+        ? Math.min(1, this.input.joystickThrottle)
+        : 0;
+
+    if (this.militaryMode === 'jet') {
+      const jetRpm = THREE.MathUtils.clamp((this.jetSpeed - 28) / 96, 0.25, 1.15);
+      this.playerRpmRatio = THREE.MathUtils.damp(this.playerRpmRatio, jetRpm, 8, dt);
+      this.playerGear = Math.max(1, Math.min(6, Math.ceil(this.playerRpmRatio * 6)));
+      soundFX.updateEngine(this.playerRpmRatio, false, this.jetSpeed > 88, throttleLoad, this.playerGear, true);
+      return;
+    }
+
+    if (!raceActive) {
+      this.playerGear = 1;
+      const revTarget = throttleLoad > 0.08 ? 0.2 + throttleLoad * 0.7 : 0.14;
+      const limiterFlutter =
+        throttleLoad > 0.75 && this.playerRpmRatio > 0.78 ? Math.sin(this.elapsed * 34) * 0.032 : 0;
+      const rate = throttleLoad > 0.08 ? 10 : 5.5;
+      this.playerRpmRatio = THREE.MathUtils.clamp(
+        THREE.MathUtils.damp(this.playerRpmRatio, revTarget + limiterFlutter, rate, dt),
+        0.12,
+        1.0,
+      );
+      soundFX.updateEngine(this.playerRpmRatio, false, false, throttleLoad, 1);
+      return;
+    }
+
+    const speedFrac = Math.min(1.22, Math.abs(player.speed) / Math.max(1, player.stats.maxSpeed));
+    const gearEdges = [0, 0.21, 0.38, 0.55, 0.72, 0.88, 1.3];
+    let nextGear = 1;
+    for (let g = 1; g <= 6; g++) {
+      if (speedFrac >= gearEdges[g - 1]) {
+        nextGear = g;
+      }
+    }
+
+    const prevGear = this.playerGear;
+    if (nextGear > prevGear && throttleLoad > 0.18 && player.grounded) {
+      soundFX.playGearShift(nextGear);
+      // Brief RPM drop on sequential upshift for authentic rev climb
+      this.playerRpmRatio = Math.max(0.36, this.playerRpmRatio - 0.22);
+    }
+    this.playerGear = nextGear;
+
+    const bandMin = gearEdges[nextGear - 1];
+    const bandMax = gearEdges[nextGear];
+    const inGearFrac = THREE.MathUtils.clamp((speedFrac - bandMin) / Math.max(0.08, bandMax - bandMin), 0, 1);
+
+    let targetRpm: number;
+    if (speedFrac < 0.04) {
+      targetRpm = 0.14 + throttleLoad * 0.44;
+    } else {
+      targetRpm =
+        0.28 +
+        inGearFrac * 0.66 +
+        throttleLoad * 0.09 +
+        (player.nitroTimer > 0 ? 0.15 : 0) +
+        (player.isDrifting ? 0.05 : 0);
+    }
+
+    const dampRate = targetRpm > this.playerRpmRatio ? 11.5 : 6.0;
+    this.playerRpmRatio = THREE.MathUtils.clamp(
+      THREE.MathUtils.damp(this.playerRpmRatio, targetRpm, dampRate, dt),
+      0.12,
+      1.18,
+    );
+
+    soundFX.updateEngine(
+      this.playerRpmRatio,
+      player.isDrifting && player.grounded && player.speed > 16,
+      player.nitroTimer > 0,
+      throttleLoad,
+      this.playerGear,
+    );
+  }
+
+  private emitHudSnapshot(
+    player: RacerEntity,
+    nowMs: number,
+    countdownText: string | null,
+    countdownActive: boolean,
+  ): void {
+    const sorted = [...this.racers].sort((a, b) => {
+      if (a.finished && b.finished) return (a.finishTimeMs ?? 0) - (b.finishTimeMs ?? 0);
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      return b.totalProgress - a.totalProgress;
+    });
+    const position = Math.max(1, sorted.findIndex((r) => r.id === player.id) + 1);
+
+    const speedKmh = Math.round(Math.abs(player.speed) * 3.6);
+    const rpmRatio = THREE.MathUtils.clamp(this.playerRpmRatio, 0, 1);
+    const gear = this.playerGear;
+
+    // Wrong way detection (disabled while exploring Military Base, flying Fighter Jet, or Spectating)
+    const activeMilitaryMode = !this.isSpectating && player.isPlayer ? this.militaryMode : 'none';
+    const s = this.track.samples[player.nearestIdx];
+    _forward.set(0, 0, -1).applyQuaternion(player.quat);
+    const wrongWay = activeMilitaryMode === 'none' && !this.isSpectating && player.speed > 10 && _forward.dot(s.tangent) < -0.35;
+
+    const lockedTarget = activeMilitaryMode !== 'none' ? this.findMilitaryRocketTarget(player) : null;
+    const nearParkedJet =
+      activeMilitaryMode === 'base' && player.pos.distanceTo(this.militaryBase.parkedJetPos) < 15;
+    const altitudeM = activeMilitaryMode === 'jet' ? Math.max(0, Math.round(this.jetPos.y)) : 0;
+
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const floatingPopups = this.popups
+      .map((p) => {
+        _projVec.copy(p.worldPos).project(this.camera);
+        if (_projVec.z > 1) return null;
+        return {
+          id: p.id,
+          text: p.text,
+          color: p.color,
+          x: (_projVec.x * 0.5 + 0.5) * w,
+          y: (-_projVec.y * 0.5 + 0.5) * h,
+          opacity: Math.min(1, p.life / (p.maxLife * 0.4)),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    const driftTier: 0 | 1 | 2 | 3 =
+      player.driftCharge >= 1 ? 3 : player.driftCharge >= 0.7 ? 2 : player.driftCharge >= 0.35 ? 1 : 0;
+
+    this.callbacks.onHudUpdate({
+      speedKmh,
+      rpmRatio,
+      gear,
+      position,
+      totalRacers: this.racers.length,
+      lap: player.lap,
+      totalLaps: TOTAL_LAPS,
+      raceTimeMs: Math.max(0, nowMs - this.raceStartTimeMs),
+      currentLapMs: Math.max(0, nowMs - player.lapStartTimeMs),
+      bestLapMs: player.bestLapMs,
+      activePowerUp: player.activePowerUp,
+      shieldTimer: player.shieldTimer,
+      maxShieldTimer: player.stats.shieldDuration,
+      nitroTimer: player.nitroTimer,
+      driftCharge: Math.min(1, player.driftCharge),
+      driftTier,
+      isDrifting: player.isDrifting,
+      countdownText,
+      wrongWay,
+      raceCoinsEarned: this.raceCoinsEarned,
+      combatHits: this.combatHits,
+      bannerText: this.bannerText,
+      bannerTone: this.bannerTone,
+      militaryMode: activeMilitaryMode,
+      altitudeM,
+      rocketReady: this.rocketCooldown <= 0,
+      lockedTargetName: lockedTarget?.name ?? null,
+      nearParkedJet,
+      reversedTimer: player.reverseTimer,
+      frozenTimer: player.freezeTimer,
+      moonGravity: this.moonGravity,
+      isSpectating: this.isSpectating,
+      spectatorOnly: this.spectatorOnly,
+      spectateTargetId: this.isSpectating ? player.id : null,
+      spectateTargetName: this.isSpectating ? player.name : null,
+      spectateCamMode: this.spectateCamMode,
+      countdownActive,
+      trollRacers: this.racers.map((r) => ({
+        id: r.id,
+        name: r.name,
+        color: r.paintColor,
+        isPlayer: r.isPlayer,
+        isBot: r.isBot,
+      })),
+      minimapRacers: sorted.map((r, idx) => {
+        if (r.isPlayer && this.militaryMode === 'jet') {
+          _forward.set(-Math.sin(this.jetYaw), 0, -Math.cos(this.jetYaw));
+        } else {
+          _forward.set(0, 0, -1).applyQuaternion(r.quat);
+        }
+        const headingDeg = Math.round((Math.atan2(_forward.x, -_forward.z) * 180) / Math.PI);
+        return {
+          id: r.id,
+          name: r.name,
+          x: r.pos.x,
+          z: r.pos.z,
+          headingDeg,
+          position: idx + 1,
+          lap: r.lap,
+          isPlayer: r.isPlayer,
+          isBot: r.isBot,
+          color: r.paintColor,
+          isJet: r.vehicleMode === 'jet',
+          finished: r.finished,
+        };
+      }),
+      minimapMissiles: this.missiles.map((m) => ({ x: m.pos.x, z: m.pos.z })),
+      floatingPopups,
+    });
+  }
+
+  public getMinimapPath(): Array<{ x: number; z: number }> {
+    return this.track.minimapPath;
+  }
+
+  public getLastReplay(): RaceReplayData | null {
+    return this.lastFinishedReplay;
+  }
+
+  public isReplayActive(): boolean {
+    return this.mode === 'replay';
+  }
+
+  private captureReplayKeyframe(timeMs: number): void {
+    const rMap: Record<string, ReplayRacerSample> = {};
+    const r3 = (n: number) => Math.round(n * 1000) / 1000;
+    const r1 = (n: number) => Math.round(n * 10) / 10;
+
+    for (const r of this.racers) {
+      const isJet = r.vehicleMode === 'jet';
+      let fl = 0;
+      if (r.nitroTimer > 0) fl |= 1;
+      if (r.shieldTimer > 0) fl |= 2;
+      if (r.isDrifting) fl |= 4;
+      if (r.spinTimer > 0) fl |= 8;
+      if (isJet) fl |= 16;
+
+      const sample: ReplayRacerSample = {
+        p: [r3(r.pos.x), r3(r.pos.y), r3(r.pos.z)],
+        q: [r3(r.quat.x), r3(r.quat.y), r3(r.quat.z), r3(r.quat.w)],
+        s: r1(r.speed),
+        st: r3(r.steerAngle),
+        lap: r.lap,
+        prog: r3(r.totalProgress),
+        fl,
+      };
+      if (Math.abs(r.currentScale - 1) > 0.04) {
+        sample.sc = r3(r.currentScale);
+      }
+      rMap[r.id] = sample;
+    }
+
+    this.replayFrames.push({
+      t: Math.round(timeMs),
+      r: rMap,
+    });
+  }
+
+  public startReplay(replay: RaceReplayData): void {
+    this.clearReplayEntities();
+    this.clearRaceEntities();
+    if (this.titleCarRig) {
+      this.scene.remove(this.titleCarRig.root);
+      this.titleCarRig.dispose();
+      this.titleCarRig = null;
+    }
+    soundFX.stopEngineLoop();
+    this.titleCarKey = '';
+
+    this.mode = 'replay';
+    this.activeReplay = replay;
+    this.replayPlaying = true;
+    this.replayTimeMs = 0;
+    this.replaySpeed = 1;
+    this.replayCameraAngle = 'chase';
+    this.replayFocusId = replay.racers.some((r) => r.id === replay.focusRacerId)
+      ? replay.focusRacerId
+      : replay.racers[0].id;
+    this.replayOrbitYaw = 0.65;
+    this.replayCinematicValid = false;
+    this.replayHudAccum = 1;
+
+    for (const meta of replay.racers) {
+      const rig = buildCarRig({
+        carModel: meta.carModel,
+        paintColor: meta.paintColor,
+        upgrades: meta.upgrades,
+        isSoftwareGl: this.isSoftwareGl,
+        contactShadowMap: this.textures.contactShadowMap,
+      });
+      const grid = this.track.getGridTransform(meta.gridSlot);
+      rig.root.position.copy(grid.position);
+      rig.root.quaternion.copy(grid.quaternion);
+      this.scene.add(rig.root);
+
+      this.replayEntities.set(meta.id, {
+        meta,
+        rig,
+        jetRig: null,
+        pos: grid.position.clone(),
+        quat: grid.quaternion.clone(),
+        speed: 0,
+        steerAngle: 0,
+        lap: 1,
+        prog: 0,
+        nitro: false,
+        shield: false,
+        drifting: false,
+        spinning: false,
+        isJet: false,
+        scale: 1,
+        skidAccum: 0,
+      });
+    }
+
+    this.evaluateReplayAtTime(0, 0.016);
+    const focusEnt = this.replayEntities.get(this.replayFocusId) ?? Array.from(this.replayEntities.values())[0];
+    if (focusEnt) {
+      _forward.set(0, 0, -1).applyQuaternion(focusEnt.quat);
+      this.camera.position.copy(focusEnt.pos).addScaledVector(_forward, -8.8).add(new THREE.Vector3(0, 3.8, 0));
+      _v2.copy(focusEnt.pos).addScaledVector(_forward, 7.0).add(new THREE.Vector3(0, 1.2, 0));
+      this.camera.lookAt(_v2);
+    }
+    this.emitReplayHudSnapshot();
+  }
+
+  public stopReplay(profile: PlayerProfile): void {
+    this.clearReplayEntities();
+    this.setTitleShowcase(profile);
+  }
+
+  public setReplayPlaying(playing: boolean): void {
+    if (this.mode !== 'replay' || !this.activeReplay) return;
+    if (playing && this.replayTimeMs >= Math.max(0, this.activeReplay.durationMs - 40)) {
+      this.replayTimeMs = 0;
+      this.replayCinematicValid = false;
+    }
+    this.replayPlaying = playing;
+    this.emitReplayHudSnapshot();
+  }
+
+  public seekReplay(timeMs: number): void {
+    if (this.mode !== 'replay' || !this.activeReplay) return;
+    this.replayTimeMs = THREE.MathUtils.clamp(timeMs, 0, this.activeReplay.durationMs);
+    this.replayCinematicValid = false;
+    this.evaluateReplayAtTime(this.replayTimeMs, 0.016);
+    this.updateReplayCamera(0.12);
+    this.emitReplayHudSnapshot();
+  }
+
+  public setReplaySpeed(speed: 0.5 | 1 | 2 | 4): void {
+    this.replaySpeed = speed;
+    if (this.mode === 'replay') {
+      this.emitReplayHudSnapshot();
+    }
+  }
+
+  public setReplayCameraAngle(angle: ReplayCameraAngle): void {
+    this.replayCameraAngle = angle;
+    if (angle === 'cinematic') {
+      this.replayCinematicValid = false;
+    }
+    if (this.mode === 'replay') {
+      this.updateReplayCamera(0.18);
+      this.emitReplayHudSnapshot();
+    }
+  }
+
+  public setReplayFocusRacer(racerId: string): void {
+    if (!this.replayEntities.has(racerId)) return;
+    this.replayFocusId = racerId;
+    this.replayCinematicValid = false;
+    if (this.mode === 'replay') {
+      this.updateReplayCamera(0.18);
+      this.emitReplayHudSnapshot();
+    }
+  }
+
+  public adjustReplayOrbitYaw(deltaRad: number): void {
+    this.replayOrbitYaw += deltaRad;
+  }
+
+  private clearReplayEntities(): void {
+    const wasReplay = this.mode === 'replay' || this.activeReplay !== null;
+    for (const ent of this.replayEntities.values()) {
+      this.scene.remove(ent.rig.root);
+      ent.rig.dispose();
+      if (ent.jetRig) {
+        this.scene.remove(ent.jetRig.root);
+        ent.jetRig.dispose();
+      }
+    }
+    this.replayEntities.clear();
+    this.activeReplay = null;
+    this.replayPlaying = false;
+    this.replayTimeMs = 0;
+    this.replayCinematicValid = false;
+
+    if (wasReplay) {
+      this.callbacks.onReplayUpdate?.({
+        active: false,
+        playing: false,
+        currentTimeMs: 0,
+        durationMs: 0,
+        speedMultiplier: 1,
+        cameraAngle: 'chase',
+        focusRacerId: '',
+        focusRacerName: '',
+        speedKmh: 0,
+        lap: 1,
+        position: 1,
+        totalRacers: 0,
+        racers: [],
+      });
+    }
+  }
+
+  private stepReplay(dt: number): void {
+    if (!this.activeReplay) return;
+
+    this.track.updateDynamicProps(dt, this.elapsed);
+    this.militaryBase.update(dt, this.elapsed);
+    this.effects.update(dt);
+
+    if (this.replayPlaying) {
+      this.replayTimeMs += dt * 1000 * this.replaySpeed;
+      if (this.replayTimeMs >= this.activeReplay.durationMs) {
+        this.replayTimeMs = this.activeReplay.durationMs;
+        this.replayPlaying = false;
+        this.replayHudAccum = 1;
+      }
+    }
+
+    const animDt = this.replayPlaying ? dt * this.replaySpeed : dt * 0.25;
+    this.evaluateReplayAtTime(this.replayTimeMs, animDt);
+    this.updateReplayCamera(dt);
+
+    this.replayHudAccum += dt;
+    if (this.replayHudAccum >= 0.05) {
+      this.replayHudAccum = 0;
+      this.emitReplayHudSnapshot();
+    }
+  }
+
+  private evaluateReplayAtTime(timeMs: number, animDt: number): void {
+    const replay = this.activeReplay;
+    if (!replay || replay.frames.length === 0) return;
+
+    const frames = replay.frames;
+    let lo = 0;
+    let hi = frames.length - 1;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (frames[mid].t <= timeMs) lo = mid;
+      else hi = mid;
+    }
+
+    const fA = frames[lo];
+    const fB = frames[hi];
+    const span = Math.max(1, fB.t - fA.t);
+    const alpha = fB === fA ? 0 : THREE.MathUtils.clamp((timeMs - fA.t) / span, 0, 1);
+
+    for (const [id, ent] of this.replayEntities.entries()) {
+      const sA = fA.r[id] ?? fB.r[id];
+      const sB = fB.r[id] ?? sA;
+      if (!sA || !sB) continue;
+
+      _v1.set(sA.p[0], sA.p[1], sA.p[2]);
+      _v2.set(sB.p[0], sB.p[1], sB.p[2]);
+      ent.pos.copy(_v1).lerp(_v2, alpha);
+
+      _q1.set(sA.q[0], sA.q[1], sA.q[2], sA.q[3]);
+      _q2.set(sB.q[0], sB.q[1], sB.q[2], sB.q[3]);
+      ent.quat.copy(_q1).slerp(_q2, alpha);
+
+      ent.speed = THREE.MathUtils.lerp(sA.s, sB.s, alpha);
+      ent.steerAngle = THREE.MathUtils.lerp(sA.st, sB.st, alpha);
+      ent.lap = sA.lap;
+      ent.prog = THREE.MathUtils.lerp(sA.prog, sB.prog, alpha);
+
+      const flags = alpha < 0.5 ? sA.fl : sB.fl;
+      ent.nitro = (flags & 1) !== 0;
+      ent.shield = (flags & 2) !== 0;
+      ent.drifting = (flags & 4) !== 0;
+      ent.spinning = (flags & 8) !== 0;
+      ent.isJet = (flags & 16) !== 0;
+      ent.scale = THREE.MathUtils.lerp(sA.sc ?? 1, sB.sc ?? 1, alpha);
+
+      if (ent.isJet) {
+        if (!ent.jetRig) {
+          ent.jetRig = buildMilitaryJetRig(this.isSoftwareGl, ent.meta.paintColor);
+          this.scene.add(ent.jetRig.root);
+        }
+        ent.rig.root.visible = false;
+        ent.jetRig.root.visible = true;
+        ent.jetRig.root.position.copy(ent.pos);
+        ent.jetRig.root.quaternion.copy(ent.quat);
+        ent.jetRig.root.scale.setScalar(ent.scale);
+        ent.jetRig.updateVisuals({
+          dt: animDt,
+          throttle: Math.min(1, Math.abs(ent.speed) / 100),
+          afterburner: ent.nitro || ent.speed > 85,
+          airborne: true,
+        });
+      } else {
+        if (ent.jetRig) ent.jetRig.root.visible = false;
+        ent.rig.root.visible = true;
+        ent.rig.root.position.copy(ent.pos);
+        ent.rig.root.quaternion.copy(ent.quat);
+        ent.rig.root.scale.setScalar(ent.scale);
+        const pitch = ent.nitro ? 0.045 : 0;
+        const roll = THREE.MathUtils.clamp(-ent.steerAngle * (ent.speed / 60) * 0.14, -0.14, 0.14);
+        ent.rig.updateVisuals({
+          dt: animDt,
+          speed: ent.speed,
+          steerAngle: ent.steerAngle,
+          pitch,
+          roll,
+          bounceY: 0,
+          nitroActive: ent.nitro,
+          shieldActive: ent.shield,
+          braking: false,
+          spinning: ent.spinning,
+        });
+
+        if (this.replayPlaying && ent.drifting && ent.speed > 18) {
+          ent.skidAccum += animDt;
+          if (ent.skidAccum >= 0.05) {
+            ent.skidAccum = 0;
+            _right.set(1, 0, 0).applyQuaternion(ent.quat);
+            _forward.set(0, 0, -1).applyQuaternion(ent.quat);
+            _v1.copy(ent.pos).addScaledVector(_forward, -1.45).addScaledVector(_right, -0.95);
+            _v2.copy(ent.pos).addScaledVector(_forward, -1.45).addScaledVector(_right, 0.95);
+            this.effects.spawnBurst(_v1, 1, 0x00f0ff, 4.2, 0.25, 0.6);
+            this.effects.spawnBurst(_v2, 1, 0x00f0ff, 4.2, 0.25, 0.6);
+          }
+        }
+      }
+    }
+  }
+
+  private updateReplayCamera(dt: number): void {
+    const target = this.replayEntities.get(this.replayFocusId) ?? Array.from(this.replayEntities.values())[0];
+    if (!target) return;
+
+    _forward.set(0, 0, -1).applyQuaternion(target.quat).normalize();
+    _right.set(1, 0, 0).applyQuaternion(target.quat).normalize();
+    _up.set(0, 1, 0).applyQuaternion(target.quat).normalize();
+
+    if (this.replayCameraAngle === 'chase') {
+      const targetFov = target.nitro ? 76 : 62 + Math.min(8, (Math.abs(target.speed) / 70) * 8);
+      this.setCameraFov(targetFov, 7, dt);
+
+      const distBack = target.isJet ? 15.5 : target.nitro ? 9.4 : 8.4;
+      const heightUp = target.isJet ? 5.2 : 3.65;
+      _v1.copy(target.pos).addScaledVector(_forward, -distBack);
+      _v1.y += heightUp;
+      this.camera.position.set(
+        THREE.MathUtils.damp(this.camera.position.x, _v1.x, 10, dt),
+        THREE.MathUtils.damp(this.camera.position.y, _v1.y, 8, dt),
+        THREE.MathUtils.damp(this.camera.position.z, _v1.z, 10, dt),
+      );
+      if (!target.isJet) {
+        const minCamY = Math.max(-0.2, this.track.findNearestSample(this.camera.position).surfaceY + 1.4);
+        if (this.camera.position.y < minCamY) this.camera.position.y = minCamY;
+      }
+      _v2.copy(target.pos).addScaledVector(_forward, 7.5);
+      _v2.y += 1.25;
+      this.camera.lookAt(_v2);
+      return;
+    }
+
+    if (this.replayCameraAngle === 'hood') {
+      const targetFov = target.nitro ? 84 : 70 + Math.min(8, (Math.abs(target.speed) / 70) * 8);
+      this.setCameraFov(targetFov, 9, dt);
+
+      _v1.copy(target.pos).addScaledVector(_forward, 0.95).addScaledVector(_up, 1.32);
+      this.camera.position.copy(_v1);
+      _v2.copy(target.pos).addScaledVector(_forward, 26).addScaledVector(_up, 1.05);
+      this.camera.lookAt(_v2);
+      return;
+    }
+
+    if (this.replayCameraAngle === 'side') {
+      this.setCameraFov(60, 7, dt);
+
+      _v1.copy(target.pos).addScaledVector(_forward, 3.2).addScaledVector(_right, 4.4);
+      _v1.y += 1.45;
+      this.camera.position.set(
+        THREE.MathUtils.damp(this.camera.position.x, _v1.x, 10, dt),
+        THREE.MathUtils.damp(this.camera.position.y, _v1.y, 8, dt),
+        THREE.MathUtils.damp(this.camera.position.z, _v1.z, 10, dt),
+      );
+      const minCamY = Math.max(-0.2, this.track.findNearestSample(this.camera.position).surfaceY + 1.0);
+      if (this.camera.position.y < minCamY) this.camera.position.y = minCamY;
+      _v2.copy(target.pos).addScaledVector(_forward, 0.6);
+      _v2.y += 0.85;
+      this.camera.lookAt(_v2);
+      return;
+    }
+
+    if (this.replayCameraAngle === 'heli') {
+      this.setCameraFov(56, 6, dt);
+
+      _v1.copy(target.pos).addScaledVector(_forward, -16);
+      _v1.y += 21;
+      this.camera.position.set(
+        THREE.MathUtils.damp(this.camera.position.x, _v1.x, 5.5, dt),
+        THREE.MathUtils.damp(this.camera.position.y, _v1.y, 5.0, dt),
+        THREE.MathUtils.damp(this.camera.position.z, _v1.z, 5.5, dt),
+      );
+      _v2.copy(target.pos).addScaledVector(_forward, 6);
+      _v2.y += 1.2;
+      this.camera.lookAt(_v2);
+      return;
+    }
+
+    if (this.replayCameraAngle === 'cinematic') {
+      this.setCameraFov(52, 6, dt);
+
+      if (!this.replayCinematicValid || this.replayCinematicPos.distanceTo(target.pos) > 85) {
+        const nearest = this.track.findNearestSample(target.pos);
+        const aheadIdx = (nearest.index + 24) % TRACK_SAMPLES;
+        const aheadSample = this.track.samples[aheadIdx];
+        const side = aheadIdx % 2 === 0 ? 1 : -1;
+        this.replayCinematicPos
+          .copy(aheadSample.point)
+          .addScaledVector(aheadSample.right, side * (TRACK_HALF_WIDTH + 6.5));
+        this.replayCinematicPos.y += 7.2;
+        this.replayCinematicValid = true;
+      }
+
+      this.camera.position.set(
+        THREE.MathUtils.damp(this.camera.position.x, this.replayCinematicPos.x, 8, dt),
+        THREE.MathUtils.damp(this.camera.position.y, this.replayCinematicPos.y, 8, dt),
+        THREE.MathUtils.damp(this.camera.position.z, this.replayCinematicPos.z, 8, dt),
+      );
+      _v2.copy(target.pos);
+      _v2.y += 0.9;
+      this.camera.lookAt(_v2);
+      return;
+    }
+
+    // 'orbit' 360° interactive showcase orbit camera
+    this.setCameraFov(58, 6, dt);
+    if (this.replayPlaying) {
+      this.replayOrbitYaw += dt * 0.42;
+    }
+    const orbitRadius = target.isJet ? 16 : 9.2;
+    const camX = target.pos.x + Math.cos(this.replayOrbitYaw) * orbitRadius;
+    const camZ = target.pos.z + Math.sin(this.replayOrbitYaw) * orbitRadius;
+    const camY = target.pos.y + (target.isJet ? 4.8 : 3.25);
+
+    this.camera.position.set(
+      THREE.MathUtils.damp(this.camera.position.x, camX, 9, dt),
+      THREE.MathUtils.damp(this.camera.position.y, camY, 8, dt),
+      THREE.MathUtils.damp(this.camera.position.z, camZ, 9, dt),
+    );
+    const minCamY = Math.max(-0.2, this.track.findNearestSample(this.camera.position).surfaceY + 1.15);
+    if (this.camera.position.y < minCamY) this.camera.position.y = minCamY;
+    _v2.copy(target.pos);
+    _v2.y += 0.95;
+    this.camera.lookAt(_v2);
+  }
+
+  private emitReplayHudSnapshot(): void {
+    if (!this.activeReplay) return;
+    const entities = Array.from(this.replayEntities.values());
+    const sorted = [...entities].sort((a, b) => b.prog - a.prog);
+    const focusEnt = this.replayEntities.get(this.replayFocusId) ?? entities[0];
+    const posIdx = focusEnt ? sorted.findIndex((e) => e.meta.id === focusEnt.meta.id) : 0;
+
+    this.callbacks.onReplayUpdate?.({
+      active: this.mode === 'replay',
+      playing: this.replayPlaying,
+      currentTimeMs: Math.round(this.replayTimeMs),
+      durationMs: this.activeReplay.durationMs,
+      speedMultiplier: this.replaySpeed,
+      cameraAngle: this.replayCameraAngle,
+      focusRacerId: focusEnt?.meta.id ?? '',
+      focusRacerName: focusEnt?.meta.name ?? 'RACER',
+      speedKmh: focusEnt ? Math.round(Math.abs(focusEnt.speed) * 3.6) : 0,
+      lap: focusEnt?.lap ?? 1,
+      position: Math.max(1, posIdx + 1),
+      totalRacers: entities.length,
+      racers: this.activeReplay.racers.map((r) => ({
+        id: r.id,
+        name: r.name,
+        paintColor: r.paintColor,
+      })),
+    });
+  }
+
+  private clearRaceEntities(): void {
+    for (const r of this.racers) {
+      this.scene.remove(r.rig.root);
+      r.rig.dispose();
+      if (r.remoteJetRig) {
+        this.scene.remove(r.remoteJetRig.root);
+        r.remoteJetRig.dispose();
+        r.remoteJetRig = null;
+      }
+      if (r.body) this.world.removeBody(r.body);
+    }
+    this.racers = [];
+
+    for (const m of this.missiles) {
+      this.effects.removeMissileMesh(m.mesh);
+    }
+    this.missiles = [];
+    this.popups = [];
+  }
+
+  private handleResize = (): void => {
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  };
+
+  public dispose(): void {
+    this.disposed = true;
+    soundFX.stopEngineLoop();
+    cancelAnimationFrame(this.frameId);
+    this.cancelPendingFrame?.();
+    this.cancelPendingFrame = null;
+    window.removeEventListener('resize', this.handleResize);
+
+    this.clearReplayEntities();
+    this.clearRaceEntities();
+    if (this.titleCarRig) {
+      this.scene.remove(this.titleCarRig.root);
+      this.titleCarRig.dispose();
+    }
+    if (this.envTexture) {
+      this.envTexture.dispose();
+      this.envTexture = null;
+    }
+    this.scene.environment = null;
+    if (this.playerJetRig) {
+      this.scene.remove(this.playerJetRig.root);
+      this.playerJetRig.dispose();
+      this.playerJetRig = null;
+    }
+    this.militaryBase.dispose();
+    this.track.dispose();
+    this.effects.dispose();
+    this.textures.dispose();
+    this.cleanupGl();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentElement === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

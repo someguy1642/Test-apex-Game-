@@ -1,0 +1,167 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Persistent player racing account, garage unlocks, upgrades, and career stats.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this account.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "description": "Driver callsign displayed on grid and leaderboards.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "nameChosen": {
+          "type": "boolean",
+          "description": "Whether the player completed driver callsign onboarding."
+        },
+        "coins": {
+          "type": "integer",
+          "description": "Current token balance (CR)."
+        },
+        "carModel": {
+          "type": "string",
+          "description": "Currently equipped car chassis ID.",
+          "enum": ["viper", "interceptor", "titan", "phantom", "volt", "valkyrie"],
+          "maxLength": 20
+        },
+        "paintColor": {
+          "type": "string",
+          "description": "Equipped body paint hex color.",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "unlockedCars": {
+          "type": "array",
+          "description": "List of unlocked car chassis IDs (max 6)."
+        },
+        "upgrades": {
+          "type": "object",
+          "description": "Upgrade levels (1..5) for engine, turbo, handling, armor."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total career race wins."
+        },
+        "racesPlayed": {
+          "type": "integer",
+          "description": "Total career races completed."
+        },
+        "bestLapMs": {
+          "type": "number",
+          "description": "Fastest lap time in milliseconds, or null if none set."
+        },
+        "infiniteCoins": {
+          "type": "boolean",
+          "description": "Admin infinite token mode flag for king347."
+        },
+        "dailyMissions": {
+          "type": "object",
+          "description": "Current daily missions state keyed by YYYY-MM-DD."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "playerName",
+        "nameChosen",
+        "coins",
+        "carModel",
+        "paintColor",
+        "unlockedCars",
+        "upgrades",
+        "wins",
+        "racesPlayed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public racing leaderboard entry containing only non-PII racer stats and fastest lap time.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this leaderboard entry.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "description": "Driver callsign displayed on the Global Top 10 leaderboard.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "carModel": {
+          "type": "string",
+          "description": "Equipped car chassis ID used by the racer.",
+          "enum": ["viper", "interceptor", "titan", "phantom", "volt", "valkyrie"],
+          "maxLength": 20
+        },
+        "paintColor": {
+          "type": "string",
+          "description": "Equipped body paint hex color.",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "bestLapMs": {
+          "type": "number",
+          "description": "Fastest recorded lap time in milliseconds (> 0)."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total career race wins."
+        },
+        "racesPlayed": {
+          "type": "integer",
+          "description": "Total career races completed."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when leaderboard entry was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "playerName",
+        "carModel",
+        "paintColor",
+        "bestLapMs",
+        "wins",
+        "racesPlayed",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-isolated player account profile storing callsign, garage progression, and career stats."
+    },
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public signed-in readable Global Top 10 lap-time leaderboard split from private account state."
+    }
+  }
+}
