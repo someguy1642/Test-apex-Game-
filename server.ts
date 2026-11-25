@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
 import type {
   ChatMessage,
+  DisconnectedPlayerInfo,
   LobbyPlayer,
   LobbyRoomState,
   OnlinePlayerInfo,
@@ -47,6 +48,9 @@ function isAdminName(name: string | undefined): boolean {
 const rooms = new Map<string, RoomData>();
 const onlinePlayers = new Map<string, OnlinePlayerInfo>();
 const socketRoomMap = new Map<string, string>();
+const socketClientKeyMap = new Map<string, string>();
+const disconnectedByAdmin = new Map<string, DisconnectedPlayerInfo>();
+const pendingReconnectBy = new Map<string, string>();
 const bannedUids = new Set<string>();
 const mutedSockets = new Set<string>();
 const mutedUids = new Set<string>();
@@ -105,6 +109,12 @@ function toPublicSnapshot(snapshot: OnlinePlayerInfo[]): PublicOnlinePlayer[] {
 
 let directoryBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
 
+function getDisconnectedSnapshot(): DisconnectedPlayerInfo[] {
+  return Array.from(disconnectedByAdmin.values()).sort(
+    (a, b) => b.disconnectedAt - a.disconnectedAt,
+  );
+}
+
 function flushDirectoryBroadcast(io: Server): void {
   if (directoryBroadcastTimer !== null) {
     clearTimeout(directoryBroadcastTimer);
@@ -117,6 +127,7 @@ function flushDirectoryBroadcast(io: Server): void {
   const adminPayload = {
     players: snapshot,
     bannedCount: bannedUids.size,
+    disconnectedPlayers: getDisconnectedSnapshot(),
   };
   for (const [sockId, info] of onlinePlayers.entries()) {
     if (info.isAdmin) {
@@ -295,6 +306,16 @@ async function startServer() {
     res.json({ port: PORT, lanIps });
   });
 
+  app.get('/api/connection-status', (req, res) => {
+    const rawKey = typeof req.query.clientKey === 'string' ? req.query.clientKey : '';
+    const cleanKey = rawKey.trim().slice(0, 64);
+    const heldEntry = cleanKey ? disconnectedByAdmin.get(cleanKey) : undefined;
+    res.json({
+      allowed: !heldEntry,
+      byName: heldEntry?.byName ?? null,
+    });
+  });
+
   const httpServer = http.createServer(app);
   const io = new Server(httpServer, {
     cors: { origin: '*', methods: ['GET', 'POST'] },
@@ -306,6 +327,25 @@ async function startServer() {
 
   io.on('connection', (socket) => {
     let lastChatAt = 0;
+    const rawClientKey =
+      typeof socket.handshake.auth?.clientKey === 'string'
+        ? socket.handshake.auth.clientKey.trim().slice(0, 64)
+        : '';
+    const clientKey = rawClientKey || socket.id;
+
+    const heldEntry = disconnectedByAdmin.get(clientKey);
+    if (heldEntry) {
+      socket.emit('admin:disconnected', { byName: heldEntry.byName, held: true });
+      socket.disconnect(true);
+      return;
+    }
+
+    socketClientKeyMap.set(socket.id, clientKey);
+    const reconnectedBy = pendingReconnectBy.get(clientKey);
+    if (reconnectedBy) {
+      pendingReconnectBy.delete(clientKey);
+      socket.emit('admin:reconnected', { byName: reconnectedBy });
+    }
 
     onlinePlayers.set(socket.id, {
       socketId: socket.id,
@@ -632,6 +672,7 @@ async function startServer() {
       socket.emit('admin:players_list', {
         players: getOnlineSnapshot(),
         bannedCount: bannedUids.size,
+        disconnectedPlayers: getDisconnectedSnapshot(),
       });
     });
 
@@ -746,12 +787,48 @@ async function startServer() {
       const targetId = payload.targetId;
       const byName = getSenderName();
       const targetSocket = io.sockets.sockets.get(targetId);
+      const targetOnline = onlinePlayers.get(targetId);
+      const targetClientKey = socketClientKeyMap.get(targetId) ?? targetId;
+      const priorRoomId = socketRoomMap.get(targetId) ?? targetOnline?.roomId ?? null;
+
+      disconnectedByAdmin.set(targetClientKey, {
+        clientKey: targetClientKey,
+        playerName: targetOnline?.playerName || 'RACER',
+        email: targetOnline?.email ?? null,
+        carModel: targetOnline?.carModel || 'viper',
+        paintColor: targetOnline?.paintColor || '#ff3b5c',
+        roomId: priorRoomId,
+        disconnectedAt: Date.now(),
+        byName,
+      });
+      pendingReconnectBy.delete(targetClientKey);
+
       removeSocketFromCurrentRoom(io, targetId, (departingName) => `${departingName} was disconnected by ${byName}.`);
       if (targetSocket) {
-        targetSocket.emit('admin:disconnected', { byName });
+        targetSocket.emit('admin:disconnected', { byName, held: true });
         targetSocket.disconnect(true);
       }
-      broadcastAdminDirectory(io);
+      broadcastAdminDirectory(io, true);
+    });
+
+    socket.on('admin:reconnect_player', (payload: { clientKey?: string }) => {
+      if (!isSenderAdmin()) return;
+      const cleanKey = typeof payload?.clientKey === 'string' ? payload.clientKey.trim().slice(0, 64) : '';
+      if (!cleanKey || !disconnectedByAdmin.has(cleanKey)) return;
+      const byName = getSenderName();
+      disconnectedByAdmin.delete(cleanKey);
+      pendingReconnectBy.set(cleanKey, byName);
+      broadcastAdminDirectory(io, true);
+    });
+
+    socket.on('admin:reconnect_all', () => {
+      if (!isSenderAdmin() || disconnectedByAdmin.size === 0) return;
+      const byName = getSenderName();
+      for (const key of disconnectedByAdmin.keys()) {
+        pendingReconnectBy.set(key, byName);
+      }
+      disconnectedByAdmin.clear();
+      broadcastAdminDirectory(io, true);
     });
 
     socket.on('admin:force_logout', (payload: { targetId?: string }) => {
@@ -1048,6 +1125,7 @@ async function startServer() {
     const handleDisconnect = () => {
       removeSocketFromCurrentRoom(io, socket.id, (departingName) => `${departingName} left the room`);
       onlinePlayers.delete(socket.id);
+      socketClientKeyMap.delete(socket.id);
       mutedSockets.delete(socket.id);
       broadcastAdminDirectory(io, true);
     };

@@ -24,11 +24,13 @@ import {
   Unlock,
   UserMinus,
   Users,
+  Wifi,
   WifiOff,
   X,
   Zap,
 } from 'lucide-react';
 import type {
+  DisconnectedPlayerInfo,
   HudSnapshot,
   LobbyRoomState,
   OnlinePlayerInfo,
@@ -46,6 +48,7 @@ interface AdminPanelModalProps {
   socketConnected: boolean;
   localSocketId: string | null;
   onlinePlayers: OnlinePlayerInfo[];
+  disconnectedPlayers: DisconnectedPlayerInfo[];
   bannedCount: number;
   hud: HudSnapshot;
   onToggleInfiniteCoins: () => void;
@@ -63,6 +66,8 @@ interface AdminPanelModalProps {
   onRefreshPlayers: () => void;
   onKickPlayer: (targetId: string) => void;
   onDisconnectPlayer: (targetId: string) => void;
+  onReconnectPlayer: (clientKey: string) => void;
+  onReconnectAllPlayers: () => void;
   onForceLogoutPlayer: (targetId: string) => void;
   onToggleMutePlayer: (targetId: string) => void;
   onWarnPlayer: (targetId: string, text: string) => void;
@@ -99,6 +104,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   socketConnected,
   localSocketId,
   onlinePlayers,
+  disconnectedPlayers,
   bannedCount,
   hud,
   onToggleInfiniteCoins,
@@ -116,6 +122,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   onRefreshPlayers,
   onKickPlayer,
   onDisconnectPlayer,
+  onReconnectPlayer,
+  onReconnectAllPlayers,
   onForceLogoutPlayer,
   onToggleMutePlayer,
   onWarnPlayer,
@@ -155,6 +163,19 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       );
     });
   }, [onlinePlayers, playerQuery]);
+
+  const filteredDisconnectedPlayers = useMemo(() => {
+    const q = playerQuery.trim().toLowerCase();
+    if (!q) return disconnectedPlayers;
+    return disconnectedPlayers.filter((p) => {
+      return (
+        p.playerName.toLowerCase().includes(q) ||
+        (p.email ?? '').toLowerCase().includes(q) ||
+        (p.roomId ?? '').toLowerCase().includes(q) ||
+        p.carModel.toLowerCase().includes(q)
+      );
+    });
+  }, [disconnectedPlayers, playerQuery]);
 
   if (!isKingAdmin(profile.playerName)) return null;
 
@@ -255,11 +276,21 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 <RefreshCw className="w-3.5 h-3.5 text-sky-300" />
                 Refresh
               </button>
+              {disconnectedPlayers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onReconnectAllPlayers}
+                  className="rounded-md bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/45 text-emerald-100 px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  <Wifi className="w-3.5 h-3.5 text-emerald-300" />
+                  Reconnect All ({disconnectedPlayers.length})
+                </button>
+              )}
               {bannedCount > 0 && (
                 <button
                   type="button"
                   onClick={onUnbanAll}
-                  className="rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                  className="rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 >
                   <Unlock className="w-3.5 h-3.5" />
                   Clear Bans ({bannedCount})
@@ -271,12 +302,74 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               <div className="rounded-md border border-white/10 bg-white/[0.02] p-6 text-center text-xs text-slate-400">
                 Connecting to multiplayer server...
               </div>
-            ) : filteredPlayers.length === 0 ? (
+            ) : filteredPlayers.length === 0 && filteredDisconnectedPlayers.length === 0 ? (
               <div className="rounded-md border border-white/10 bg-white/[0.02] p-6 text-center text-xs text-slate-400">
                 No matching online players found.
               </div>
             ) : (
-              <div className="space-y-2 max-h-[54vh] overflow-y-auto pr-0.5">
+              <div className="space-y-3 max-h-[54vh] overflow-y-auto pr-0.5">
+                {filteredDisconnectedPlayers.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between px-0.5">
+                      <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                        Disconnected Players ({filteredDisconnectedPlayers.length})
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        Held offline until reconnected
+                      </span>
+                    </div>
+                    {filteredDisconnectedPlayers.map((dp) => (
+                      <div
+                        key={dp.clientKey}
+                        className="rounded-md border border-amber-400/30 bg-amber-500/[0.06] p-3 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span
+                            className="mt-1 w-3 h-3 rounded-sm shrink-0 border border-white/30"
+                            style={{ backgroundColor: dp.paintColor || '#ff3b5c' }}
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-display text-sm font-bold text-white truncate">
+                                {dp.playerName}
+                              </span>
+                              <span className="font-mono text-[10px] font-semibold text-amber-300 border border-amber-400/40 rounded px-1.5 py-0.25">
+                                DROPPED
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                              {dp.email ? (
+                                <span className="text-slate-300">{dp.email}</span>
+                              ) : (
+                                <span className="italic text-slate-500">Not signed in yet</span>
+                              )}
+                              <span className="text-slate-600"> · </span>
+                              <span className="font-mono text-[10px] uppercase text-slate-400">
+                                {dp.carModel}
+                              </span>
+                              <span className="text-slate-600"> · </span>
+                              <span className="font-mono text-[10px] text-slate-400">
+                                {dp.roomId ? `Was in ${dp.roomId}` : 'No room'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => onReconnectPlayer(dp.clientKey)}
+                          className="rounded bg-emerald-500/20 hover:bg-emerald-500/32 border border-emerald-400/50 px-3 py-1.5 text-xs font-semibold text-emerald-100 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                          title="Allow this player to reconnect immediately"
+                        >
+                          <Wifi className="w-3.5 h-3.5 text-emerald-300" />
+                          Reconnect
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="space-y-2">
                 {filteredPlayers.map((p) => {
                   const isSelf = p.socketId === localSocketId;
                   const isWarningOpen = warnTargetId === p.socketId;
@@ -524,6 +617,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                     </div>
                   );
                 })}
+                </div>
               </div>
             )}
           </div>

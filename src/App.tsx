@@ -33,6 +33,7 @@ import type {
   CarModelId,
   ChatMessage,
   DailyMission,
+  DisconnectedPlayerInfo,
   HudSnapshot,
   LeaderboardEntry,
   LobbyPlayer,
@@ -218,6 +219,7 @@ export default function App() {
   const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
   const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
   const [onlinePlayers, setOnlinePlayers] = useState<OnlinePlayerInfo[]>([]);
+  const [disconnectedPlayers, setDisconnectedPlayers] = useState<DisconnectedPlayerInfo[]>([]);
   const [publicOnlinePlayers, setPublicOnlinePlayers] = useState<PublicOnlinePlayer[]>([]);
   const [bannedCount, setBannedCount] = useState<number>(0);
   const [adminToast, setAdminToast] = useState<{ text: string; tone: 'warning' | 'info' | 'gift' } | null>(null);
@@ -583,16 +585,50 @@ export default function App() {
     const socketUrl = (import.meta.env.VITE_MULTIPLAYER_URL as string | undefined)
       ?.trim()
       .replace(/\/+$/, '');
+
+    let clientKey = '';
+    try {
+      const storageKey = 'apex_client_session_v1';
+      clientKey = window.sessionStorage.getItem(storageKey) || '';
+      if (!clientKey) {
+        clientKey =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `apex-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        window.sessionStorage.setItem(storageKey, clientKey);
+      }
+    } catch {
+      clientKey = `apex-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+
+    let heldDisconnectedByAdmin = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let fallbackReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearReconnectTimers = () => {
+      if (pollTimer !== null) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (fallbackReconnectTimer !== null) {
+        clearTimeout(fallbackReconnectTimer);
+        fallbackReconnectTimer = null;
+      }
+    };
+
     const socket = io(socketUrl || undefined, {
       autoConnect: true,
       reconnection: true,
       reconnectionDelay: 1500,
       reconnectionDelayMax: 15000,
       transports: ['websocket', 'polling'],
+      auth: { clientKey },
     });
     socketRef.current = socket;
 
     socket.on('connect', () => {
+      clearReconnectTimers();
+      heldDisconnectedByAdmin = false;
       setSocketConnected(true);
       setLocalSocketId(socket.id ?? null);
       const p = profileRef.current;
@@ -621,8 +657,41 @@ export default function App() {
       socket.emit('presence:request_directory');
     });
 
-    socket.on('disconnect', () => {
+    socket.on('disconnect', (reason) => {
       setSocketConnected(false);
+      clearReconnectTimers();
+
+      if (heldDisconnectedByAdmin) {
+        const statusBase = socketUrl || '';
+        const checkAllowed = async () => {
+          try {
+            const res = await fetch(
+              `${statusBase}/api/connection-status?clientKey=${encodeURIComponent(clientKey)}`,
+              { cache: 'no-store' },
+            );
+            if (!res.ok) return;
+            const data = (await res.json()) as { allowed?: boolean };
+            if (data.allowed) {
+              clearReconnectTimers();
+              heldDisconnectedByAdmin = false;
+              if (!socket.connected) {
+                socket.connect();
+              }
+            }
+          } catch {
+            // Keep polling until server responds
+          }
+        };
+        pollTimer = setInterval(() => {
+          void checkAllowed();
+        }, 2000);
+      } else if (reason === 'io server disconnect') {
+        fallbackReconnectTimer = setTimeout(() => {
+          if (!socket.connected && !heldDisconnectedByAdmin) {
+            socket.connect();
+          }
+        }, 1800);
+      }
     });
 
     socket.on('lobby:state', (state: LobbyRoomState) => {
@@ -754,10 +823,18 @@ export default function App() {
       setPublicOnlinePlayers(payload.players ?? []);
     });
 
-    socket.on('admin:players_list', (payload: { players?: OnlinePlayerInfo[]; bannedCount?: number }) => {
-      setOnlinePlayers(payload.players ?? []);
-      setBannedCount(payload.bannedCount ?? 0);
-    });
+    socket.on(
+      'admin:players_list',
+      (payload: {
+        players?: OnlinePlayerInfo[];
+        bannedCount?: number;
+        disconnectedPlayers?: DisconnectedPlayerInfo[];
+      }) => {
+        setOnlinePlayers(payload.players ?? []);
+        setBannedCount(payload.bannedCount ?? 0);
+        setDisconnectedPlayers(payload.disconnectedPlayers ?? []);
+      },
+    );
 
     socket.on('admin:announcement', (payload: { text: string; byName: string }) => {
       showAdminNoticeToast(`ADMIN ${payload.byName}: ${payload.text}`, 'info');
@@ -793,8 +870,19 @@ export default function App() {
       showAdminNoticeToast(`+${payload.amount.toLocaleString()} CR gifted by ADMIN ${payload.byName}!`, 'gift');
     });
 
-    socket.on('admin:disconnected', (payload: { byName: string }) => {
-      showAdminNoticeToast(`Connection dropped by ADMIN ${payload.byName}.`, 'warning');
+    socket.on('admin:disconnected', (payload: { byName: string; held?: boolean }) => {
+      heldDisconnectedByAdmin = Boolean(payload?.held ?? true);
+      showAdminNoticeToast(
+        heldDisconnectedByAdmin
+          ? `Connection dropped by ADMIN ${payload.byName}. Waiting for admin reconnect...`
+          : `Connection dropped by ADMIN ${payload.byName}.`,
+        'warning',
+      );
+    });
+
+    socket.on('admin:reconnected', (payload: { byName: string }) => {
+      heldDisconnectedByAdmin = false;
+      showAdminNoticeToast(`Reconnected by ADMIN ${payload.byName}!`, 'gift');
     });
 
     socket.on('admin:forced_logout', (payload: { byName: string; reason?: string }) => {
@@ -860,6 +948,7 @@ export default function App() {
     });
 
     return () => {
+      clearReconnectTimers();
       socket.disconnect();
       socketRef.current = null;
     };
@@ -1962,6 +2051,16 @@ export default function App() {
     socketRef.current?.emit('admin:disconnect_player', { targetId });
   }, []);
 
+  const handleAdminReconnectPlayer = useCallback((clientKey: string) => {
+    if (!isKingAdmin(profileRef.current.playerName)) return;
+    socketRef.current?.emit('admin:reconnect_player', { clientKey });
+  }, []);
+
+  const handleAdminReconnectAll = useCallback(() => {
+    if (!isKingAdmin(profileRef.current.playerName)) return;
+    socketRef.current?.emit('admin:reconnect_all');
+  }, []);
+
   const handleAdminForceLogoutPlayer = useCallback((targetId: string) => {
     if (!isKingAdmin(profileRef.current.playerName)) return;
     socketRef.current?.emit('admin:force_logout', { targetId });
@@ -2586,6 +2685,7 @@ export default function App() {
           socketConnected={socketConnected}
           localSocketId={localSocketId}
           onlinePlayers={onlinePlayers}
+          disconnectedPlayers={disconnectedPlayers}
           bannedCount={bannedCount}
           hud={hud}
           onToggleInfiniteCoins={handleToggleInfiniteCoins}
@@ -2603,6 +2703,8 @@ export default function App() {
           onRefreshPlayers={handleAdminRefreshPlayers}
           onKickPlayer={handleAdminKickPlayer}
           onDisconnectPlayer={handleAdminDisconnectPlayer}
+          onReconnectPlayer={handleAdminReconnectPlayer}
+          onReconnectAllPlayers={handleAdminReconnectAll}
           onForceLogoutPlayer={handleAdminForceLogoutPlayer}
           onToggleMutePlayer={handleAdminToggleMutePlayer}
           onWarnPlayer={handleAdminWarnPlayer}

@@ -181,6 +181,17 @@ export interface PublicOnlinePlayer {
   connectedAt: number;
 }
 
+export interface DisconnectedPlayerInfo {
+  clientKey: string;
+  playerName: string;
+  email: string | null;
+  carModel: CarModelId;
+  paintColor: string;
+  roomId: string | null;
+  disconnectedAt: number;
+  byName: string;
+}
+
 export interface ChatMessage {
   id: string;
   roomId: string;
