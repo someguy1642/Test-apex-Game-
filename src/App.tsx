@@ -580,7 +580,9 @@ export default function App() {
 
   // Initialize Socket.io connection once (supports optional VITE_MULTIPLAYER_URL for static builds)
   useEffect(() => {
-    const socketUrl = (import.meta.env.VITE_MULTIPLAYER_URL as string | undefined)?.trim();
+    const socketUrl = (import.meta.env.VITE_MULTIPLAYER_URL as string | undefined)
+      ?.trim()
+      .replace(/\/+$/, '');
     const socket = io(socketUrl || undefined, {
       autoConnect: true,
       reconnection: true,

@@ -257,6 +257,16 @@ function removeSocketFromCurrentRoom(
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
+  app.use((req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
   app.use(express.json());
 
   app.get('/api/health', (_req, res) => {
