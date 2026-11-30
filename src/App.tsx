@@ -88,6 +88,13 @@ import {
   signalCrazyGamesLoadingStart,
   signalCrazyGamesLoadingStop,
 } from './game/crazygames';
+import {
+  DEFAULT_PRODUCTION_MULTIPLAYER_URL,
+  getEnvMultiplayerUrl,
+  normalizeMultiplayerUrl,
+  resolveInitialMultiplayerUrl,
+  saveStoredMultiplayerUrl,
+} from './game/multiplayerConfig';
 import { RaceHud, type TouchActionKey } from './components/RaceHud';
 import { GarageOverlay } from './components/GarageOverlay';
 import { LobbyModal } from './components/LobbyModal';
@@ -241,7 +248,10 @@ export default function App() {
 
   // Multiplayer Socket.io state
   const socketRef = useRef<Socket | null>(null);
+  const [multiplayerConfig, setMultiplayerConfig] = useState(() => resolveInitialMultiplayerUrl());
+  const [multiplayerRetryNonce, setMultiplayerRetryNonce] = useState(0);
   const [socketConnected, setSocketConnected] = useState(false);
+  const [socketError, setSocketError] = useState<string | null>(null);
   const [multiplayerAvailable, setMultiplayerAvailable] = useState(true);
   const [localSocketId, setLocalSocketId] = useState<string | null>(null);
   const [roomState, setRoomState] = useState<LobbyRoomState | null>(null);
@@ -680,11 +690,9 @@ export default function App() {
     };
   }, [flushCloudSync, hydrateAuthenticatedUser]);
 
-  // Initialize Socket.io connection once (probes /api/health first when VITE_MULTIPLAYER_URL is unset to avoid 404 console spam on static hosts)
+  // Initialize Socket.io connection (probes /api/health first when no external URL is configured to avoid 404 spam on static hosts)
   useEffect(() => {
-    const socketUrl = (import.meta.env.VITE_MULTIPLAYER_URL as string | undefined)
-      ?.trim()
-      .replace(/\/+$/, '');
+    const socketUrl = multiplayerConfig.url;
 
     let cancelled = false;
     let fallbackReconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -699,7 +707,9 @@ export default function App() {
     };
 
     const connectSocket = async () => {
-      if (!socketUrl) {
+      let targetUrl = socketUrl;
+
+      if (!targetUrl) {
         const timeoutId = window.setTimeout(() => probeController.abort(), 2500);
         let serverReachable = false;
         try {
@@ -721,16 +731,15 @@ export default function App() {
 
         if (cancelled) return;
         if (!serverReachable) {
-          setMultiplayerAvailable(false);
-          setSocketConnected(false);
-          return;
+          targetUrl = DEFAULT_PRODUCTION_MULTIPLAYER_URL;
         }
       }
 
       if (cancelled) return;
       setMultiplayerAvailable(true);
+      setSocketError(null);
 
-      const s = io(socketUrl || undefined, {
+      const s = io(targetUrl || undefined, {
         autoConnect: true,
         reconnection: true,
         reconnectionAttempts: Infinity,
@@ -744,6 +753,7 @@ export default function App() {
       s.on('connect', () => {
         clearReconnectTimer();
         setSocketConnected(true);
+        setSocketError(null);
         setLocalSocketId(s.id ?? null);
         const p = profileRef.current;
         const u = authUserRef.current;
@@ -769,6 +779,11 @@ export default function App() {
           s.emit('admin:request_players');
         }
         s.emit('presence:request_directory');
+      });
+
+      s.on('connect_error', (err) => {
+        setSocketConnected(false);
+        setSocketError(err?.message || 'Unable to connect to multiplayer server.');
       });
 
       s.on('disconnect', (reason) => {
@@ -1033,7 +1048,7 @@ export default function App() {
       socket?.disconnect();
       socketRef.current = null;
     };
-  }, [launchSimulation, showAdminNoticeToast, syncProfileToCloud]);
+  }, [multiplayerConfig.url, multiplayerRetryNonce, launchSimulation, showAdminNoticeToast, syncProfileToCloud]);
 
   // Continuously keep global server presence directory synced with screen, auth user, and profile
   useEffect(() => {
@@ -2242,6 +2257,31 @@ export default function App() {
     raceEngineRef.current?.setSpectating(!hudRef.current.isSpectating);
   }, []);
 
+  const handleConfigureMultiplayerServer = useCallback((rawUrl: string) => {
+    const trimmed = rawUrl.trim();
+    setRoomState(null);
+    setPublicOnlinePlayers([]);
+    setSocketConnected(false);
+
+    if (!trimmed) {
+      saveStoredMultiplayerUrl('');
+      setSocketError(null);
+      setMultiplayerConfig({ url: getEnvMultiplayerUrl(), isCustomOverride: false });
+      setMultiplayerRetryNonce((n) => n + 1);
+      return;
+    }
+
+    const normalized = normalizeMultiplayerUrl(trimmed);
+    if (!normalized) {
+      setSocketError('Enter a valid http:// or https:// server URL (e.g. https://your-app.onrender.com).');
+      return;
+    }
+    saveStoredMultiplayerUrl(normalized);
+    setSocketError(null);
+    setMultiplayerConfig({ url: normalized, isCustomOverride: true });
+    setMultiplayerRetryNonce((n) => n + 1);
+  }, []);
+
   const handleJoinRoom = (roomId: string, playerName: string) => {
     const cleanName = playerName.trim().slice(0, 14) || 'APEX-01';
     const nextIsAdmin = isKingAdmin(cleanName);
@@ -2757,6 +2797,9 @@ export default function App() {
         <LobbyModal
           connected={socketConnected}
           multiplayerAvailable={multiplayerAvailable}
+          serverUrl={multiplayerConfig.url}
+          isCustomServerUrl={multiplayerConfig.isCustomOverride}
+          connectionError={socketError}
           roomState={roomState}
           localSocketId={localSocketId}
           playerName={profile.playerName}
@@ -2765,6 +2808,7 @@ export default function App() {
           chatMessages={chatMessages}
           onSendChat={handleSendChat}
           onJoinRoom={handleJoinRoom}
+          onConfigureServerUrl={handleConfigureMultiplayerServer}
           onRefreshOnline={() => socketRef.current?.emit('presence:request_directory')}
           onStartMultiplayerRace={() => socketRef.current?.emit('race:start')}
           onStartSoloBotRace={() => startSoloOrLobbyRace(false)}

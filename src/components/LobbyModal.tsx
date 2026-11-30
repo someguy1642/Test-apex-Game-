@@ -20,6 +20,7 @@ import {
   RefreshCw,
   ArrowRight,
   Search,
+  Server,
 } from 'lucide-react';
 import type { ChatMessage, LobbyRoomState, OnlineScreenState, PublicOnlinePlayer } from '../shared/types';
 import { RoomChatInline } from './ChatPanel';
@@ -36,6 +37,9 @@ const ONLINE_SCREEN_TEXT: Record<OnlineScreenState, string> = {
 interface LobbyModalProps {
   connected: boolean;
   multiplayerAvailable?: boolean;
+  serverUrl?: string;
+  isCustomServerUrl?: boolean;
+  connectionError?: string | null;
   roomState: LobbyRoomState | null;
   localSocketId: string | null;
   playerName: string;
@@ -44,6 +48,7 @@ interface LobbyModalProps {
   chatMessages: ChatMessage[];
   onSendChat: (text: string) => void;
   onJoinRoom: (roomId: string, playerName: string) => void;
+  onConfigureServerUrl?: (url: string) => void;
   onRefreshOnline?: () => void;
   onStartMultiplayerRace: () => void;
   onStartSoloBotRace: () => void;
@@ -60,6 +65,9 @@ interface LobbyModalProps {
 export const LobbyModal: React.FC<LobbyModalProps> = ({
   connected,
   multiplayerAvailable = true,
+  serverUrl = '',
+  isCustomServerUrl = false,
+  connectionError = null,
   roomState,
   localSocketId,
   playerName,
@@ -68,6 +76,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   chatMessages,
   onSendChat,
   onJoinRoom,
+  onConfigureServerUrl,
   onRefreshOnline,
   onStartMultiplayerRace,
   onStartSoloBotRace,
@@ -84,6 +93,8 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   const [nameInput, setNameInput] = useState(playerName);
   const [announceInput, setAnnounceInput] = useState('');
   const [onlineFilter, setOnlineFilter] = useState('');
+  const [serverInput, setServerInput] = useState(serverUrl);
+  const [editingServer, setEditingServer] = useState(false);
   const [lanIp, setLanIp] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
@@ -98,6 +109,10 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   useEffect(() => {
     setNameInput(playerName);
   }, [playerName]);
+
+  useEffect(() => {
+    setServerInput(serverUrl);
+  }, [serverUrl]);
 
   useEffect(() => {
     const host = window.location.hostname;
@@ -129,11 +144,14 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
         url.hostname = lanIp;
       }
       url.searchParams.set('room', activeRoomId);
+      if (isCustomServerUrl && serverUrl) {
+        url.searchParams.set('server', serverUrl);
+      }
       return url.toString();
     } catch {
       return `${window.location.origin}/?room=${encodeURIComponent(activeRoomId)}`;
     }
-  }, [activeRoomId, lanIp]);
+  }, [activeRoomId, isCustomServerUrl, lanIp, serverUrl]);
 
   const handleCopyInvite = async () => {
     let success = false;
@@ -424,10 +442,86 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
           </div>
 
           {!connected ? (
-            <div className="rounded-md border border-white/10 bg-white/[0.02] px-3 py-3 text-xs text-slate-400">
-              {multiplayerAvailable
-                ? 'Connecting to multiplayer directory...'
-                : 'Online lobby unavailable in standalone mode — use Start Solo Race below to race AI opponents.'}
+            <div className="rounded-md border border-white/10 bg-white/[0.02] px-3 py-3 text-xs text-slate-300 space-y-2.5">
+              {multiplayerAvailable ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-300">
+                      {connectionError
+                        ? 'Waking up / connecting to multiplayer server...'
+                        : 'Connecting to multiplayer directory...'}
+                    </span>
+                    {onConfigureServerUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingServer((v) => !v)}
+                        className="text-[11px] font-semibold text-sky-300 hover:text-sky-200 cursor-pointer shrink-0"
+                      >
+                        {editingServer ? 'Hide' : 'Server URL'}
+                      </button>
+                    )}
+                  </div>
+                  {connectionError && (
+                    <p className="text-[11px] text-amber-300/90 leading-snug">
+                      {connectionError} (Free Render servers can take ~30–50s on first wake-up.)
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 font-semibold text-slate-200">
+                    <Server className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>Static Frontend Detected (No Backend Server Connected)</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Vercel hosts the game UI only. Paste your Render backend URL below to connect right now, or set <span className="font-mono text-slate-200">VITE_MULTIPLAYER_URL</span> in Vercel and redeploy. Solo AI races work below anytime.
+                  </p>
+                  {connectionError && (
+                    <p className="text-[11px] text-rose-300 leading-snug">{connectionError}</p>
+                  )}
+                </div>
+              )}
+
+              {onConfigureServerUrl && (!multiplayerAvailable || editingServer) && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    onConfigureServerUrl(serverInput);
+                    setEditingServer(false);
+                  }}
+                  className="flex flex-col sm:flex-row gap-2 pt-0.5"
+                >
+                  <input
+                    type="text"
+                    value={serverInput}
+                    onChange={(e) => setServerInput(e.target.value)}
+                    placeholder="https://your-service.onrender.com"
+                    aria-label="Multiplayer server URL"
+                    className="flex-1 min-w-0 rounded-md bg-white/[0.04] border border-white/12 px-2.5 py-1.5 font-mono text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60"
+                  />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="submit"
+                      className="rounded-md bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/45 px-3 py-1.5 text-[11px] font-semibold text-sky-100 cursor-pointer transition-colors"
+                    >
+                      Connect
+                    </button>
+                    {isCustomServerUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setServerInput('');
+                          onConfigureServerUrl('');
+                          setEditingServer(false);
+                        }}
+                        className="rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 cursor-pointer transition-colors"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </form>
+              )}
             </div>
           ) : visibleOnlinePlayers.length === 0 ? (
             <div className="rounded-md border border-white/10 bg-white/[0.02] px-3 py-3 text-xs text-slate-400">
