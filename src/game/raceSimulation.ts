@@ -139,6 +139,7 @@ export interface RaceEngineCallbacks {
     missionStats: RaceMissionStats,
   ) => void;
   onReplayUpdate?: (replayHud: ReplayHudState) => void;
+  onContextLost?: () => void;
 }
 
 export class RaceSimulationEngine {
@@ -267,7 +268,7 @@ export class RaceSimulationEngine {
   constructor(container: HTMLElement, callbacks: RaceEngineCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
-    const glSetup = createConfiguredRenderer(container);
+    const glSetup = createConfiguredRenderer(container, callbacks.onContextLost);
     this.renderer = glSetup.renderer;
     this.isSoftwareGl = glSetup.isSoftwareGl;
     this.cleanupGl = glSetup.cleanup;
@@ -3465,6 +3466,7 @@ export class RaceSimulationEngine {
   private handleResize = (): void => {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
+    if (width <= 0 || height <= 0) return;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);

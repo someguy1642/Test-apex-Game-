@@ -15,29 +15,50 @@ class ProceduralAudioEngine {
   private screechGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
+  private platformMuted = false;
   private paused = false;
   private engineActive = false;
   private lastGearShiftAtMs = 0;
 
   public isMuted(): boolean {
-    return this.muted;
+    return this.muted || this.platformMuted;
+  }
+
+  public isPlatformMuted(): boolean {
+    return this.platformMuted;
+  }
+
+  private applyMasterGain(): void {
+    if (this.masterGain && this.ctx) {
+      const effectiveMuted = this.muted || this.platformMuted;
+      this.masterGain.gain.setTargetAtTime(effectiveMuted ? 0 : 0.45, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  public setPlatformMuted(mute: boolean): boolean {
+    this.platformMuted = mute;
+    this.applyMasterGain();
+    return this.isMuted();
   }
 
   public setMuted(mute: boolean): void {
     this.muted = mute;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(mute ? 0 : 0.45, this.ctx.currentTime, 0.04);
-    }
+    this.applyMasterGain();
   }
 
   public toggleMute(): boolean {
+    if (this.platformMuted) {
+      // Platform mute overrides user toggle cleanly
+      this.applyMasterGain();
+      return true;
+    }
     this.setMuted(!this.muted);
-    return this.muted;
+    return this.isMuted();
   }
 
   public ensureUnlocked(): void {
     if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => {});
     }
   }
 
@@ -50,7 +71,7 @@ class ProceduralAudioEngine {
         if (!AudioCtx) return null;
         this.ctx = new AudioCtx();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = this.muted ? 0 : 0.45;
+        this.masterGain.gain.value = this.isMuted() ? 0 : 0.45;
         this.masterGain.connect(this.ctx.destination);
         this.noiseBuffer = this.createNoiseBuffer(this.ctx);
       }

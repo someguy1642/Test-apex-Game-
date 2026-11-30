@@ -35,6 +35,7 @@ const ONLINE_SCREEN_TEXT: Record<OnlineScreenState, string> = {
 
 interface LobbyModalProps {
   connected: boolean;
+  multiplayerAvailable?: boolean;
   roomState: LobbyRoomState | null;
   localSocketId: string | null;
   playerName: string;
@@ -58,6 +59,7 @@ interface LobbyModalProps {
 
 export const LobbyModal: React.FC<LobbyModalProps> = ({
   connected,
+  multiplayerAvailable = true,
   roomState,
   localSocketId,
   playerName,
@@ -423,7 +425,9 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
 
           {!connected ? (
             <div className="rounded-md border border-white/10 bg-white/[0.02] px-3 py-3 text-xs text-slate-400">
-              Connecting to multiplayer directory...
+              {multiplayerAvailable
+                ? 'Connecting to multiplayer directory...'
+                : 'Online lobby unavailable in standalone mode — use Start Solo Race below to race AI opponents.'}
             </div>
           ) : visibleOnlinePlayers.length === 0 ? (
             <div className="rounded-md border border-white/10 bg-white/[0.02] px-3 py-3 text-xs text-slate-400">

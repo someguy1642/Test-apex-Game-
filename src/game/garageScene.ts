@@ -34,9 +34,10 @@ export class GarageTurntableEngine {
     initialModel: CarModelId,
     initialPaint: string,
     initialUpgrades: UpgradeLevels,
+    onContextLost?: () => void,
   ) {
     this.container = container;
-    const glSetup = createConfiguredRenderer(container);
+    const glSetup = createConfiguredRenderer(container, onContextLost);
     this.renderer = glSetup.renderer;
     this.isSoftwareGl = glSetup.isSoftwareGl;
     this.cleanupGl = glSetup.cleanup;
@@ -277,6 +278,7 @@ export class GarageTurntableEngine {
   private handleResize = (): void => {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
+    if (w <= 0 || h <= 0) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);

@@ -11,6 +11,7 @@ import {
   LogOut,
   Mail,
   ShieldAlert,
+  X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 
@@ -62,6 +63,7 @@ interface AuthGateModalProps {
   onCompleteAccountSetup: (playerName: string) => void;
   onSwitchAccount: () => void;
   onAdminBypass: (adminName: string) => void;
+  onContinueAsGuest?: () => void;
 }
 
 function getPasswordStrength(pw: string): {
@@ -112,6 +114,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   onCompleteAccountSetup,
   onSwitchAccount,
   onAdminBypass,
+  onContinueAsGuest,
 }) => {
   const [authTab, setAuthTab] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
@@ -173,11 +176,15 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
         keyBufferRef.current = keyBufferRef.current.slice(0, -1);
       } else if (e.key === 'Escape') {
         keyBufferRef.current = '';
+        if (!user && !authChecking && onContinueAsGuest) {
+          e.preventDefault();
+          onContinueAsGuest();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onAdminBypass]);
+  }, [authChecking, onAdminBypass, onContinueAsGuest, user]);
 
   const emailError = authError?.field === 'email' ? authError : null;
   const passwordError = authError?.field === 'password' ? authError : null;
@@ -298,11 +305,23 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
         ) : !user ? (
           <>
             <div className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                <span className="inline-block w-4 h-1 bg-[#ff3b1f] -skew-x-12" aria-hidden="true" />
-                <span className="font-display text-[11px] font-bold tracking-[0.18em] text-slate-300 uppercase">
-                  Apex Overdrive
-                </span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-4 h-1 bg-[#ff3b1f] -skew-x-12" aria-hidden="true" />
+                  <span className="font-display text-[11px] font-bold tracking-[0.18em] text-slate-300 uppercase">
+                    Apex Overdrive
+                  </span>
+                </div>
+                {onContinueAsGuest && (
+                  <button
+                    type="button"
+                    onClick={onContinueAsGuest}
+                    aria-label="Close sign-in dialog and continue as guest"
+                    className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
               <h2 className="font-display text-2xl font-extrabold tracking-tight text-white">
                 {authTab === 'signin' ? 'Sign In to Race' : 'Create Driver Account'}
@@ -612,6 +631,16 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 </>
               )}
             </button>
+
+            {onContinueAsGuest && (
+              <button
+                type="button"
+                onClick={onContinueAsGuest}
+                className="w-full rounded-md bg-transparent hover:bg-white/[0.05] border border-white/10 text-slate-300 hover:text-white px-5 py-2 text-xs font-medium cursor-pointer transition-colors"
+              >
+                Continue as Guest (Local Save)
+              </button>
+            )}
           </>
         ) : needsProfileSetup ? (
           <>

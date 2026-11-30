@@ -20,6 +20,8 @@ interface GlobalLeaderboardCardProps {
   error: string | null;
   currentUserUid: string | null;
   playerBestLapMs: number | null;
+  isGuest?: boolean;
+  onSignInClick?: () => void;
   onRefresh: () => void;
 }
 
@@ -29,6 +31,8 @@ export const GlobalLeaderboardCard: React.FC<GlobalLeaderboardCardProps> = ({
   error,
   currentUserUid,
   playerBestLapMs,
+  isGuest = false,
+  onSignInClick,
   onRefresh,
 }) => {
   const playerRankIndex = currentUserUid
@@ -85,10 +89,25 @@ export const GlobalLeaderboardCard: React.FC<GlobalLeaderboardCardProps> = ({
           </button>
         </div>
       ) : entries.length === 0 ? (
-        <div className="py-4 text-center space-y-1">
+        <div className="py-4 text-center space-y-1.5">
           <Timer className="w-4 h-4 text-slate-500 mx-auto" />
-          <p className="text-xs text-slate-300 font-medium">No lap records yet</p>
-          <p className="text-[11px] text-slate-400">Finish a race to claim #1.</p>
+          <p className="text-xs text-slate-300 font-medium">
+            {isGuest ? 'Playing as Guest' : 'No lap records yet'}
+          </p>
+          <p className="text-[11px] text-slate-400">
+            {isGuest
+              ? 'Sign in to sync & view Global Top 10.'
+              : 'Finish a race to claim #1.'}
+          </p>
+          {isGuest && onSignInClick && (
+            <button
+              type="button"
+              onClick={onSignInClick}
+              className="mt-1 inline-flex items-center justify-center rounded bg-white/8 hover:bg-white/15 border border-white/15 px-3 py-1 text-[11px] font-semibold text-sky-300 hover:text-sky-200 cursor-pointer transition-colors"
+            >
+              Sign In / Sync Cloud
+            </button>
+          )}
         </div>
       ) : (
         <div className="max-h-[252px] overflow-y-auto divide-y divide-white/8 pr-0.5">

@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Crown,
   Infinity as InfinityIcon,
+  LogIn,
   LogOut,
   Film,
   Upload,
@@ -52,7 +53,6 @@ import type {
 } from './shared/types';
 import {
   addAdminCoins,
-  clearStoredProfile,
   createFreshDefaultProfile,
   grantAllUnlocks,
   hasInfiniteCoins,
@@ -80,6 +80,14 @@ import { downloadReplayJson, parseReplayJson } from './game/replay';
 import { RaceSimulationEngine } from './game/raceSimulation';
 import { GarageTurntableEngine } from './game/garageScene';
 import { soundFX } from './game/audio';
+import {
+  getCrazyGamesUsername,
+  getInitialPlatformMuteFromUrl,
+  initCrazyGamesSdk,
+  setCrazyGamesGameplayActive,
+  signalCrazyGamesLoadingStart,
+  signalCrazyGamesLoadingStop,
+} from './game/crazygames';
 import { RaceHud, type TouchActionKey } from './components/RaceHud';
 import { GarageOverlay } from './components/GarageOverlay';
 import { LobbyModal } from './components/LobbyModal';
@@ -184,10 +192,14 @@ export default function App() {
   const initialInviteRoomRef = useRef<string | null>(getInitialRoomFromUrl());
   const pendingInviteLobbyRef = useRef<boolean>(Boolean(initialInviteRoomRef.current));
   const [screen, setScreen] = useState<ScreenState>('title');
-  const [profile, setProfile] = useState<PlayerProfile>(() => createFreshDefaultProfile());
+  const [profile, setProfile] = useState<PlayerProfile>(() => {
+    setActiveStorageScope('guest');
+    return loadProfile();
+  });
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [needsProfileSetup, setNeedsProfileSetup] = useState<boolean>(false);
+  const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
   const [authLoading, setAuthLoading] = useState<AuthLoadingStates>({
     emailSignIn: false,
     emailSignUp: false,
@@ -198,9 +210,8 @@ export default function App() {
   });
   const [authError, setAuthError] = useState<AuthErrorInfo | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [fatalSyncError, setFatalSyncError] = useState<Error | null>(null);
   const [showNamePicker, setShowNamePicker] = useState<boolean>(false);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(() => soundFX.isMuted());
   const [showLobby, setShowLobby] = useState<boolean>(false);
   const [joystickEnabled, setJoystickEnabled] = useState<boolean>(true);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -223,13 +234,15 @@ export default function App() {
   const [adminToast, setAdminToast] = useState<{ text: string; tone: 'warning' | 'info' | 'gift' } | null>(null);
   const [adminBypassAuth, setAdminBypassAuth] = useState<boolean>(false);
 
-  const accountLocked = !adminBypassAuth && (authChecking || !authUser || needsProfileSetup);
+  const authModalVisible = !adminBypassAuth && (showAuthModal || Boolean(authUser && needsProfileSetup));
+  const accountLocked = authModalVisible;
   const isAdmin = isKingAdmin(profile.playerName);
   const infiniteTokens = hasInfiniteCoins(profile);
 
   // Multiplayer Socket.io state
   const socketRef = useRef<Socket | null>(null);
   const [socketConnected, setSocketConnected] = useState(false);
+  const [multiplayerAvailable, setMultiplayerAvailable] = useState(true);
   const [localSocketId, setLocalSocketId] = useState<string | null>(null);
   const [roomState, setRoomState] = useState<LobbyRoomState | null>(null);
 
@@ -290,6 +303,12 @@ export default function App() {
   const adminOpenRef = useRef(adminOpen);
   adminOpenRef.current = adminOpen;
 
+  const showCasesRef = useRef(showCases);
+  showCasesRef.current = showCases;
+
+  const showAuthModalRef = useRef(showAuthModal);
+  showAuthModalRef.current = showAuthModal;
+
   const showWelcomeModalRef = useRef(showWelcomeModal);
   showWelcomeModalRef.current = showWelcomeModal;
 
@@ -311,6 +330,7 @@ export default function App() {
   const adminBypassAuthRef = useRef(adminBypassAuth);
   adminBypassAuthRef.current = adminBypassAuth;
 
+  const hadSignedInUserRef = useRef(false);
   const cloudSyncTimerRef = useRef<number | null>(null);
   const pendingCloudSyncRef = useRef<{ uid: string; profile: PlayerProfile } | null>(null);
   const inFlightCloudSyncRef = useRef<Promise<void> | null>(null);
@@ -474,6 +494,7 @@ export default function App() {
         saveProfile(cloud);
         setProfile(cloud);
         setNeedsProfileSetup(false);
+        setShowAuthModal(false);
         if (cloud.bestLapMs !== null && cloud.bestLapMs > 0) {
           void syncLeaderboardEntry(user.uid, cloud)
             .then((didSync) => {
@@ -490,14 +511,85 @@ export default function App() {
       } else {
         setProfile(createFreshDefaultProfile());
         setNeedsProfileSetup(true);
+        setShowAuthModal(true);
       }
     } catch (err) {
       if (cancelledCheck?.()) return;
-      setFatalSyncError(err instanceof Error ? err : new Error(String(err)));
+      console.warn('Cloud profile load failed; using local/guest mode:', err);
+      setNeedsProfileSetup(false);
+      setAuthError({
+        code: 'firestore/load-failed',
+        field: 'general',
+        message: 'Could not load cloud save right now. You can continue playing locally as a Guest.',
+      });
     } finally {
       if (!cancelledCheck?.()) setAuthChecking(false);
     }
   }, [loadLeaderboard]);
+
+  // Initialize CrazyGames SDK v3 + platform mute + Web Audio user-gesture unlock
+  useEffect(() => {
+    let active = true;
+    signalCrazyGamesLoadingStart();
+    if (getInitialPlatformMuteFromUrl()) {
+      soundFX.setPlatformMuted(true);
+      setMuted(true);
+    }
+
+    let sdkCleanup: (() => void) | undefined;
+    void initCrazyGamesSdk((settings) => {
+      if (!active) return;
+      soundFX.setPlatformMuted(settings.muteAudio);
+      setMuted(soundFX.isMuted());
+    }).then((res) => {
+      if (!active) {
+        res.cleanup();
+        return;
+      }
+      sdkCleanup = res.cleanup;
+      if (res.muteAudio) {
+        soundFX.setPlatformMuted(true);
+        setMuted(soundFX.isMuted());
+      }
+      if (res.active) {
+        void getCrazyGamesUsername().then((cgName) => {
+          if (!active || !cgName || hadSignedInUserRef.current || authUserRef.current) return;
+          const clean = cgName.trim().slice(0, 14);
+          if (!clean) return;
+          setProfile((prev) => {
+            if (prev.nameChosen) return prev;
+            const next: PlayerProfile = { ...prev, playerName: clean, nameChosen: true };
+            saveProfile(next);
+            return next;
+          });
+        });
+      }
+    });
+
+    const handleFirstGesture = () => {
+      soundFX.ensureUnlocked();
+    };
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
+    window.addEventListener('keydown', handleFirstGesture, { passive: true });
+
+    return () => {
+      active = false;
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+      sdkCleanup?.();
+    };
+  }, []);
+
+  // Track active gameplay state for CrazyGames SDK v3 (strict 1:1 gameplayStart/gameplayStop pairing)
+  useEffect(() => {
+    setCrazyGamesGameplayActive(screen === 'playing');
+  }, [screen]);
+
+  useEffect(() => {
+    return () => {
+      setCrazyGamesGameplayActive(false);
+    };
+  }, []);
 
   // Load Global Top 10 leaderboard when authenticated user visits the Title Screen
   useEffect(() => {
@@ -519,7 +611,7 @@ export default function App() {
     }
   }, [accountLocked, screen, adminBypassAuth, authUser?.uid, profile.racesPlayed]);
 
-  // Listen to Firebase Auth state and load player's cloud account profile
+  // Listen to Firebase Auth state and load player's cloud account profile (preserving Guest local saves)
   useEffect(() => {
     let cancelled = false;
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -529,9 +621,10 @@ export default function App() {
           setAuthChecking(false);
           return;
         }
+        const wasSignedIn = hadSignedInUserRef.current;
+        hadSignedInUserRef.current = false;
         clearCloudSyncCache();
         setActiveStorageScope('guest');
-        clearStoredProfile();
         lastLeaderboardFetchAtRef.current = 0;
         if (cloudSyncTimerRef.current !== null) {
           window.clearTimeout(cloudSyncTimerRef.current);
@@ -544,22 +637,31 @@ export default function App() {
         setAuthNotice(null);
         setAuthUser(null);
         setNeedsProfileSetup(false);
-        setShowLobby(false);
-        setShowNamePicker(false);
-        setShowWelcomeModal(false);
-        setAdminOpen(false);
-        setLastReplay(null);
-        setActiveReplayData(null);
-        setReplayHud(INITIAL_REPLAY_HUD);
-        setReplayError(null);
-        setLeaderboard([]);
-        setLeaderboardError(null);
-        setScreen('title');
-        setProfile(createFreshDefaultProfile());
+        if (forcedErr) {
+          setShowAuthModal(true);
+        }
+        if (wasSignedIn || forcedErr) {
+          setShowLobby(false);
+          setShowNamePicker(false);
+          setShowWelcomeModal(false);
+          setAdminOpen(false);
+          setLastReplay(null);
+          setActiveReplayData(null);
+          setReplayHud(INITIAL_REPLAY_HUD);
+          setReplayError(null);
+          setLeaderboard([]);
+          setLeaderboardError(null);
+          setScreen('title');
+        } else if (pendingInviteLobbyRef.current) {
+          pendingInviteLobbyRef.current = false;
+          setShowLobby(true);
+        }
+        setProfile(loadProfile());
         setAuthChecking(false);
         return;
       }
 
+      hadSignedInUserRef.current = true;
       setAdminBypassAuth(false);
       setAuthUser(user);
       await hydrateAuthenticatedUser(user, () => cancelled);
@@ -578,13 +680,17 @@ export default function App() {
     };
   }, [flushCloudSync, hydrateAuthenticatedUser]);
 
-  // Initialize Socket.io connection once (supports optional VITE_MULTIPLAYER_URL for static builds)
+  // Initialize Socket.io connection once (probes /api/health first when VITE_MULTIPLAYER_URL is unset to avoid 404 console spam on static hosts)
   useEffect(() => {
     const socketUrl = (import.meta.env.VITE_MULTIPLAYER_URL as string | undefined)
       ?.trim()
       .replace(/\/+$/, '');
 
+    let cancelled = false;
     let fallbackReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let socket: Socket | null = null;
+    const probeController = new AbortController();
+
     const clearReconnectTimer = () => {
       if (fallbackReconnectTimer !== null) {
         clearTimeout(fallbackReconnectTimer);
@@ -592,297 +698,339 @@ export default function App() {
       }
     };
 
-    const socket = io(socketUrl || undefined, {
-      autoConnect: true,
-      reconnection: true,
-      reconnectionAttempts: Infinity,
-      reconnectionDelay: 1500,
-      reconnectionDelayMax: 15000,
-      transports: ['websocket', 'polling'],
-    });
-    socketRef.current = socket;
-
-    socket.on('connect', () => {
-      clearReconnectTimer();
-      setSocketConnected(true);
-      setLocalSocketId(socket.id ?? null);
-      const p = profileRef.current;
-      const u = authUserRef.current;
-      const currentScreen: OnlineScreenState = accountLockedRef.current ? 'auth' : screenRef.current;
-      socket.emit('presence:sync', {
-        uid: u?.uid ?? null,
-        email: u?.email ?? null,
-        playerName: p.playerName,
-        screen: currentScreen,
-        carModel: p.carModel,
-        paintColor: p.paintColor,
-        coins: p.coins,
-        wins: p.wins,
-      });
-      socket.emit('lobby:join', {
-        roomId: roomStateRef.current?.roomId || initialInviteRoomRef.current || 'APEX-1',
-        playerName: p.playerName,
-        carModel: p.carModel,
-        paintColor: p.paintColor,
-        upgrades: p.upgrades,
-      });
-      if (isKingAdmin(p.playerName)) {
-        socket.emit('admin:request_players');
-      }
-      socket.emit('presence:request_directory');
-    });
-
-    socket.on('disconnect', (reason) => {
-      setSocketConnected(false);
-      clearReconnectTimer();
-      if (reason === 'io server disconnect') {
-        fallbackReconnectTimer = setTimeout(() => {
-          if (!socket.connected) {
-            socket.connect();
+    const connectSocket = async () => {
+      if (!socketUrl) {
+        const timeoutId = window.setTimeout(() => probeController.abort(), 2500);
+        let serverReachable = false;
+        try {
+          const res = await fetch('/api/health', {
+            method: 'GET',
+            signal: probeController.signal,
+            cache: 'no-store',
+          });
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.includes('application/json')) {
+            const payload = (await res.json()) as { ok?: boolean };
+            serverReachable = payload?.ok === true;
           }
-        }, 1200);
-      }
-    });
+        } catch {
+          serverReachable = false;
+        } finally {
+          window.clearTimeout(timeoutId);
+        }
 
-    socket.on('lobby:state', (state: LobbyRoomState) => {
-      setRoomState(state);
-    });
-
-    socket.on('chat:history', (payload: { roomId: string; messages: ChatMessage[] }) => {
-      const seen = new Set<string>();
-      const deduped = (payload.messages ?? []).filter((m) => {
-        if (seen.has(m.id)) return false;
-        seen.add(m.id);
-        return true;
-      });
-      setChatMessages(deduped.slice(-50));
-    });
-
-    socket.on('chat:message', (msg: ChatMessage) => {
-      setChatMessages((prev) => {
-        if (prev.some((m) => m.id === msg.id)) return prev;
-        return [...prev, msg].slice(-50);
-      });
-      if (!msg.isSystem && msg.senderId !== socket.id) {
-        soundFX.playChatPing();
-        if (!chatOpenRef.current && !showLobbyRef.current) {
-          setUnreadChatCount((c) => c + 1);
+        if (cancelled) return;
+        if (!serverReachable) {
+          setMultiplayerAvailable(false);
+          setSocketConnected(false);
+          return;
         }
       }
-    });
 
-    socket.on(
-      'race:started',
-      (payload: {
-        roomId: string;
-        hostId: string | null;
-        startTime: number;
-        countdownMs?: number;
-        racers: LobbyPlayer[];
-        spectatorIds?: string[];
-      }) => {
-        const myId = socket.id ?? 'local-player';
-        const isHost = payload.hostId === myId;
-        const spectator = Boolean(payload.spectatorIds?.includes(myId));
-        const localStartTime =
-          typeof payload.countdownMs === 'number' ? Date.now() + payload.countdownMs : payload.startTime;
-        launchSimulation(payload.racers, myId, isHost, localStartTime, true, spectator);
-      },
-    );
+      if (cancelled) return;
+      setMultiplayerAvailable(true);
 
-    socket.on('race:racer_update', (state: RacerNetState) => {
-      raceEngineRef.current?.applyRemoteRacerState(state);
-    });
-
-    socket.on('race:missile_spawned', (payload) => {
-      raceEngineRef.current?.spawnRemoteMissile(payload);
-    });
-
-    socket.on('race:emp_triggered', (payload) => {
-      raceEngineRef.current?.handleRemoteEmp(payload);
-    });
-
-    socket.on('race:item_consumed', (payload: { boxId: string; respawnAt: number; respawnInMs?: number }) => {
-      const localRespawnAt =
-        typeof payload.respawnInMs === 'number' ? Date.now() + payload.respawnInMs : payload.respawnAt;
-      raceEngineRef.current?.handleRemoteItemConsumed(payload.boxId, localRespawnAt);
-    });
-
-    socket.on(
-      'race:player_hit',
-      (payload: { targetId: string; attackerId: string; sourceType: 'missile' | 'emp' }) => {
-        raceEngineRef.current?.handleRemotePlayerHit(payload.targetId, payload.attackerId, payload.sourceType);
-      },
-    );
-
-    socket.on('race:troll_effect', (payload: TrollEventPayload) => {
-      raceEngineRef.current?.handleRemoteTrollEffect(payload);
-    });
-
-    socket.on('race:player_left', (payload: { id: string }) => {
-      raceEngineRef.current?.removeRemotePlayer(payload.id);
-    });
-
-    socket.on('race:host_changed', (payload: { hostId: string }) => {
-      if (socket.id && payload.hostId === socket.id) {
-        raceEngineRef.current?.promoteToHost();
-      }
-    });
-
-    socket.on('race:force_ended', () => {
-      if (screenRef.current === 'playing' || screenRef.current === 'paused') {
-        raceEngineRef.current?.forceFinishRace();
-      }
-    });
-
-    socket.on('race:returned_to_lobby', () => {
-      isMultiRaceActiveRef.current = false;
-      isSpectatorRaceRef.current = false;
-      setActiveReplayData(null);
-      setReplayHud(INITIAL_REPLAY_HUD);
-      setScreen('title');
-      raceEngineRef.current?.setTitleShowcase(profileRef.current);
-      setShowLobby(true);
-    });
-
-    socket.on('room:kicked', (payload: { byName: string; roomId: string }) => {
-      isMultiRaceActiveRef.current = false;
-      isSpectatorRaceRef.current = false;
-      setRoomState(null);
-      setShowLobby(false);
-      setActiveReplayData(null);
-      setReplayHud(INITIAL_REPLAY_HUD);
-      setScreen('title');
-      raceEngineRef.current?.setTitleShowcase(profileRef.current);
-      const text = `Removed from room ${payload.roomId} by ${payload.byName}.`;
-      showAdminNoticeToast(text, 'warning');
-      const sysMsg: ChatMessage = {
-        id: `kick-${Date.now()}`,
-        roomId: payload.roomId,
-        senderId: 'system',
-        senderName: 'System',
-        senderColor: '#f59e0b',
-        text,
-        timestamp: Date.now(),
-        isSystem: true,
-      };
-      setChatMessages((prev) => [...prev, sysMsg].slice(-50));
-    });
-
-    socket.on('presence:directory', (payload: { players?: PublicOnlinePlayer[] }) => {
-      setPublicOnlinePlayers(payload.players ?? []);
-    });
-
-    socket.on('admin:players_list', (payload: { players?: OnlinePlayerInfo[]; bannedCount?: number }) => {
-      setOnlinePlayers(payload.players ?? []);
-      setBannedCount(payload.bannedCount ?? 0);
-    });
-
-    socket.on('admin:announcement', (payload: { text: string; byName: string }) => {
-      showAdminNoticeToast(`ADMIN ${payload.byName}: ${payload.text}`, 'info');
-    });
-
-    socket.on('admin:direct_notice', (payload: { byName: string; text: string; tone?: 'warning' | 'info' }) => {
-      const formatted = `ADMIN ${payload.byName}: ${payload.text}`;
-      showAdminNoticeToast(formatted, payload.tone ?? 'warning');
-      const sysMsg: ChatMessage = {
-        id: `notice-${Date.now()}`,
-        roomId: roomStateRef.current?.roomId ?? 'APEX-1',
-        senderId: 'system',
-        senderName: `ADMIN ${payload.byName}`,
-        senderColor: '#f59e0b',
-        text: payload.text,
-        timestamp: Date.now(),
-        isSystem: true,
-      };
-      setChatMessages((prev) => [...prev, sysMsg].slice(-50));
-    });
-
-    socket.on('admin:grant_coins', (payload: { amount: number; byName: string }) => {
-      soundFX.playPowerUpChime();
-      setProfile((prev) => {
-        const next: PlayerProfile = {
-          ...prev,
-          coins: prev.coins + payload.amount,
-        };
-        saveProfile(next);
-        syncProfileToCloud(next, true);
-        return next;
+      const s = io(socketUrl || undefined, {
+        autoConnect: true,
+        reconnection: true,
+        reconnectionAttempts: Infinity,
+        reconnectionDelay: 1500,
+        reconnectionDelayMax: 15000,
+        transports: ['websocket', 'polling'],
       });
-      showAdminNoticeToast(`+${payload.amount.toLocaleString()} CR gifted by ADMIN ${payload.byName}!`, 'gift');
-    });
+      socket = s;
+      socketRef.current = s;
 
-    socket.on('admin:disconnected', () => {
-      if (!socket.connected) {
-        socket.connect();
-      }
-    });
-
-    socket.on('admin:forced_logout', (payload: { byName: string; reason?: string }) => {
-      const err: AuthErrorInfo = {
-        code: 'admin/forced-logout',
-        field: 'general',
-        message: payload.reason || `You were signed out by admin (${payload.byName}).`,
-      };
-      pendingForcedAuthErrorRef.current = err;
-      isMultiRaceActiveRef.current = false;
-      isSpectatorRaceRef.current = false;
-      setAdminBypassAuth(false);
-      setRoomState(null);
-      setShowLobby(false);
-      setChatOpen(false);
-      setTrollOpen(false);
-      setTrackMapOpen(false);
-      setAdminOpen(false);
-      setActiveReplayData(null);
-      setReplayHud(INITIAL_REPLAY_HUD);
-      setScreen('title');
-      raceEngineRef.current?.setTitleShowcase(profileRef.current);
-      if (auth.currentUser) {
-        void signOut(auth).catch(() => {
-          setAuthError(err);
-          pendingForcedAuthErrorRef.current = null;
+      s.on('connect', () => {
+        clearReconnectTimer();
+        setSocketConnected(true);
+        setLocalSocketId(s.id ?? null);
+        const p = profileRef.current;
+        const u = authUserRef.current;
+        const currentScreen: OnlineScreenState = accountLockedRef.current ? 'auth' : screenRef.current;
+        s.emit('presence:sync', {
+          uid: u?.uid ?? null,
+          email: u?.email ?? null,
+          playerName: p.playerName,
+          screen: currentScreen,
+          carModel: p.carModel,
+          paintColor: p.paintColor,
+          coins: p.coins,
+          wins: p.wins,
         });
-      } else {
-        setAuthError(err);
-        pendingForcedAuthErrorRef.current = null;
-      }
-    });
-
-    socket.on('admin:banned', (payload: { byName: string }) => {
-      const err: AuthErrorInfo = {
-        code: 'admin/banned',
-        field: 'general',
-        message: `Access suspended for this session by admin (${payload.byName}).`,
-      };
-      pendingForcedAuthErrorRef.current = err;
-      isMultiRaceActiveRef.current = false;
-      isSpectatorRaceRef.current = false;
-      setAdminBypassAuth(false);
-      setRoomState(null);
-      setShowLobby(false);
-      setChatOpen(false);
-      setTrollOpen(false);
-      setTrackMapOpen(false);
-      setAdminOpen(false);
-      setActiveReplayData(null);
-      setReplayHud(INITIAL_REPLAY_HUD);
-      setScreen('title');
-      raceEngineRef.current?.setTitleShowcase(profileRef.current);
-      if (auth.currentUser) {
-        void signOut(auth).catch(() => {
-          setAuthError(err);
-          pendingForcedAuthErrorRef.current = null;
+        s.emit('lobby:join', {
+          roomId: roomStateRef.current?.roomId || initialInviteRoomRef.current || 'APEX-1',
+          playerName: p.playerName,
+          carModel: p.carModel,
+          paintColor: p.paintColor,
+          upgrades: p.upgrades,
         });
-      } else {
-        setAuthError(err);
-        pendingForcedAuthErrorRef.current = null;
-      }
-    });
+        if (isKingAdmin(p.playerName)) {
+          s.emit('admin:request_players');
+        }
+        s.emit('presence:request_directory');
+      });
+
+      s.on('disconnect', (reason) => {
+        setSocketConnected(false);
+        clearReconnectTimer();
+        if (reason === 'io server disconnect') {
+          fallbackReconnectTimer = setTimeout(() => {
+            if (!s.connected) {
+              s.connect();
+            }
+          }, 1200);
+        }
+      });
+
+      s.on('lobby:state', (state: LobbyRoomState) => {
+        setRoomState(state);
+      });
+
+      s.on('chat:history', (payload: { roomId: string; messages: ChatMessage[] }) => {
+        const seen = new Set<string>();
+        const deduped = (payload.messages ?? []).filter((m) => {
+          if (seen.has(m.id)) return false;
+          seen.add(m.id);
+          return true;
+        });
+        setChatMessages(deduped.slice(-50));
+      });
+
+      s.on('chat:message', (msg: ChatMessage) => {
+        setChatMessages((prev) => {
+          if (prev.some((m) => m.id === msg.id)) return prev;
+          return [...prev, msg].slice(-50);
+        });
+        if (!msg.isSystem && msg.senderId !== s.id) {
+          soundFX.playChatPing();
+          if (!chatOpenRef.current && !showLobbyRef.current) {
+            setUnreadChatCount((c) => c + 1);
+          }
+        }
+      });
+
+      s.on(
+        'race:started',
+        (payload: {
+          roomId: string;
+          hostId: string | null;
+          startTime: number;
+          countdownMs?: number;
+          racers: LobbyPlayer[];
+          spectatorIds?: string[];
+        }) => {
+          const myId = s.id ?? 'local-player';
+          const isHost = payload.hostId === myId;
+          const spectator = Boolean(payload.spectatorIds?.includes(myId));
+          const localStartTime =
+            typeof payload.countdownMs === 'number' ? Date.now() + payload.countdownMs : payload.startTime;
+          launchSimulation(payload.racers, myId, isHost, localStartTime, true, spectator);
+        },
+      );
+
+      s.on('race:racer_update', (state: RacerNetState) => {
+        raceEngineRef.current?.applyRemoteRacerState(state);
+      });
+
+      s.on('race:missile_spawned', (payload) => {
+        raceEngineRef.current?.spawnRemoteMissile(payload);
+      });
+
+      s.on('race:emp_triggered', (payload) => {
+        raceEngineRef.current?.handleRemoteEmp(payload);
+      });
+
+      s.on('race:item_consumed', (payload: { boxId: string; respawnAt: number; respawnInMs?: number }) => {
+        const localRespawnAt =
+          typeof payload.respawnInMs === 'number' ? Date.now() + payload.respawnInMs : payload.respawnAt;
+        raceEngineRef.current?.handleRemoteItemConsumed(payload.boxId, localRespawnAt);
+      });
+
+      s.on(
+        'race:player_hit',
+        (payload: { targetId: string; attackerId: string; sourceType: 'missile' | 'emp' }) => {
+          raceEngineRef.current?.handleRemotePlayerHit(payload.targetId, payload.attackerId, payload.sourceType);
+        },
+      );
+
+      s.on('race:troll_effect', (payload: TrollEventPayload) => {
+        raceEngineRef.current?.handleRemoteTrollEffect(payload);
+      });
+
+      s.on('race:player_left', (payload: { id: string }) => {
+        raceEngineRef.current?.removeRemotePlayer(payload.id);
+      });
+
+      s.on('race:host_changed', (payload: { hostId: string }) => {
+        if (s.id && payload.hostId === s.id) {
+          raceEngineRef.current?.promoteToHost();
+        }
+      });
+
+      s.on('race:force_ended', () => {
+        if (screenRef.current === 'playing' || screenRef.current === 'paused') {
+          raceEngineRef.current?.forceFinishRace();
+        }
+      });
+
+      s.on('race:returned_to_lobby', () => {
+        isMultiRaceActiveRef.current = false;
+        isSpectatorRaceRef.current = false;
+        setActiveReplayData(null);
+        setReplayHud(INITIAL_REPLAY_HUD);
+        setScreen('title');
+        raceEngineRef.current?.setTitleShowcase(profileRef.current);
+        setShowLobby(true);
+      });
+
+      s.on('room:kicked', (payload: { byName: string; roomId: string }) => {
+        isMultiRaceActiveRef.current = false;
+        isSpectatorRaceRef.current = false;
+        setRoomState(null);
+        setShowLobby(false);
+        setActiveReplayData(null);
+        setReplayHud(INITIAL_REPLAY_HUD);
+        setScreen('title');
+        raceEngineRef.current?.setTitleShowcase(profileRef.current);
+        const text = `Removed from room ${payload.roomId} by ${payload.byName}.`;
+        showAdminNoticeToast(text, 'warning');
+        const sysMsg: ChatMessage = {
+          id: `kick-${Date.now()}`,
+          roomId: payload.roomId,
+          senderId: 'system',
+          senderName: 'System',
+          senderColor: '#f59e0b',
+          text,
+          timestamp: Date.now(),
+          isSystem: true,
+        };
+        setChatMessages((prev) => [...prev, sysMsg].slice(-50));
+      });
+
+      s.on('presence:directory', (payload: { players?: PublicOnlinePlayer[] }) => {
+        setPublicOnlinePlayers(payload.players ?? []);
+      });
+
+      s.on('admin:players_list', (payload: { players?: OnlinePlayerInfo[]; bannedCount?: number }) => {
+        setOnlinePlayers(payload.players ?? []);
+        setBannedCount(payload.bannedCount ?? 0);
+      });
+
+      s.on('admin:announcement', (payload: { text: string; byName: string }) => {
+        showAdminNoticeToast(`ADMIN ${payload.byName}: ${payload.text}`, 'info');
+      });
+
+      s.on('admin:direct_notice', (payload: { byName: string; text: string; tone?: 'warning' | 'info' }) => {
+        const formatted = `ADMIN ${payload.byName}: ${payload.text}`;
+        showAdminNoticeToast(formatted, payload.tone ?? 'warning');
+        const sysMsg: ChatMessage = {
+          id: `notice-${Date.now()}`,
+          roomId: roomStateRef.current?.roomId ?? 'APEX-1',
+          senderId: 'system',
+          senderName: `ADMIN ${payload.byName}`,
+          senderColor: '#f59e0b',
+          text: payload.text,
+          timestamp: Date.now(),
+          isSystem: true,
+        };
+        setChatMessages((prev) => [...prev, sysMsg].slice(-50));
+      });
+
+      s.on('admin:grant_coins', (payload: { amount: number; byName: string }) => {
+        soundFX.playPowerUpChime();
+        setProfile((prev) => {
+          const next: PlayerProfile = {
+            ...prev,
+            coins: prev.coins + payload.amount,
+          };
+          saveProfile(next);
+          syncProfileToCloud(next, true);
+          return next;
+        });
+        showAdminNoticeToast(`+${payload.amount.toLocaleString()} CR gifted by ADMIN ${payload.byName}!`, 'gift');
+      });
+
+      s.on('admin:disconnected', () => {
+        if (!s.connected) {
+          s.connect();
+        }
+      });
+
+      s.on('admin:forced_logout', (payload: { byName: string; reason?: string }) => {
+        const err: AuthErrorInfo = {
+          code: 'admin/forced-logout',
+          field: 'general',
+          message: payload.reason || `You were signed out by admin (${payload.byName}).`,
+        };
+        pendingForcedAuthErrorRef.current = err;
+        isMultiRaceActiveRef.current = false;
+        isSpectatorRaceRef.current = false;
+        setAdminBypassAuth(false);
+        setRoomState(null);
+        setShowLobby(false);
+        setChatOpen(false);
+        setTrollOpen(false);
+        setTrackMapOpen(false);
+        setAdminOpen(false);
+        setActiveReplayData(null);
+        setReplayHud(INITIAL_REPLAY_HUD);
+        setScreen('title');
+        raceEngineRef.current?.setTitleShowcase(profileRef.current);
+        if (auth.currentUser) {
+          void signOut(auth).catch(() => {
+            setAuthError(err);
+            setShowAuthModal(true);
+            pendingForcedAuthErrorRef.current = null;
+          });
+        } else {
+          setAuthError(err);
+          setShowAuthModal(true);
+          pendingForcedAuthErrorRef.current = null;
+        }
+      });
+
+      s.on('admin:banned', (payload: { byName: string }) => {
+        const err: AuthErrorInfo = {
+          code: 'admin/banned',
+          field: 'general',
+          message: `Access suspended for this session by admin (${payload.byName}).`,
+        };
+        pendingForcedAuthErrorRef.current = err;
+        isMultiRaceActiveRef.current = false;
+        isSpectatorRaceRef.current = false;
+        setAdminBypassAuth(false);
+        setRoomState(null);
+        setShowLobby(false);
+        setChatOpen(false);
+        setTrollOpen(false);
+        setTrackMapOpen(false);
+        setAdminOpen(false);
+        setActiveReplayData(null);
+        setReplayHud(INITIAL_REPLAY_HUD);
+        setScreen('title');
+        raceEngineRef.current?.setTitleShowcase(profileRef.current);
+        if (auth.currentUser) {
+          void signOut(auth).catch(() => {
+            setAuthError(err);
+            setShowAuthModal(true);
+            pendingForcedAuthErrorRef.current = null;
+          });
+        } else {
+          setAuthError(err);
+          setShowAuthModal(true);
+          pendingForcedAuthErrorRef.current = null;
+        }
+      });
+    };
+
+    void connectSocket();
 
     return () => {
+      cancelled = true;
+      probeController.abort();
       clearReconnectTimer();
-      socket.disconnect();
+      socket?.disconnect();
       socketRef.current = null;
     };
   }, [launchSimulation, showAdminNoticeToast, syncProfileToCloud]);
@@ -935,6 +1083,9 @@ export default function App() {
       engine = new RaceSimulationEngine(raceMountRef.current, {
         onHudUpdate: (snapshot) => setHud(snapshot),
         onReplayUpdate: (snapshot) => setReplayHud(snapshot),
+        onContextLost: () => {
+          setWebglError('WebGL graphics context was lost. Click Retry 3D Engine to recover.');
+        },
         onRaceFinished: (standings, coinsEarned, bestLapMs, missionStats: RaceMissionStats) => {
           raceEngineRef.current?.clearInputs();
           setLastReplay(raceEngineRef.current?.getLastReplay() ?? null);
@@ -982,12 +1133,14 @@ export default function App() {
         },
       });
       setWebglError(null);
+      signalCrazyGamesLoadingStop();
     } catch (err) {
       const msg =
         err instanceof Error
           ? err.message
           : '3D graphics (WebGL) could not initialize in this browser.';
       setWebglError(msg);
+      signalCrazyGamesLoadingStop();
       return;
     }
 
@@ -1030,7 +1183,9 @@ export default function App() {
     const p = profileRef.current;
     let garage: GarageTurntableEngine;
     try {
-      garage = new GarageTurntableEngine(garageMountRef.current, p.carModel, p.paintColor, p.upgrades);
+      garage = new GarageTurntableEngine(garageMountRef.current, p.carModel, p.paintColor, p.upgrades, () => {
+        setWebglError('WebGL graphics context was lost. Click Retry 3D Engine to recover.');
+      });
       setWebglError(null);
     } catch (err) {
       const msg =
@@ -1148,10 +1303,26 @@ export default function App() {
     [launchSimulation],
   );
 
-  // Keyboard bindings (held vs edge-triggered + blur cleanup)
+  // Keyboard bindings (held vs edge-triggered + blur/visibility cleanup + scroll lock)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+
+      if (
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight' ||
+        e.code === 'Space'
+      ) {
+        e.preventDefault();
+      }
 
       if (screenRef.current === 'title' && replayActiveRef.current) {
         if (e.code === 'Escape') {
@@ -1172,10 +1343,12 @@ export default function App() {
         screenRef.current === 'title' &&
         !replayActiveRef.current &&
         !accountLockedRef.current &&
-        !showLobby &&
+        !showLobbyRef.current &&
         !chatOpenRef.current &&
         !showNamePickerRef.current &&
         !adminOpenRef.current &&
+        !showCasesRef.current &&
+        !showAuthModalRef.current &&
         !showWelcomeModalRef.current &&
         (e.code === 'Enter' || e.code === 'Space')
       ) {
@@ -1188,6 +1361,18 @@ export default function App() {
         if (showWelcomeModalRef.current) {
           markWelcomeGuideSeen();
           setShowWelcomeModal(false);
+          return;
+        }
+        if (showCasesRef.current) {
+          setShowCases(false);
+          return;
+        }
+        if (showLobbyRef.current) {
+          setShowLobby(false);
+          return;
+        }
+        if (showNamePickerRef.current) {
+          setShowNamePicker(false);
           return;
         }
         if (adminOpenRef.current) {
@@ -1223,7 +1408,8 @@ export default function App() {
         !replayActiveRef.current &&
         !accountLockedRef.current &&
         (screenRef.current === 'playing' || screenRef.current === 'title') &&
-        !showLobby &&
+        !showLobbyRef.current &&
+        !showCasesRef.current &&
         !showNamePickerRef.current
       ) {
         e.preventDefault();
@@ -1291,17 +1477,30 @@ export default function App() {
       raceEngineRef.current?.clearInputs();
     };
 
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        raceEngineRef.current?.clearInputs();
+        if (screenRef.current === 'playing' && !isMultiRaceActiveRef.current) {
+          raceEngineRef.current?.setPaused(true);
+          setScreen('paused');
+        }
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [showLobby, startSoloOrLobbyRace]);
+  }, [startSoloOrLobbyRace]);
 
   const handleToggleMute = () => {
+    soundFX.ensureUnlocked();
     setMuted(soundFX.toggleMute());
   };
 
@@ -1693,6 +1892,7 @@ export default function App() {
       saveProfile(created);
       setProfile(created);
       setNeedsProfileSetup(false);
+      setShowAuthModal(false);
       if (pendingInviteLobbyRef.current) {
         pendingInviteLobbyRef.current = false;
         setShowLobby(true);
@@ -1733,6 +1933,7 @@ export default function App() {
       setAuthError(null);
       setAuthNotice(null);
       setNeedsProfileSetup(false);
+      setShowAuthModal(false);
       setAuthChecking(false);
       setProfile(next);
       setAdminBypassAuth(true);
@@ -1748,12 +1949,12 @@ export default function App() {
   const handleSignOut = async () => {
     setAuthLoading((prev) => ({ ...prev, switchAccount: true }));
     try {
-      // Flush pending cloud progress before clearing Firebase Auth session
+      // Flush pending cloud progress before returning to persistent Guest mode
       await flushCloudSync();
       setAdminBypassAuth(false);
       setAdminOpen(false);
+      setShowAuthModal(false);
       setActiveStorageScope('guest');
-      clearStoredProfile();
       if (!auth.currentUser) {
         setShowLobby(false);
         setShowNamePicker(false);
@@ -1765,7 +1966,7 @@ export default function App() {
         setAuthNotice(null);
         setNeedsProfileSetup(false);
         setScreen('title');
-        setProfile(createFreshDefaultProfile());
+        setProfile(loadProfile());
         return;
       }
       await signOut(auth);
@@ -2077,16 +2278,19 @@ export default function App() {
     });
   };
 
-  if (fatalSyncError) {
-    throw fatalSyncError;
-  }
-
   const suggestedAccountName = authUser?.displayName
     ? authUser.displayName.replace(/\s+/g, '-').slice(0, 14)
     : '';
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#090b10]">
+    <div
+      className="relative w-full h-full overflow-hidden bg-[#090b10]"
+      onContextMenu={(e) => {
+        const t = e.target;
+        if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return;
+        e.preventDefault();
+      }}
+    >
       {/* Isolated Race/Title WebGL Canvas Mount */}
       {screen !== 'garage' && <div ref={raceMountRef} className="absolute inset-0 w-full h-full" />}
 
@@ -2178,14 +2382,30 @@ export default function App() {
               </span>
               <span className="hidden md:inline text-slate-600" aria-hidden="true">·</span>
               <span className="hidden md:inline text-slate-300/90">Helios Gorge GP</span>
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                title="Sign Out / Switch Account"
-                className="ml-1 text-slate-400 hover:text-white transition-colors cursor-pointer flex items-center gap-1"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
+              {authUser || adminBypassAuth ? (
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  title="Sign Out / Switch Account"
+                  className="ml-1 text-slate-400 hover:text-white transition-colors cursor-pointer flex items-center gap-1"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthError(null);
+                    setAuthNotice(null);
+                    setShowAuthModal(true);
+                  }}
+                  title="Sign In / Sync Cloud Save"
+                  className="ml-1 text-sky-300 hover:text-sky-200 transition-colors cursor-pointer flex items-center gap-1 text-[11px] font-semibold"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Sign In</span>
+                </button>
+              )}
             </div>
             <div className="pointer-events-auto flex items-center gap-2">
               {isAdmin && (
@@ -2370,6 +2590,12 @@ export default function App() {
                 error={leaderboardError}
                 currentUserUid={authUser?.uid ?? null}
                 playerBestLapMs={profile.bestLapMs}
+                isGuest={!authUser}
+                onSignInClick={() => {
+                  setAuthError(null);
+                  setAuthNotice(null);
+                  setShowAuthModal(true);
+                }}
                 onRefresh={() => void loadLeaderboard(true)}
               />
 
@@ -2530,6 +2756,7 @@ export default function App() {
       {showLobby && (
         <LobbyModal
           connected={socketConnected}
+          multiplayerAvailable={multiplayerAvailable}
           roomState={roomState}
           localSocketId={localSocketId}
           playerName={profile.playerName}
@@ -2631,10 +2858,10 @@ export default function App() {
         />
       )}
 
-      {/* ACCOUNT CREATION / SIGN-IN GATE */}
-      {accountLocked && (
+      {/* OPTIONAL CLOUD ACCOUNT CREATION / SIGN-IN MODAL */}
+      {authModalVisible && (
         <AuthGateModal
-          authChecking={authChecking}
+          authChecking={authChecking && Boolean(authUser)}
           user={authUser}
           needsProfileSetup={needsProfileSetup}
           loadingStates={authLoading}
@@ -2653,6 +2880,7 @@ export default function App() {
           onCompleteAccountSetup={(name) => void handleCompleteAccountSetup(name)}
           onSwitchAccount={() => void handleSignOut()}
           onAdminBypass={handleAdminBypassLogin}
+          onContinueAsGuest={!authUser ? () => setShowAuthModal(false) : undefined}
         />
       )}
 
