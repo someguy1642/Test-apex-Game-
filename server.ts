@@ -6,6 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
 import type {
+  ArenaParticipant,
+  ArenaPhase,
+  ArenaStatePayload,
   ChatMessage,
   LobbyPlayer,
   LobbyRoomState,
@@ -14,6 +17,7 @@ import type {
   PodiumEntry,
   PublicOnlinePlayer,
   RacerNetState,
+  TrackMapId,
   UpgradeLevels,
   CarModelId,
   TrollActionType,
@@ -31,6 +35,7 @@ interface RoomData {
   roomId: string;
   status: 'waiting' | 'racing' | 'finished';
   hostId: string | null;
+  mapId: TrackMapId;
   players: Map<string, LobbyPlayer>;
   racers: Map<string, RacerNetState>;
   activeRoster: LobbyPlayer[];
@@ -44,15 +49,103 @@ function isAdminName(name: string | undefined): boolean {
   return (name ?? '').trim().toLowerCase() === 'king347';
 }
 
+const VALID_TRACK_MAPS = new Set<TrackMapId>(['canyon', 'glacier', 'cybercity', 'caldera']);
+const JOIN_WINDOW_DURATION_MS = 45_000;
+const RACE_POST_FINISH_GRACE_MS = 20_000;
+const MAX_RACE_DURATION_MS = 360_000;
+
+interface ArenaInternalState {
+  phase: ArenaPhase;
+  activeRoomId: string | null;
+  mapId: TrackMapId;
+  mapVotes: Map<string, TrackMapId>;
+  activeHumanIds: Set<string>;
+  finishedHumanIds: Set<string>;
+  spectatorIds: Set<string>;
+  raceStartedAt: number | null;
+  joinWindowEndsAt: number | null;
+  nextRaceRoster: Map<string, ArenaParticipant>;
+  joinTimer: ReturnType<typeof setTimeout> | null;
+  finishGraceTimer: ReturnType<typeof setTimeout> | null;
+  safetyCapTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const arena: ArenaInternalState = {
+  phase: 'idle',
+  activeRoomId: null,
+  mapId: 'canyon',
+  mapVotes: new Map(),
+  activeHumanIds: new Set(),
+  finishedHumanIds: new Set(),
+  spectatorIds: new Set(),
+  raceStartedAt: null,
+  joinWindowEndsAt: null,
+  nextRaceRoster: new Map(),
+  joinTimer: null,
+  finishGraceTimer: null,
+  safetyCapTimer: null,
+};
+
+function sanitizeMapId(raw: unknown): TrackMapId {
+  if (typeof raw === 'string' && VALID_TRACK_MAPS.has(raw as TrackMapId)) {
+    return raw as TrackMapId;
+  }
+  return 'canyon';
+}
+
+const ALL_MAP_IDS: TrackMapId[] = ['canyon', 'glacier', 'cybercity', 'caldera'];
+
+function computeMapVoteSummary(): {
+  mapVotes: Record<TrackMapId, number>;
+  playerMapVotes: Record<string, TrackMapId>;
+  totalMapVotes: number;
+} {
+  const counts: Record<TrackMapId, number> = {
+    canyon: 0,
+    glacier: 0,
+    cybercity: 0,
+    caldera: 0,
+  };
+  const playerMapVotes: Record<string, TrackMapId> = {};
+  let total = 0;
+  for (const [sockId, vote] of arena.mapVotes.entries()) {
+    counts[vote] += 1;
+    playerMapVotes[sockId] = vote;
+    total += 1;
+  }
+  return { mapVotes: counts, playerMapVotes, totalMapVotes: total };
+}
+
+function resolveLeadingVotedMap(randomOnTie = false): TrackMapId {
+  const { mapVotes, totalMapVotes } = computeMapVoteSummary();
+  if (totalMapVotes === 0) {
+    return arena.mapId;
+  }
+  let maxVotes = 0;
+  for (const id of ALL_MAP_IDS) {
+    if (mapVotes[id] > maxVotes) maxVotes = mapVotes[id];
+  }
+  const topMaps = ALL_MAP_IDS.filter((id) => mapVotes[id] === maxVotes);
+  if (topMaps.length === 1) {
+    return topMaps[0];
+  }
+  if (randomOnTie) {
+    return topMaps[Math.floor(Math.random() * topMaps.length)];
+  }
+  return topMaps.includes(arena.mapId) ? arena.mapId : topMaps[0];
+}
+
 const rooms = new Map<string, RoomData>();
 const onlinePlayers = new Map<string, OnlinePlayerInfo>();
 const socketRoomMap = new Map<string, string>();
 const bannedUids = new Set<string>();
 const mutedSockets = new Set<string>();
 const mutedUids = new Set<string>();
+const TRACK_WAIT_ROOM = '__track_wait__';
+const trackWaiters = new Map<string, RacerNetState>();
 const MAX_ROOM_MESSAGES = 50;
 
-const VALID_SCREENS = new Set<OnlineScreenState>(['auth', 'title', 'garage', 'playing', 'paused', 'podium']);
+const VALID_SCREENS = new Set<OnlineScreenState>(['auth', 'title', 'garage', 'track_wait', 'playing', 'paused', 'podium']);
 const ALLOWED_ADMIN_TROLL_ACTIONS = new Set<TrollActionType>([
   'freeze',
   'yeet',
@@ -159,6 +252,7 @@ function getOrCreateRoom(roomId: string): RoomData {
       roomId: cleanId,
       status: 'waiting',
       hostId: null,
+      mapId: arena.mapId,
       players: new Map(),
       racers: new Map(),
       activeRoster: [],
@@ -177,14 +271,62 @@ function serializeLobby(room: RoomData): LobbyRoomState {
     roomId: room.roomId,
     status: room.status,
     hostId: room.hostId,
+    mapId: room.mapId,
     players: Array.from(room.players.values()).sort((a, b) => a.gridSlot - b.gridSlot),
   };
+}
+
+function serializeArenaState(): ArenaStatePayload {
+  const activeRoom = arena.activeRoomId ? rooms.get(arena.activeRoomId) : undefined;
+  const { mapVotes, playerMapVotes, totalMapVotes } = computeMapVoteSummary();
+  return {
+    phase: arena.phase,
+    activeRoomId: arena.activeRoomId,
+    mapId: arena.mapId,
+    activeRacersCount: activeRoom?.activeRoster.length ?? 0,
+    activeHumanIds: Array.from(arena.activeHumanIds),
+    raceStartedAt: arena.raceStartedAt,
+    joinWindowEndsAt: arena.joinWindowEndsAt,
+    joinWindowDurationMs: JOIN_WINDOW_DURATION_MS,
+    serverNow: Date.now(),
+    nextRaceRoster: Array.from(arena.nextRaceRoster.values()),
+    mapVotes,
+    playerMapVotes,
+    totalMapVotes,
+  };
+}
+
+function clearArenaTimers(): void {
+  if (arena.joinTimer !== null) {
+    clearTimeout(arena.joinTimer);
+    arena.joinTimer = null;
+  }
+  if (arena.finishGraceTimer !== null) {
+    clearTimeout(arena.finishGraceTimer);
+    arena.finishGraceTimer = null;
+  }
+  if (arena.safetyCapTimer !== null) {
+    clearTimeout(arena.safetyCapTimer);
+    arena.safetyCapTimer = null;
+  }
+}
+
+function broadcastArenaState(io: Server): void {
+  io.emit('arena:state', serializeArenaState());
 }
 
 function reassignGridSlots(room: RoomData): void {
   let slot = 0;
   for (const player of room.players.values()) {
     player.gridSlot = slot++;
+  }
+}
+
+function leaveTrackWait(io: Server, targetSocketId: string): void {
+  const targetSocket = io.sockets.sockets.get(targetSocketId);
+  targetSocket?.leave(TRACK_WAIT_ROOM);
+  if (trackWaiters.delete(targetSocketId)) {
+    io.to(TRACK_WAIT_ROOM).emit('wait:player_left', { id: targetSocketId });
   }
 }
 
@@ -252,6 +394,246 @@ function removeSocketFromCurrentRoom(
   }
 
   return { roomId, departingName: departing?.name ?? 'RACER' };
+}
+
+function openJoinWindow(io: Server, reasonText?: string): void {
+  if (arena.phase === 'joining') {
+    broadcastArenaState(io);
+    return;
+  }
+  clearArenaTimers();
+
+  if (arena.activeRoomId) {
+    const oldRoom = rooms.get(arena.activeRoomId);
+    if (oldRoom) {
+      oldRoom.status = 'finished';
+      io.to(oldRoom.roomId).emit('lobby:state', serializeLobby(oldRoom));
+      for (const pid of oldRoom.players.keys()) {
+        const pInfo = onlinePlayers.get(pid);
+        if (pInfo) pInfo.roomStatus = 'finished';
+      }
+    }
+  }
+
+  arena.phase = 'joining';
+  arena.activeHumanIds.clear();
+  arena.finishedHumanIds.clear();
+  arena.spectatorIds.clear();
+  arena.raceStartedAt = null;
+  arena.joinWindowEndsAt = Date.now() + JOIN_WINDOW_DURATION_MS;
+  arena.nextRaceRoster.clear();
+  arena.mapVotes.clear();
+
+  arena.joinTimer = setTimeout(() => {
+    finalizeJoinWindow(io);
+  }, JOIN_WINDOW_DURATION_MS);
+
+  broadcastArenaState(io);
+  broadcastAdminDirectory(io);
+  io.emit('arena:notice', {
+    text: reasonText || 'Race finished! Vote for the next map & join within 45 seconds.',
+    tone: 'info',
+  });
+}
+
+function startGlobalRoomRace(
+  io: Server,
+  room: RoomData,
+  spectatorIds: string[] = [],
+  mapIdOverride?: TrackMapId,
+): boolean {
+  if (arena.phase === 'racing') {
+    return false;
+  }
+
+  clearArenaTimers();
+  const chosenMap = mapIdOverride ? sanitizeMapId(mapIdOverride) : resolveLeadingVotedMap(true);
+  arena.mapId = chosenMap;
+  room.mapId = chosenMap;
+  arena.mapVotes.clear();
+
+  const spectatorSet = new Set(spectatorIds);
+  room.status = 'racing';
+  room.racers.clear();
+  room.itemCooldowns.clear();
+  room.podium = [];
+  const countdownMs = 3400;
+  room.raceStartTime = Date.now() + countdownMs;
+
+  const humanList = Array.from(room.players.values())
+    .filter((p) => !spectatorSet.has(p.id))
+    .slice(0, 4);
+  const roster: LobbyPlayer[] = humanList.map((p, idx) => ({ ...p, gridSlot: idx }));
+
+  let botIndex = 0;
+  while (roster.length < 4) {
+    const slot = roster.length;
+    roster.push({
+      id: `bot-${slot}`,
+      name: BOT_NAMES[botIndex % BOT_NAMES.length],
+      isBot: true,
+      isHost: false,
+      gridSlot: slot,
+      carModel: BOT_MODELS[botIndex % BOT_MODELS.length],
+      paintColor: BOT_COLORS[(botIndex + 1) % BOT_COLORS.length],
+      upgrades: {
+        engine: 1 + (botIndex % 3),
+        turbo: 1 + ((botIndex + 1) % 3),
+        handling: 2,
+        armor: 1 + (botIndex % 2),
+      },
+    });
+    botIndex++;
+  }
+
+  room.activeRoster = roster;
+
+  arena.phase = 'racing';
+  arena.activeRoomId = room.roomId;
+  arena.activeHumanIds = new Set(humanList.map((p) => p.id));
+  arena.finishedHumanIds.clear();
+  arena.spectatorIds = new Set(spectatorIds);
+  arena.raceStartedAt = Date.now();
+  arena.joinWindowEndsAt = null;
+  arena.nextRaceRoster.clear();
+
+  for (const pid of room.players.keys()) {
+    leaveTrackWait(io, pid);
+    const pInfo = onlinePlayers.get(pid);
+    if (pInfo) pInfo.roomStatus = 'racing';
+  }
+
+  arena.safetyCapTimer = setTimeout(() => {
+    if (arena.phase === 'racing') {
+      if (arena.activeRoomId) {
+        io.to(arena.activeRoomId).emit('race:force_ended', { byName: 'Race Control' });
+      }
+      openJoinWindow(io, 'Time limit reached! 45-second join window is open for the next race.');
+    }
+  }, MAX_RACE_DURATION_MS);
+
+  io.to(room.roomId).emit('race:started', {
+    roomId: room.roomId,
+    hostId: room.hostId,
+    mapId: chosenMap,
+    startTime: room.raceStartTime,
+    countdownMs,
+    racers: roster,
+    spectatorIds,
+  });
+  io.to(room.roomId).emit('lobby:state', serializeLobby(room));
+  broadcastArenaState(io);
+  broadcastAdminDirectory(io);
+  return true;
+}
+
+function finalizeJoinWindow(io: Server): void {
+  arena.joinTimer = null;
+  arena.joinWindowEndsAt = null;
+
+  const winningMap = resolveLeadingVotedMap(true);
+  arena.mapId = winningMap;
+  arena.mapVotes.clear();
+
+  const enrolled = Array.from(arena.nextRaceRoster.values()).filter((p) =>
+    io.sockets.sockets.has(p.socketId),
+  );
+  arena.nextRaceRoster.clear();
+
+  if (enrolled.length === 0) {
+    if (arena.activeRoomId) {
+      const oldRoom = rooms.get(arena.activeRoomId);
+      if (oldRoom && oldRoom.status !== 'waiting') {
+        oldRoom.status = 'waiting';
+        io.to(oldRoom.roomId).emit('lobby:state', serializeLobby(oldRoom));
+      }
+    }
+    arena.phase = 'idle';
+    arena.activeRoomId = null;
+    arena.raceStartedAt = null;
+    broadcastArenaState(io);
+    broadcastAdminDirectory(io);
+    return;
+  }
+
+  const targetRoomId = arena.activeRoomId && rooms.has(arena.activeRoomId) ? arena.activeRoomId : 'APEX-1';
+  const targetRoom = getOrCreateRoom(targetRoomId);
+  targetRoom.mapId = winningMap;
+
+  // Move any enrolled sockets from other rooms into the shared race room so they race together
+  for (const participant of enrolled.slice(0, 4)) {
+    const existingRoomId = socketRoomMap.get(participant.socketId);
+    if (existingRoomId && existingRoomId !== targetRoom.roomId) {
+      removeSocketFromCurrentRoom(io, participant.socketId);
+    }
+    const targetSocket = io.sockets.sockets.get(participant.socketId);
+    if (!targetSocket) continue;
+    socketRoomMap.set(participant.socketId, targetRoom.roomId);
+    targetSocket.join(targetRoom.roomId);
+
+    const existingPlayer = targetRoom.players.get(participant.socketId);
+    const isHost = targetRoom.hostId === participant.socketId || targetRoom.players.size === 0;
+    if (isHost) targetRoom.hostId = participant.socketId;
+
+    const lobbyPlayer: LobbyPlayer = {
+      id: participant.socketId,
+      name: participant.playerName,
+      isBot: false,
+      isHost,
+      isAdmin: participant.isAdmin ?? existingPlayer?.isAdmin,
+      gridSlot: targetRoom.players.size,
+      carModel: participant.carModel,
+      paintColor: participant.paintColor,
+      upgrades: participant.upgrades,
+    };
+    targetRoom.players.set(participant.socketId, lobbyPlayer);
+    const onlineEntry = onlinePlayers.get(participant.socketId);
+    if (onlineEntry) {
+      onlineEntry.roomId = targetRoom.roomId;
+      onlineEntry.roomStatus = targetRoom.status;
+      onlineEntry.isHost = isHost;
+    }
+  }
+
+  // Keep any enrolled players first on the grid
+  const enrolledIds = enrolled.slice(0, 4).map((e) => e.socketId);
+  const spectatorIds = Array.from(targetRoom.players.keys()).filter((pid) => !enrolledIds.includes(pid));
+  reassignGridSlots(targetRoom);
+
+  arena.phase = 'idle';
+  startGlobalRoomRace(io, targetRoom, spectatorIds, winningMap);
+}
+
+function handleActiveRacePlayerDeparture(io: Server, departedSocketId: string): void {
+  const removedVote = arena.mapVotes.delete(departedSocketId);
+  arena.nextRaceRoster.delete(departedSocketId);
+  const hadActive = arena.activeHumanIds.delete(departedSocketId);
+  arena.finishedHumanIds.delete(departedSocketId);
+  const hadSpectator = arena.spectatorIds.delete(departedSocketId);
+
+  if (arena.phase !== 'racing') {
+    if (removedVote) {
+      arena.mapId = resolveLeadingVotedMap(false);
+    }
+    if (arena.phase === 'joining' || removedVote) {
+      broadcastArenaState(io);
+    }
+    return;
+  }
+
+  if (!hadActive && !hadSpectator) return;
+
+  if (arena.activeHumanIds.size === 0 && arena.spectatorIds.size === 0) {
+    openJoinWindow(io, 'Active race ended! 45-second join window is open for the next race.');
+    return;
+  }
+
+  if (arena.activeHumanIds.size > 0 && arena.finishedHumanIds.size >= arena.activeHumanIds.size) {
+    openJoinWindow(io);
+    return;
+  }
+
+  broadcastArenaState(io);
 }
 
 async function startServer() {
@@ -331,6 +713,7 @@ async function startServer() {
       isMuted: mutedSockets.has(socket.id),
       connectedAt: Date.now(),
     });
+    socket.emit('arena:state', serializeArenaState());
     broadcastAdminDirectory(io, true);
 
     socket.on('presence:request_directory', () => {
@@ -552,6 +935,18 @@ async function startServer() {
           }
         }
 
+        const queued = arena.nextRaceRoster.get(socket.id);
+        if (queued) {
+          queued.carModel = payload.carModel;
+          queued.paintColor = payload.paintColor;
+          queued.upgrades = payload.upgrades;
+          if (payload.playerName) {
+            queued.playerName = payload.playerName.slice(0, 14);
+            queued.isAdmin = isAdminName(queued.playerName);
+          }
+          broadcastArenaState(io);
+        }
+
         const joinedRoomId = socketRoomMap.get(socket.id);
         if (!joinedRoomId) {
           broadcastAdminDirectory(io);
@@ -573,65 +968,163 @@ async function startServer() {
       },
     );
 
-    const launchRoomRace = (room: RoomData, spectatorIds: string[] = []) => {
-      const spectatorSet = new Set(spectatorIds);
-      room.status = 'racing';
-      room.racers.clear();
-      room.itemCooldowns.clear();
-      room.podium = [];
-      const countdownMs = 3400;
-      room.raceStartTime = Date.now() + countdownMs; // synchronized 3-2-1-GO countdown
-
-      const humanList = Array.from(room.players.values())
-        .filter((p) => !spectatorSet.has(p.id))
-        .slice(0, 4);
-      const roster: LobbyPlayer[] = humanList.map((p, idx) => ({ ...p, gridSlot: idx }));
-
-      // Fill remaining grid slots up to 4 racers with AI bots
-      let botIndex = 0;
-      while (roster.length < 4) {
-        const slot = roster.length;
-        roster.push({
-          id: `bot-${slot}`,
-          name: BOT_NAMES[botIndex % BOT_NAMES.length],
-          isBot: true,
-          isHost: false,
-          gridSlot: slot,
-          carModel: BOT_MODELS[botIndex % BOT_MODELS.length],
-          paintColor: BOT_COLORS[(botIndex + 1) % BOT_COLORS.length],
-          upgrades: {
-            engine: 1 + (botIndex % 3),
-            turbo: 1 + ((botIndex + 1) % 3),
-            handling: 2,
-            armor: 1 + (botIndex % 2),
-          },
+    const launchRoomRace = (room: RoomData, spectatorIds: string[] = [], mapIdOverride?: TrackMapId) => {
+      if (arena.phase === 'racing') {
+        socket.emit('arena:notice', {
+          text: 'Only 1 race can run at a time. Wait for the active race to finish.',
+          tone: 'warning',
         });
-        botIndex++;
+        return;
       }
-
-      room.activeRoster = roster;
-
-      io.to(room.roomId).emit('race:started', {
-        roomId: room.roomId,
-        hostId: room.hostId,
-        startTime: room.raceStartTime,
-        countdownMs,
-        racers: roster,
-        spectatorIds,
-      });
-      io.to(room.roomId).emit('lobby:state', serializeLobby(room));
-      broadcastAdminDirectory(io);
+      startGlobalRoomRace(io, room, spectatorIds, mapIdOverride);
     };
+
+    const handleMapVote = (payload?: { mapId?: string }) => {
+      if (arena.phase === 'racing') {
+        socket.emit('arena:notice', {
+          text: 'Map voting is locked while a race is active. Vote once the race finishes!',
+          tone: 'warning',
+        });
+        return;
+      }
+      const votedMap = sanitizeMapId(payload?.mapId);
+      arena.mapVotes.set(socket.id, votedMap);
+      const leadingMap = resolveLeadingVotedMap(false);
+      arena.mapId = leadingMap;
+      for (const room of rooms.values()) {
+        if (room.status !== 'racing') {
+          room.mapId = leadingMap;
+        }
+      }
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (joinedRoomId) {
+        const room = rooms.get(joinedRoomId);
+        if (room) {
+          io.to(room.roomId).emit('lobby:state', serializeLobby(room));
+        }
+      }
+      broadcastArenaState(io);
+    };
+
+    socket.on('arena:vote_map', handleMapVote);
+    socket.on('arena:set_map', handleMapVote);
+
+    socket.on(
+      'arena:join_next',
+      (payload?: {
+        playerName?: string;
+        carModel?: CarModelId;
+        paintColor?: string;
+        upgrades?: UpgradeLevels;
+      }) => {
+        if (arena.phase === 'racing') {
+          socket.emit('arena:notice', {
+            text: 'A race is still running. Wait until it finishes, then you have 45 seconds to join.',
+            tone: 'warning',
+          });
+          return;
+        }
+        if (arena.phase !== 'joining') {
+          socket.emit('arena:notice', {
+            text: 'No post-race join window is active right now — vote for a map & launch a race!',
+            tone: 'info',
+          });
+          return;
+        }
+        if (!arena.nextRaceRoster.has(socket.id) && arena.nextRaceRoster.size >= 4) {
+          socket.emit('arena:notice', {
+            text: 'Next race grid is full (4/4 human racers).',
+            tone: 'warning',
+          });
+          return;
+        }
+
+        const entry = onlinePlayers.get(socket.id);
+        const joinedRoomId = socketRoomMap.get(socket.id);
+        const roomPlayer = joinedRoomId ? rooms.get(joinedRoomId)?.players.get(socket.id) : undefined;
+        const cleanName = (payload?.playerName || roomPlayer?.name || entry?.playerName || 'RACER').slice(0, 14);
+
+        arena.nextRaceRoster.set(socket.id, {
+          socketId: socket.id,
+          playerName: cleanName,
+          carModel: payload?.carModel || roomPlayer?.carModel || entry?.carModel || 'viper',
+          paintColor: payload?.paintColor || roomPlayer?.paintColor || entry?.paintColor || '#ff3b5c',
+          upgrades: payload?.upgrades || roomPlayer?.upgrades || { engine: 1, turbo: 1, handling: 1, armor: 1 },
+          isAdmin: isAdminName(cleanName),
+        });
+        broadcastArenaState(io);
+      },
+    );
+
+    socket.on('arena:leave_next', () => {
+      if (arena.nextRaceRoster.delete(socket.id)) {
+        broadcastArenaState(io);
+      }
+    });
 
     socket.on('race:start', () => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
       if (!room) return;
+      if (arena.phase === 'racing') {
+        socket.emit('arena:notice', {
+          text: 'Only 1 race can be started at a time. Wait for the current race to finish!',
+          tone: 'warning',
+        });
+        return;
+      }
+      if (arena.phase === 'joining') {
+        socket.emit('arena:notice', {
+          text: '45-second join window active! Vote for the map & click "Join Next Race".',
+          tone: 'info',
+        });
+        return;
+      }
+      if (arena.mapVotes.size === 0) {
+        socket.emit('arena:notice', {
+          text: 'Vote for a circuit map first before launching the race!',
+          tone: 'warning',
+        });
+        return;
+      }
       const sender = room.players.get(socket.id);
       const allowed = room.hostId === socket.id || room.players.size <= 1 || Boolean(sender?.isAdmin);
       if (!allowed) return;
-      launchRoomRace(room);
+      const winningMap = resolveLeadingVotedMap(true);
+      launchRoomRace(room, [], winningMap);
+    });
+
+    socket.on('race:finished', () => {
+      if (arena.phase !== 'racing') return;
+      const wasHuman = arena.activeHumanIds.has(socket.id);
+      const wasSpectatorOnly = arena.spectatorIds.has(socket.id) && arena.activeHumanIds.size === 0;
+      if (!wasHuman && !wasSpectatorOnly) return;
+
+      if (wasHuman) {
+        arena.finishedHumanIds.add(socket.id);
+      }
+
+      if (wasSpectatorOnly || arena.finishedHumanIds.size >= arena.activeHumanIds.size) {
+        openJoinWindow(io);
+        return;
+      }
+
+      if (arena.finishGraceTimer === null) {
+        arena.finishGraceTimer = setTimeout(() => {
+          arena.finishGraceTimer = null;
+          if (arena.phase === 'racing') {
+            if (arena.activeRoomId) {
+              io.to(arena.activeRoomId).emit('race:force_ended', { byName: 'Race Control' });
+            }
+            openJoinWindow(io);
+          }
+        }, RACE_POST_FINISH_GRACE_MS);
+        io.emit('arena:notice', {
+          text: 'Leader finished! Remaining racers have 20s before the 45s next-race join window opens.',
+          tone: 'info',
+        });
+      }
     });
 
     socket.on('admin:request_players', () => {
@@ -642,14 +1135,26 @@ async function startServer() {
       });
     });
 
-    socket.on('admin:start_race', (payload?: { spectatorOnly?: boolean }) => {
+    socket.on('admin:start_race', (payload?: { spectatorOnly?: boolean; mapId?: TrackMapId }) => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
       if (!room) return;
       if (!isSenderAdmin()) return;
+      if (arena.phase === 'racing') {
+        socket.emit('arena:notice', {
+          text: 'Only 1 race can run at a time. End the current race first.',
+          tone: 'warning',
+        });
+        return;
+      }
       const spectatorIds = payload?.spectatorOnly ? [socket.id] : [];
-      launchRoomRace(room, spectatorIds);
+      const mapChoice = arena.mapVotes.size > 0
+        ? resolveLeadingVotedMap(true)
+        : payload?.mapId
+          ? sanitizeMapId(payload.mapId)
+          : arena.mapId;
+      launchRoomRace(room, spectatorIds, mapChoice);
     });
 
     socket.on('admin:spectate_live', () => {
@@ -659,12 +1164,28 @@ async function startServer() {
       if (!room) return;
       if (!isSenderAdmin()) return;
       if (room.status === 'racing' && room.activeRoster.length > 0) {
+        leaveTrackWait(io, socket.id);
+        arena.spectatorIds.add(socket.id);
         socket.emit('race:started', {
           roomId: room.roomId,
           hostId: room.hostId,
+          mapId: room.mapId,
           startTime: room.raceStartTime,
           countdownMs: Math.max(0, room.raceStartTime - Date.now()),
           racers: room.activeRoster,
+          spectatorIds: [socket.id],
+        });
+      } else if (arena.phase === 'racing' && arena.activeRoomId && rooms.has(arena.activeRoomId)) {
+        const liveRoom = rooms.get(arena.activeRoomId)!;
+        leaveTrackWait(io, socket.id);
+        arena.spectatorIds.add(socket.id);
+        socket.emit('race:started', {
+          roomId: liveRoom.roomId,
+          hostId: liveRoom.hostId,
+          mapId: liveRoom.mapId,
+          startTime: liveRoom.raceStartTime,
+          countdownMs: Math.max(0, liveRoom.raceStartTime - Date.now()),
+          racers: liveRoom.activeRoster,
           spectatorIds: [socket.id],
         });
       } else {
@@ -679,12 +1200,13 @@ async function startServer() {
       if (!room) return;
       if (!isSenderAdmin()) return;
       const byName = getSenderName();
-      room.status = 'finished';
-      io.to(room.roomId).emit('race:force_ended', { byName });
-      io.to(room.roomId).emit('lobby:state', serializeLobby(room));
+      const targetRoom = arena.activeRoomId ? rooms.get(arena.activeRoomId) ?? room : room;
+      targetRoom.status = 'finished';
+      io.to(targetRoom.roomId).emit('race:force_ended', { byName });
+      io.to(targetRoom.roomId).emit('lobby:state', serializeLobby(targetRoom));
       const msg: ChatMessage = {
         id: makeMessageId(),
-        roomId: room.roomId,
+        roomId: targetRoom.roomId,
         senderId: 'system',
         senderName: 'Admin',
         senderColor: '#f59e0b',
@@ -692,9 +1214,13 @@ async function startServer() {
         timestamp: Date.now(),
         isSystem: true,
       };
-      pushRoomMessage(room, msg);
-      io.to(room.roomId).emit('chat:message', msg);
-      broadcastAdminDirectory(io);
+      pushRoomMessage(targetRoom, msg);
+      io.to(targetRoom.roomId).emit('chat:message', msg);
+      if (arena.phase === 'racing') {
+        openJoinWindow(io, `Race ended by ${byName}! 45-second join window is open for the next race.`);
+      } else {
+        broadcastAdminDirectory(io);
+      }
     });
 
     socket.on('admin:reset_room', () => {
@@ -704,6 +1230,17 @@ async function startServer() {
       if (!room) return;
       if (!isSenderAdmin()) return;
       const byName = getSenderName();
+      clearArenaTimers();
+      arena.phase = 'idle';
+      arena.activeRoomId = null;
+      arena.mapVotes.clear();
+      arena.activeHumanIds.clear();
+      arena.finishedHumanIds.clear();
+      arena.spectatorIds.clear();
+      arena.raceStartedAt = null;
+      arena.joinWindowEndsAt = null;
+      arena.nextRaceRoster.clear();
+
       room.status = 'waiting';
       room.racers.clear();
       room.activeRoster = [];
@@ -722,6 +1259,7 @@ async function startServer() {
       };
       pushRoomMessage(room, msg);
       io.to(room.roomId).emit('chat:message', msg);
+      broadcastArenaState(io);
       broadcastAdminDirectory(io);
     });
 
@@ -733,6 +1271,7 @@ async function startServer() {
       const targetName = onlinePlayers.get(targetId)?.playerName ?? 'RACER';
 
       const removed = removeSocketFromCurrentRoom(io, targetId, (departingName) => `${departingName} was removed by ${byName}.`);
+      handleActiveRacePlayerDeparture(io, targetId);
       if (targetSocket && removed) {
         targetSocket.emit('room:kicked', { byName, roomId: removed.roomId });
       } else if (targetSocket) {
@@ -758,6 +1297,7 @@ async function startServer() {
       const byName = getSenderName();
       const targetSocket = io.sockets.sockets.get(targetId);
       removeSocketFromCurrentRoom(io, targetId, (departingName) => `${departingName} was signed out by ${byName}.`);
+      handleActiveRacePlayerDeparture(io, targetId);
       const targetOnline = onlinePlayers.get(targetId);
       if (targetOnline) {
         targetOnline.uid = null;
@@ -887,9 +1427,11 @@ async function startServer() {
       }
 
       if (targetRoom.status === 'racing' && targetRoom.activeRoster.length > 0) {
+        arena.spectatorIds.add(socket.id);
         socket.emit('race:started', {
           roomId: targetRoom.roomId,
           hostId: targetRoom.hostId,
+          mapId: targetRoom.mapId,
           startTime: targetRoom.raceStartTime,
           countdownMs: Math.max(0, targetRoom.raceStartTime - Date.now()),
           racers: targetRoom.activeRoster,
@@ -910,6 +1452,7 @@ async function startServer() {
         bannedUids.add(targetEntry.uid);
       }
       removeSocketFromCurrentRoom(io, targetId, (departingName) => `${departingName} was banned by ${byName}.`);
+      handleActiveRacePlayerDeparture(io, targetId);
       const targetSocket = io.sockets.sockets.get(targetId);
       if (targetSocket) {
         targetSocket.emit('admin:banned', { byName });
@@ -1018,11 +1561,11 @@ async function startServer() {
     });
 
     socket.on('race:return_lobby', () => {
+      handleActiveRacePlayerDeparture(io, socket.id);
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
       if (!room) return;
-      // Only return the shared room to 'waiting' once no other human member is still actively racing
       const hasOtherActiveRacer = Array.from(room.players.keys()).some((pid) => {
         if (pid === socket.id) return false;
         const pInfo = onlinePlayers.get(pid);
@@ -1038,15 +1581,51 @@ async function startServer() {
       broadcastAdminDirectory(io);
     });
 
+    socket.on('wait:enter', () => {
+      socket.join(TRACK_WAIT_ROOM);
+      const entry = onlinePlayers.get(socket.id);
+      if (entry) {
+        entry.screen = 'track_wait';
+        broadcastAdminDirectory(io);
+      }
+      socket.emit('wait:roster', {
+        waiters: Array.from(trackWaiters.values()).filter((w) => w.id !== socket.id),
+      });
+    });
+
+    socket.on('wait:state', (state: RacerNetState) => {
+      if (!socket.rooms.has(TRACK_WAIT_ROOM)) return;
+      if (!state || typeof state !== 'object') return;
+      const cleanState: RacerNetState = {
+        ...state,
+        id: socket.id,
+        isBot: false,
+      };
+      trackWaiters.set(socket.id, cleanState);
+      socket.to(TRACK_WAIT_ROOM).emit('wait:racer_update', cleanState);
+    });
+
+    socket.on('wait:leave', () => {
+      leaveTrackWait(io, socket.id);
+      const entry = onlinePlayers.get(socket.id);
+      if (entry && entry.screen === 'track_wait') {
+        entry.screen = 'title';
+        broadcastAdminDirectory(io);
+      }
+    });
+
     const handleLeaveRoom = () => {
       removeSocketFromCurrentRoom(io, socket.id, (departingName) => `${departingName} left the room`);
+      handleActiveRacePlayerDeparture(io, socket.id);
       broadcastAdminDirectory(io, true);
     };
 
     const handleDisconnect = () => {
+      leaveTrackWait(io, socket.id);
       removeSocketFromCurrentRoom(io, socket.id, (departingName) => `${departingName} left the room`);
       onlinePlayers.delete(socket.id);
       mutedSockets.delete(socket.id);
+      handleActiveRacePlayerDeparture(io, socket.id);
       broadcastAdminDirectory(io, true);
     };
 

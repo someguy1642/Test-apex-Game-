@@ -4,7 +4,7 @@ export const CAR_MODELS: CarModelSpec[] = [
   {
     id: 'viper',
     name: 'Viper GT',
-    tagline: 'Balanced aero chassis built for aggressive cornering.',
+    tagline: 'Balanced sports coupe built for aggressive cornering.',
     cost: 0,
     baseSpeedBonus: 0,
     baseHandlingBonus: 0.04,
@@ -13,7 +13,7 @@ export const CAR_MODELS: CarModelSpec[] = [
   {
     id: 'interceptor',
     name: 'Apex Interceptor',
-    tagline: 'Razor-nosed speedster with high-velocity straight-line aero.',
+    tagline: 'Pursuit-spec interceptor with reinforced front ram bar and high-speed aero.',
     cost: 850,
     baseSpeedBonus: 3.5,
     baseHandlingBonus: 0.02,
@@ -22,7 +22,7 @@ export const CAR_MODELS: CarModelSpec[] = [
   {
     id: 'titan',
     name: 'Titan Striker',
-    tagline: 'Armored combat bruiser with reinforced impact bumpers.',
+    tagline: 'Armored heavy utility bruiser built for contact and durability.',
     cost: 1200,
     baseSpeedBonus: 1.5,
     baseHandlingBonus: -0.02,
@@ -31,7 +31,7 @@ export const CAR_MODELS: CarModelSpec[] = [
   {
     id: 'phantom',
     name: 'Phantom LMP',
-    tagline: 'Endurance prototype with dorsal shark fin and sculpted aero haunches.',
+    tagline: 'Wide-arch GT sportback tuned for razor-sharp apex grip.',
     cost: 1650,
     baseSpeedBonus: 4.5,
     baseHandlingBonus: 0.08,
@@ -40,7 +40,7 @@ export const CAR_MODELS: CarModelSpec[] = [
   {
     id: 'volt',
     name: 'Volt Hyperion',
-    tagline: 'Plasma hypercar featuring panoramic dome and twin active rear fins.',
+    tagline: 'Futuristic streamlined hypercar built for sustained top-end velocity.',
     cost: 2100,
     baseSpeedBonus: 5.5,
     baseHandlingBonus: 0.1,
@@ -49,7 +49,7 @@ export const CAR_MODELS: CarModelSpec[] = [
   {
     id: 'valkyrie',
     name: 'Apex Valkyrie',
-    tagline: 'Open-wheel F1 weapon with titanium halo, wishbones, and dual rear wing.',
+    tagline: 'Open-wheel formula racer engineered for peak downforce and precision.',
     cost: 2600,
     baseSpeedBonus: 6.8,
     baseHandlingBonus: 0.12,
@@ -122,10 +122,10 @@ export function computeCarStats(carModel: CarModelId, upgrades: UpgradeLevels): 
 
   return {
     maxSpeed: 58 + spec.baseSpeedBonus + eng * 4.8,
-    accel: 34 + trb * 4.0,
-    turnRate: 1.78 + spec.baseHandlingBonus * 3.0 + hnd * 0.14,
-    lateralGrip: 7.5 + hnd * 1.1,
-    driftChargeRate: 0.72 + hnd * 0.14,
+    accel: 36 + trb * 4.2,
+    turnRate: 2.02 + spec.baseHandlingBonus * 3.0 + hnd * 0.15,
+    lateralGrip: 10.2 + hnd * 1.25,
+    driftChargeRate: 0.78 + hnd * 0.14,
     nitroDuration: 2.6 + trb * 0.45,
     shieldDuration: 7.5 + spec.baseArmorBonus * 6 + arm * 1.3,
     stunDuration: Math.max(0.65, 1.65 - spec.baseArmorBonus * 0.8 - arm * 0.22),

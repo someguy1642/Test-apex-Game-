@@ -20,10 +20,16 @@ import {
   Film,
   Upload,
   Package,
+  CalendarDays,
+  MapPin,
+  Clock,
+  Lock,
+  Car,
 } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -31,6 +37,7 @@ import {
   type User,
 } from 'firebase/auth';
 import type {
+  ArenaStatePayload,
   CarModelId,
   ChatMessage,
   DailyMission,
@@ -47,6 +54,7 @@ import type {
   RaceReplayData,
   RacerNetState,
   ReplayHudState,
+  TrackMapId,
   TrollActionType,
   TrollEventPayload,
   UpgradeKey,
@@ -55,14 +63,20 @@ import {
   addAdminCoins,
   createFreshDefaultProfile,
   grantAllUnlocks,
+  hasAnnouncedStreakForDate,
+  hasClaimedDailyLoginReward,
   hasInfiniteCoins,
   hasSeenWelcomeGuide,
   isKingAdmin,
   loadProfile,
+  loadSelectedMapId,
+  markDailyLoginRewardClaimed,
+  markStreakAnnouncedForDate,
   markWelcomeGuideSeen,
   purchaseOrSelectCar,
   purchaseUpgrade,
   saveProfile,
+  saveSelectedMapId,
   setActiveStorageScope,
   setInfiniteCoins,
 } from './game/storage';
@@ -76,6 +90,14 @@ import {
   syncLeaderboardEntry,
 } from './game/accountSync';
 import { applyRaceStatsToMissions, ensureTodayMissions } from './game/missions';
+import {
+  calculateRaceCoinStreakBonus,
+  formatStreakMultiplier,
+  getDailyLoginBonusCoins,
+  getStreakMultiplier,
+  syncLoginStreak,
+} from './game/streak';
+import { DEFAULT_TRACK_MAP_ID, TRACK_MAPS, getTrackMapConfig } from './game/maps';
 import { downloadReplayJson, parseReplayJson } from './game/replay';
 import { RaceSimulationEngine } from './game/raceSimulation';
 import { GarageTurntableEngine } from './game/garageScene';
@@ -106,6 +128,8 @@ import { GlobalLeaderboardCard } from './components/GlobalLeaderboardCard';
 import { ReplayOverlay } from './components/ReplayOverlay';
 import { CaseOpeningModal } from './components/CaseOpeningModal';
 import { WelcomeModal } from './components/WelcomeModal';
+import { LoginStreakCard } from './components/LoginStreakCard';
+import { LoginStreakHistoryModal } from './components/LoginStreakHistoryModal';
 import {
   AuthGateModal,
   type AuthErrorField,
@@ -230,6 +254,7 @@ export default function App() {
   const [adminOpen, setAdminOpen] = useState(false);
   const [showCases, setShowCases] = useState(false);
   const [showWelcomeModal, setShowWelcomeModal] = useState(false);
+  const [showStreakHistory, setShowStreakHistory] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [webglRetryNonce, setWebglRetryNonce] = useState(0);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -255,6 +280,14 @@ export default function App() {
   const [multiplayerAvailable, setMultiplayerAvailable] = useState(true);
   const [localSocketId, setLocalSocketId] = useState<string | null>(null);
   const [roomState, setRoomState] = useState<LobbyRoomState | null>(null);
+  const [arenaState, setArenaState] = useState<ArenaStatePayload | null>(null);
+  const [arenaCountdownSec, setArenaCountdownSec] = useState<number>(0);
+  const [selectedMapId, setSelectedMapId] = useState<TrackMapId>(() => loadSelectedMapId());
+  const [activeRaceMapId, setActiveRaceMapId] = useState<TrackMapId>(() => loadSelectedMapId());
+  const [dailyRewardClaimed, setDailyRewardClaimed] = useState<boolean>(() => {
+    const sync = syncLoginStreak(loadProfile().loginStreak);
+    return hasClaimedDailyLoginReward(sync.streak.lastLoginDateKey);
+  });
 
   // Simulation refs & HUD snapshot
   const raceMountRef = useRef<HTMLDivElement | null>(null);
@@ -266,6 +299,9 @@ export default function App() {
   const [minimapPath, setMinimapPath] = useState<Array<{ x: number; z: number }>>([]);
   const [podiumStandings, setPodiumStandings] = useState<PodiumEntry[]>([]);
   const [lastEarnedCoins, setLastEarnedCoins] = useState(0);
+  const [lastStreakBonus, setLastStreakBonus] = useState(0);
+  const [lastStreakMultiplier, setLastStreakMultiplier] = useState(1);
+  const [lastStreakDays, setLastStreakDays] = useState(1);
   const [lastMissionBonus, setLastMissionBonus] = useState(0);
   const [lastCompletedMissions, setLastCompletedMissions] = useState<DailyMission[]>([]);
   const [lastBestLapMs, setLastBestLapMs] = useState<number | null>(null);
@@ -291,6 +327,14 @@ export default function App() {
 
   const roomStateRef = useRef(roomState);
   roomStateRef.current = roomState;
+
+  const arenaStateRef = useRef(arenaState);
+  arenaStateRef.current = arenaState;
+
+  const selectedMapIdRef = useRef(selectedMapId);
+  selectedMapIdRef.current = selectedMapId;
+
+  const serverClockOffsetRef = useRef(0);
 
   const racePlayerIdRef = useRef(racePlayerId);
   racePlayerIdRef.current = racePlayerId;
@@ -322,6 +366,9 @@ export default function App() {
   const showWelcomeModalRef = useRef(showWelcomeModal);
   showWelcomeModalRef.current = showWelcomeModal;
 
+  const showStreakHistoryRef = useRef(showStreakHistory);
+  showStreakHistoryRef.current = showStreakHistory;
+
   const authUserRef = useRef(authUser);
   authUserRef.current = authUser;
 
@@ -333,6 +380,11 @@ export default function App() {
 
   const isSpectatorRaceRef = useRef(false);
   const isMultiRaceActiveRef = useRef(false);
+  const [isTrackWait, setIsTrackWait] = useState(false);
+  const isTrackWaitRef = useRef(false);
+  isTrackWaitRef.current = isTrackWait;
+  const pendingTrackWaitRef = useRef(false);
+  const pendingWaitersRef = useRef<RacerNetState[]>([]);
 
   const accountLockedRef = useRef(accountLocked);
   accountLockedRef.current = accountLocked;
@@ -360,6 +412,26 @@ export default function App() {
     raceEngineRef.current?.showAdminBanner(text);
   }, []);
 
+  const maybeAnnounceDailyStreak = useCallback(
+    (streak: NonNullable<PlayerProfile['loginStreak']>, streakBroken: boolean) => {
+      if (hasAnnouncedStreakForDate(streak.lastLoginDateKey)) return;
+      markStreakAnnouncedForDate(streak.lastLoginDateKey);
+      if (streak.currentStreak >= 2) {
+        const multLabel = formatStreakMultiplier(getStreakMultiplier(streak.currentStreak));
+        showAdminNoticeToast(
+          `Day ${streak.currentStreak} Login Streak! ${multLabel} Race Coin Multiplier Active.`,
+          'gift',
+        );
+      } else if (streakBroken) {
+        showAdminNoticeToast(
+          'Login streak reset to Day 1 — play consecutive days to boost race coins!',
+          'info',
+        );
+      }
+    },
+    [showAdminNoticeToast],
+  );
+
   const loadLeaderboard = useCallback(async (force = false) => {
     const user = authUserRef.current;
     if (!user || needsProfileSetupRef.current) return;
@@ -375,7 +447,7 @@ export default function App() {
       setLeaderboard(top10);
     } catch (err) {
       lastLeaderboardFetchAtRef.current = 0;
-      console.error('Failed to load Global Top 10:', err);
+      console.warn('Failed to load Global Top 10:', err);
       setLeaderboardError('Unable to load Global Top 10 right now.');
     } finally {
       setLeaderboardLoading(false);
@@ -455,7 +527,17 @@ export default function App() {
       startTimeMs: number,
       useSocket: boolean,
       spectator = false,
+      mapIdOverride?: TrackMapId,
     ) => {
+      const chosenMap = mapIdOverride ?? selectedMapIdRef.current ?? DEFAULT_TRACK_MAP_ID;
+      if (isTrackWaitRef.current && !useSocket && socketRef.current?.connected) {
+        socketRef.current.emit('wait:leave');
+      }
+      isTrackWaitRef.current = false;
+      setIsTrackWait(false);
+      pendingTrackWaitRef.current = false;
+      pendingWaitersRef.current = [];
+      setActiveRaceMapId(chosenMap);
       setShowLobby(false);
       setChatOpen(false);
       setTrollOpen(false);
@@ -476,10 +558,12 @@ export default function App() {
         startTimeMs,
         profile: profileRef.current,
         spectator,
+        mapId: chosenMap,
       };
       if (raceEngineRef.current) {
         pendingRaceStartRef.current = null;
         raceEngineRef.current.startRace(startOpts);
+        setMinimapPath(raceEngineRef.current.getMinimapPath());
         if (pendingMilitaryWarpRef.current && !spectator) {
           const mode = pendingMilitaryWarpRef.current;
           pendingMilitaryWarpRef.current = null;
@@ -492,6 +576,57 @@ export default function App() {
     [],
   );
 
+  const enterTrackWait = useCallback(() => {
+    soundFX.ensureUnlocked();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    const targetMap =
+      socketRef.current?.connected && arenaStateRef.current?.mapId
+        ? arenaStateRef.current.mapId
+        : (selectedMapIdRef.current ?? DEFAULT_TRACK_MAP_ID);
+    const localId =
+      socketRef.current?.connected && socketRef.current.id ? socketRef.current.id : 'local-player';
+
+    isSpectatorRaceRef.current = false;
+    isMultiRaceActiveRef.current = false;
+    isTrackWaitRef.current = true;
+    setIsTrackWait(true);
+    pendingRaceStartRef.current = null;
+    setActiveRaceMapId(targetMap);
+    setShowLobby(false);
+    setChatOpen(false);
+    setTrollOpen(false);
+    setTrackMapOpen(false);
+    setReplayError(null);
+    setActiveReplayData(null);
+    setReplayHud(INITIAL_REPLAY_HUD);
+    setRacePlayerId(localId);
+    racePlayerIdRef.current = localId;
+    setScreen('playing');
+
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('wait:enter');
+    }
+
+    if (raceEngineRef.current) {
+      pendingTrackWaitRef.current = false;
+      raceEngineRef.current.startTrackWait({
+        localPlayerId: localId,
+        socket: socketRef.current?.connected ? socketRef.current : null,
+        profile: profileRef.current,
+        mapId: targetMap,
+        remoteWaiters: pendingWaitersRef.current,
+      });
+      setMinimapPath(raceEngineRef.current.getMinimapPath());
+    } else {
+      pendingTrackWaitRef.current = true;
+      if (screenRef.current !== 'garage') {
+        setWebglRetryNonce((n) => n + 1);
+      }
+    }
+  }, []);
+
   const hydrateAuthenticatedUser = useCallback(async (user: User, cancelledCheck?: () => boolean) => {
     setAuthError(null);
     setAuthNotice(null);
@@ -501,12 +636,25 @@ export default function App() {
       const cloud = await loadCloudProfile(user.uid);
       if (cancelledCheck?.()) return;
       if (cloud) {
-        saveProfile(cloud);
-        setProfile(cloud);
+        const streakSync = syncLoginStreak(cloud.loginStreak);
+        const hydrated: PlayerProfile = {
+          ...cloud,
+          dailyMissions: ensureTodayMissions(cloud.dailyMissions),
+          loginStreak: streakSync.streak,
+        };
+        saveProfile(hydrated);
+        setProfile(hydrated);
+        setDailyRewardClaimed(hasClaimedDailyLoginReward(streakSync.streak.lastLoginDateKey));
         setNeedsProfileSetup(false);
         setShowAuthModal(false);
-        if (cloud.bestLapMs !== null && cloud.bestLapMs > 0) {
-          void syncLeaderboardEntry(user.uid, cloud)
+        if (streakSync.changed) {
+          void saveCloudProfile(user.uid, hydrated).catch((err) => {
+            console.warn('Cloud streak sync failed (saved locally):', err);
+          });
+        }
+        maybeAnnounceDailyStreak(streakSync.streak, streakSync.streakBroken);
+        if (hydrated.bestLapMs !== null && hydrated.bestLapMs > 0) {
+          void syncLeaderboardEntry(user.uid, hydrated)
             .then((didSync) => {
               if (didSync && !cancelledCheck?.()) {
                 void loadLeaderboard(true);
@@ -520,6 +668,7 @@ export default function App() {
         }
       } else {
         setProfile(createFreshDefaultProfile());
+        setDailyRewardClaimed(false);
         setNeedsProfileSetup(true);
         setShowAuthModal(true);
       }
@@ -535,7 +684,59 @@ export default function App() {
     } finally {
       if (!cancelledCheck?.()) setAuthChecking(false);
     }
-  }, [loadLeaderboard]);
+  }, [loadLeaderboard, maybeAnnounceDailyStreak]);
+
+  // Keep daily login streak synced across initial guest load and midnight rollovers
+  useEffect(() => {
+    if (authChecking || accountLocked) return;
+
+    const checkDailyRollover = () => {
+      const current = profileRef.current;
+      const streakSync = syncLoginStreak(current.loginStreak);
+      setDailyRewardClaimed(hasClaimedDailyLoginReward(streakSync.streak.lastLoginDateKey));
+      if (streakSync.changed) {
+        const updated: PlayerProfile = {
+          ...current,
+          dailyMissions: ensureTodayMissions(current.dailyMissions),
+          loginStreak: streakSync.streak,
+        };
+        saveProfile(updated);
+        syncProfileToCloud(updated, true);
+        setProfile(updated);
+      }
+      maybeAnnounceDailyStreak(streakSync.streak, streakSync.streakBroken);
+    };
+
+    checkDailyRollover();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkDailyRollover();
+      }
+    };
+    window.addEventListener('focus', checkDailyRollover);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', checkDailyRollover);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [authChecking, accountLocked, authUser?.uid, maybeAnnounceDailyStreak, syncProfileToCloud]);
+
+  // Live 45-second post-race join window countdown ticker
+  useEffect(() => {
+    if (!socketConnected || arenaState?.phase !== 'joining' || !arenaState.joinWindowEndsAt) {
+      setArenaCountdownSec(0);
+      return;
+    }
+    const endsAt = arenaState.joinWindowEndsAt;
+    const updateTick = () => {
+      const serverNow = Date.now() + serverClockOffsetRef.current;
+      const remainingMs = Math.max(0, endsAt - serverNow);
+      setArenaCountdownSec(Math.ceil(remainingMs / 1000));
+    };
+    updateTick();
+    const timer = window.setInterval(updateTick, 250);
+    return () => window.clearInterval(timer);
+  }, [socketConnected, arenaState?.phase, arenaState?.joinWindowEndsAt]);
 
   // Initialize CrazyGames SDK v3 + platform mute + Web Audio user-gesture unlock
   useEffect(() => {
@@ -654,6 +855,7 @@ export default function App() {
           setShowLobby(false);
           setShowNamePicker(false);
           setShowWelcomeModal(false);
+          setShowStreakHistory(false);
           setAdminOpen(false);
           setLastReplay(null);
           setActiveReplayData(null);
@@ -666,7 +868,11 @@ export default function App() {
           pendingInviteLobbyRef.current = false;
           setShowLobby(true);
         }
-        setProfile(loadProfile());
+        const loadedLocal = loadProfile();
+        setProfile(loadedLocal);
+        setDailyRewardClaimed(
+          hasClaimedDailyLoginReward(syncLoginStreak(loadedLocal.loginStreak).streak.lastLoginDateKey),
+        );
         setAuthChecking(false);
         return;
       }
@@ -757,7 +963,11 @@ export default function App() {
         setLocalSocketId(s.id ?? null);
         const p = profileRef.current;
         const u = authUserRef.current;
-        const currentScreen: OnlineScreenState = accountLockedRef.current ? 'auth' : screenRef.current;
+        const currentScreen: OnlineScreenState = accountLockedRef.current
+          ? 'auth'
+          : isTrackWaitRef.current && (screenRef.current === 'playing' || screenRef.current === 'paused')
+            ? 'track_wait'
+            : screenRef.current;
         s.emit('presence:sync', {
           uid: u?.uid ?? null,
           email: u?.email ?? null,
@@ -775,6 +985,9 @@ export default function App() {
           paintColor: p.paintColor,
           upgrades: p.upgrades,
         });
+        if (isTrackWaitRef.current) {
+          s.emit('wait:enter');
+        }
         if (isKingAdmin(p.playerName)) {
           s.emit('admin:request_players');
         }
@@ -800,6 +1013,46 @@ export default function App() {
 
       s.on('lobby:state', (state: LobbyRoomState) => {
         setRoomState(state);
+      });
+
+      s.on('arena:state', (state: ArenaStatePayload) => {
+        serverClockOffsetRef.current = state.serverNow - Date.now();
+        setArenaState(state);
+        if (state.mapId) {
+          saveSelectedMapId(state.mapId);
+          setSelectedMapId(state.mapId);
+          const onTitleOrWait =
+            screenRef.current === 'title' ||
+            (isTrackWaitRef.current && (screenRef.current === 'playing' || screenRef.current === 'paused'));
+          if (onTitleOrWait && raceEngineRef.current && !raceEngineRef.current.isReplayActive()) {
+            setActiveRaceMapId(state.mapId);
+            setMinimapPath(raceEngineRef.current.setTrackMap(state.mapId));
+          }
+        }
+      });
+
+      s.on('wait:roster', (payload: { waiters?: RacerNetState[] }) => {
+        const list = payload.waiters ?? [];
+        pendingWaitersRef.current = list;
+        if (isTrackWaitRef.current && raceEngineRef.current) {
+          for (const w of list) {
+            raceEngineRef.current.upsertRemoteWaiter(w);
+          }
+        }
+      });
+
+      s.on('wait:racer_update', (state: RacerNetState) => {
+        if (isTrackWaitRef.current) {
+          raceEngineRef.current?.upsertRemoteWaiter(state);
+        }
+      });
+
+      s.on('wait:player_left', (payload: { id: string }) => {
+        raceEngineRef.current?.removeRemoteWaiter(payload.id);
+      });
+
+      s.on('arena:notice', (payload: { text: string; tone?: 'warning' | 'info' }) => {
+        showAdminNoticeToast(payload.text, payload.tone ?? 'info');
       });
 
       s.on('chat:history', (payload: { roomId: string; messages: ChatMessage[] }) => {
@@ -830,6 +1083,7 @@ export default function App() {
         (payload: {
           roomId: string;
           hostId: string | null;
+          mapId?: TrackMapId;
           startTime: number;
           countdownMs?: number;
           racers: LobbyPlayer[];
@@ -840,7 +1094,8 @@ export default function App() {
           const spectator = Boolean(payload.spectatorIds?.includes(myId));
           const localStartTime =
             typeof payload.countdownMs === 'number' ? Date.now() + payload.countdownMs : payload.startTime;
-          launchSimulation(payload.racers, myId, isHost, localStartTime, true, spectator);
+          const mapId = payload.mapId ?? selectedMapIdRef.current;
+          launchSimulation(payload.racers, myId, isHost, localStartTime, true, spectator, mapId);
         },
       );
 
@@ -892,6 +1147,10 @@ export default function App() {
       s.on('race:returned_to_lobby', () => {
         isMultiRaceActiveRef.current = false;
         isSpectatorRaceRef.current = false;
+        isTrackWaitRef.current = false;
+        setIsTrackWait(false);
+        pendingTrackWaitRef.current = false;
+        pendingWaitersRef.current = [];
         setActiveReplayData(null);
         setReplayHud(INITIAL_REPLAY_HUD);
         setScreen('title');
@@ -902,6 +1161,10 @@ export default function App() {
       s.on('room:kicked', (payload: { byName: string; roomId: string }) => {
         isMultiRaceActiveRef.current = false;
         isSpectatorRaceRef.current = false;
+        isTrackWaitRef.current = false;
+        setIsTrackWait(false);
+        pendingTrackWaitRef.current = false;
+        pendingWaitersRef.current = [];
         setRoomState(null);
         setShowLobby(false);
         setActiveReplayData(null);
@@ -981,6 +1244,10 @@ export default function App() {
         pendingForcedAuthErrorRef.current = err;
         isMultiRaceActiveRef.current = false;
         isSpectatorRaceRef.current = false;
+        isTrackWaitRef.current = false;
+        setIsTrackWait(false);
+        pendingTrackWaitRef.current = false;
+        pendingWaitersRef.current = [];
         setAdminBypassAuth(false);
         setRoomState(null);
         setShowLobby(false);
@@ -1014,6 +1281,10 @@ export default function App() {
         pendingForcedAuthErrorRef.current = err;
         isMultiRaceActiveRef.current = false;
         isSpectatorRaceRef.current = false;
+        isTrackWaitRef.current = false;
+        setIsTrackWait(false);
+        pendingTrackWaitRef.current = false;
+        pendingWaitersRef.current = [];
         setAdminBypassAuth(false);
         setRoomState(null);
         setShowLobby(false);
@@ -1053,7 +1324,11 @@ export default function App() {
   // Continuously keep global server presence directory synced with screen, auth user, and profile
   useEffect(() => {
     if (!socketConnected || !socketRef.current?.connected) return;
-    const currentScreen: OnlineScreenState = accountLocked ? 'auth' : screen;
+    const currentScreen: OnlineScreenState = accountLocked
+      ? 'auth'
+      : isTrackWait && (screen === 'playing' || screen === 'paused')
+        ? 'track_wait'
+        : screen;
     socketRef.current.emit('presence:sync', {
       uid: authUser?.uid ?? null,
       email: authUser?.email ?? null,
@@ -1071,6 +1346,7 @@ export default function App() {
     socketConnected,
     accountLocked,
     screen,
+    isTrackWait,
     authUser?.uid,
     authUser?.email,
     profile.playerName,
@@ -1106,9 +1382,16 @@ export default function App() {
           setLastReplay(raceEngineRef.current?.getLastReplay() ?? null);
           setScreen('podium');
 
+          if (isMultiRaceActiveRef.current && socketRef.current?.connected) {
+            socketRef.current.emit('race:finished');
+          }
+
           if (isSpectatorRaceRef.current) {
             setPodiumStandings(standings);
             setLastEarnedCoins(0);
+            setLastStreakBonus(0);
+            setLastStreakMultiplier(1);
+            setLastStreakDays(profileRef.current.loginStreak?.currentStreak ?? 1);
             setLastMissionBonus(0);
             setLastCompletedMissions([]);
             setLastBestLapMs(bestLapMs);
@@ -1120,12 +1403,21 @@ export default function App() {
             currentMissions,
             missionStats,
           );
+          const streakSync = syncLoginStreak(profileRef.current.loginStreak);
+          const { multiplier: streakMult, bonusCoins: streakBonus } = calculateRaceCoinStreakBonus(
+            coinsEarned,
+            streakSync.streak.currentStreak,
+          );
 
           setPodiumStandings(standings);
           setLastEarnedCoins(coinsEarned);
+          setLastStreakBonus(streakBonus);
+          setLastStreakMultiplier(streakMult);
+          setLastStreakDays(streakSync.streak.currentStreak);
           setLastMissionBonus(bonusCoins);
           setLastCompletedMissions(newlyCompleted);
           setLastBestLapMs(bestLapMs);
+          maybeAnnounceDailyStreak(streakSync.streak, streakSync.streakBroken);
 
           setProfile((prev) => {
             const won = standings[0]?.id === racePlayerIdRef.current;
@@ -1135,11 +1427,12 @@ export default function App() {
                 : prev.bestLapMs;
             const updated: PlayerProfile = {
               ...prev,
-              coins: prev.coins + coinsEarned + bonusCoins,
+              coins: prev.coins + coinsEarned + streakBonus + bonusCoins,
               wins: prev.wins + (won ? 1 : 0),
               racesPlayed: (prev.racesPlayed ?? 0) + 1,
               bestLapMs: nextBest,
               dailyMissions: nextState,
+              loginStreak: streakSync.streak,
             };
             saveProfile(updated);
             syncProfileToCloud(updated, true);
@@ -1159,6 +1452,7 @@ export default function App() {
       return;
     }
 
+    engine.setTrackMap(selectedMapIdRef.current);
     setMinimapPath(engine.getMinimapPath());
     raceEngineRef.current = engine;
 
@@ -1166,15 +1460,33 @@ export default function App() {
       const pending = pendingRaceStartRef.current;
       pendingRaceStartRef.current = null;
       engine.startRace(pending);
+      setMinimapPath(engine.getMinimapPath());
       if (pendingMilitaryWarpRef.current) {
         const mode = pendingMilitaryWarpRef.current;
         pendingMilitaryWarpRef.current = null;
         engine.teleportToMilitaryBase(mode === 'jet');
       }
+    } else if (pendingTrackWaitRef.current) {
+      pendingTrackWaitRef.current = false;
+      const targetMap =
+        socketRef.current?.connected && arenaStateRef.current?.mapId
+          ? arenaStateRef.current.mapId
+          : (selectedMapIdRef.current ?? DEFAULT_TRACK_MAP_ID);
+      const localId =
+        socketRef.current?.connected && socketRef.current.id ? socketRef.current.id : 'local-player';
+      engine.startTrackWait({
+        localPlayerId: localId,
+        socket: socketRef.current?.connected ? socketRef.current : null,
+        profile: profileRef.current,
+        mapId: targetMap,
+        remoteWaiters: pendingWaitersRef.current,
+      });
+      setMinimapPath(engine.getMinimapPath());
     } else if (pendingReplayRef.current) {
       const rep = pendingReplayRef.current;
       pendingReplayRef.current = null;
       engine.startReplay(rep);
+      setMinimapPath(engine.getMinimapPath());
     } else {
       engine.setTitleShowcase(profileRef.current);
     }
@@ -1242,6 +1554,74 @@ export default function App() {
     }
   }, [isAdmin, adminOpen]);
 
+  const handleJoinNextRace = useCallback(() => {
+    if (!socketRef.current?.connected) return;
+    const p = profileRef.current;
+    socketRef.current.emit('arena:join_next', {
+      playerName: p.playerName,
+      carModel: p.carModel,
+      paintColor: p.paintColor,
+      upgrades: p.upgrades,
+    });
+  }, []);
+
+  const handleLeaveNextRace = useCallback(() => {
+    socketRef.current?.emit('arena:leave_next');
+  }, []);
+
+  const handleSelectMap = useCallback(
+    (mapId: TrackMapId) => {
+      if (socketRef.current?.connected) {
+        if (arenaStateRef.current?.phase === 'racing') {
+          showAdminNoticeToast('Wait until the current race finishes before voting for the next map.', 'warning');
+          return;
+        }
+        soundFX.playUpgradeClick();
+        socketRef.current.emit('arena:vote_map', { mapId });
+        return;
+      }
+      soundFX.playUpgradeClick();
+      saveSelectedMapId(mapId);
+      setSelectedMapId(mapId);
+      const canSwitchMap =
+        screenRef.current === 'title' ||
+        (isTrackWaitRef.current && (screenRef.current === 'playing' || screenRef.current === 'paused'));
+      if (raceEngineRef.current && canSwitchMap && !raceEngineRef.current.isReplayActive()) {
+        setActiveRaceMapId(mapId);
+        setMinimapPath(raceEngineRef.current.setTrackMap(mapId));
+      }
+    },
+    [showAdminNoticeToast],
+  );
+
+  const handleClaimDailyLoginReward = useCallback(() => {
+    const current = profileRef.current;
+    const streakSync = syncLoginStreak(current.loginStreak);
+    const dateKey = streakSync.streak.lastLoginDateKey;
+    if (hasClaimedDailyLoginReward(dateKey)) {
+      setDailyRewardClaimed(true);
+      return;
+    }
+    const bonusCoins = getDailyLoginBonusCoins(streakSync.streak.currentStreak);
+    markDailyLoginRewardClaimed(dateKey);
+    setDailyRewardClaimed(true);
+    soundFX.playPowerUpChime();
+
+    const updated: PlayerProfile = {
+      ...current,
+      coins: current.coins + bonusCoins,
+      loginStreak: streakSync.streak,
+    };
+    profileRef.current = updated;
+    saveProfile(updated);
+    syncProfileToCloud(updated, true);
+    setProfile(updated);
+    showAdminNoticeToast(
+      `Day ${streakSync.streak.currentStreak} Daily Bonus claimed: +${bonusCoins.toLocaleString()} CR!`,
+      'gift',
+    );
+  }, [showAdminNoticeToast, syncProfileToCloud]);
+
   const startSoloOrLobbyRace = useCallback(
     (spectatorOnly = false) => {
       if (screenRef.current !== 'garage' && !raceEngineRef.current) {
@@ -1249,16 +1629,33 @@ export default function App() {
         return;
       }
       const p = profileRef.current;
-      const activeRoom = roomStateRef.current;
-      // If multiplayer room has >1 human player and socket connected, let server coordinate; else launch instant 4-car race
-      if (
-        !spectatorOnly &&
-        socketRef.current?.connected &&
-        activeRoom &&
-        activeRoom.players.length > 1 &&
-        (activeRoom.hostId === socketRef.current.id || isKingAdmin(p.playerName))
-      ) {
-        socketRef.current.emit('race:start');
+      const activeArena = arenaStateRef.current;
+
+      // Enforce single global race & 45-second post-race join window whenever connected to server
+      if (!spectatorOnly && socketRef.current?.connected) {
+        if (activeArena?.phase === 'racing') {
+          showAdminNoticeToast(
+            'Only 1 race can run at a time. Wait for it to finish, then join during the 45s window!',
+            'warning',
+          );
+          setShowLobby(true);
+          return;
+        }
+        if (activeArena?.phase === 'joining') {
+          const alreadyInQueue = activeArena.nextRaceRoster.some(
+            (r) => r.socketId === socketRef.current?.id,
+          );
+          if (!alreadyInQueue) {
+            handleJoinNextRace();
+          }
+          setShowLobby(true);
+          return;
+        }
+        if ((activeArena?.totalMapVotes ?? 0) === 0) {
+          showAdminNoticeToast('Vote for a map first before starting the race!', 'warning');
+          return;
+        }
+        socketRef.current.emit('race:start', { mapId: selectedMapIdRef.current });
         return;
       }
 
@@ -1282,7 +1679,15 @@ export default function App() {
             armor: 2 + (i % 2),
           },
         }));
-        launchSimulation(botRoster, 'spectator', true, Date.now() + 1600, false, true);
+        launchSimulation(
+          botRoster,
+          'spectator',
+          true,
+          Date.now() + 1600,
+          false,
+          true,
+          selectedMapIdRef.current,
+        );
         return;
       }
 
@@ -1313,9 +1718,17 @@ export default function App() {
           },
         })),
       ];
-      launchSimulation(roster, 'local-player', true, Date.now() + 3400, false, false);
+      launchSimulation(
+        roster,
+        'local-player',
+        true,
+        Date.now() + 3400,
+        false,
+        false,
+        selectedMapIdRef.current,
+      );
     },
-    [launchSimulation],
+    [handleJoinNextRace, launchSimulation, showAdminNoticeToast],
   );
 
   // Keyboard bindings (held vs edge-triggered + blur/visibility cleanup + scroll lock)
@@ -1365,6 +1778,7 @@ export default function App() {
         !showCasesRef.current &&
         !showAuthModalRef.current &&
         !showWelcomeModalRef.current &&
+        !showStreakHistoryRef.current &&
         (e.code === 'Enter' || e.code === 'Space')
       ) {
         e.preventDefault();
@@ -1373,6 +1787,10 @@ export default function App() {
       }
 
       if (e.code === 'Escape') {
+        if (showStreakHistoryRef.current) {
+          setShowStreakHistory(false);
+          return;
+        }
         if (showWelcomeModalRef.current) {
           markWelcomeGuideSeen();
           setShowWelcomeModal(false);
@@ -1425,7 +1843,8 @@ export default function App() {
         (screenRef.current === 'playing' || screenRef.current === 'title') &&
         !showLobbyRef.current &&
         !showCasesRef.current &&
-        !showNamePickerRef.current
+        !showNamePickerRef.current &&
+        !showStreakHistoryRef.current
       ) {
         e.preventDefault();
         raceEngineRef.current?.clearInputs();
@@ -1495,7 +1914,7 @@ export default function App() {
     const onVisibilityChange = () => {
       if (document.hidden) {
         raceEngineRef.current?.clearInputs();
-        if (screenRef.current === 'playing' && !isMultiRaceActiveRef.current) {
+        if (screenRef.current === 'playing' && !isMultiRaceActiveRef.current && !isTrackWaitRef.current) {
           raceEngineRef.current?.setPaused(true);
           setScreen('paused');
         }
@@ -1859,7 +2278,8 @@ export default function App() {
     setAuthNotice(null);
     setAuthLoading((prev) => ({ ...prev, emailSignUp: true }));
     try {
-      await createUserWithEmailAndPassword(auth, email, password);
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      void sendEmailVerification(cred.user).catch(() => {});
     } catch (err) {
       setAuthError(formatAuthError(err, 'Unable to create account with email.'));
     } finally {
@@ -2044,20 +2464,37 @@ export default function App() {
     }
   };
 
-  const handleReturnTitle = () => {
+  const handleReturnTitle = useCallback(() => {
     isSpectatorRaceRef.current = false;
     isMultiRaceActiveRef.current = false;
+    if (isTrackWaitRef.current && socketRef.current?.connected) {
+      socketRef.current.emit('wait:leave');
+    }
+    isTrackWaitRef.current = false;
+    setIsTrackWait(false);
+    pendingTrackWaitRef.current = false;
+    pendingWaitersRef.current = [];
     if (socketRef.current?.connected) {
       socketRef.current.emit('race:return_lobby');
     }
     setActiveReplayData(null);
     setReplayHud(INITIAL_REPLAY_HUD);
     setScreen('title');
-    raceEngineRef.current?.setTitleShowcase(profileRef.current);
-  };
+    if (raceEngineRef.current) {
+      setMinimapPath(raceEngineRef.current.setTrackMap(selectedMapIdRef.current));
+      raceEngineRef.current.setTitleShowcase(profileRef.current);
+    }
+  }, []);
+
+  const exitTrackWait = useCallback(() => {
+    handleReturnTitle();
+  }, [handleReturnTitle]);
 
   const handleExitReplay = useCallback(() => {
     raceEngineRef.current?.stopReplay(profileRef.current);
+    if (raceEngineRef.current) {
+      setMinimapPath(raceEngineRef.current.setTrackMap(selectedMapIdRef.current));
+    }
     setReplayHud(INITIAL_REPLAY_HUD);
     setActiveReplayData(null);
   }, []);
@@ -2065,6 +2502,13 @@ export default function App() {
   const handleStartTitleReplay = useCallback((replay: RaceReplayData) => {
     isSpectatorRaceRef.current = false;
     isMultiRaceActiveRef.current = false;
+    if (isTrackWaitRef.current && socketRef.current?.connected) {
+      socketRef.current.emit('wait:leave');
+    }
+    isTrackWaitRef.current = false;
+    setIsTrackWait(false);
+    pendingTrackWaitRef.current = false;
+    pendingWaitersRef.current = [];
     if (socketRef.current?.connected) {
       socketRef.current.emit('race:return_lobby');
     }
@@ -2078,6 +2522,7 @@ export default function App() {
     if (raceEngineRef.current) {
       pendingReplayRef.current = null;
       raceEngineRef.current.startReplay(replay);
+      setMinimapPath(raceEngineRef.current.getMinimapPath());
     } else {
       pendingReplayRef.current = replay;
     }
@@ -2140,7 +2585,10 @@ export default function App() {
     (spectatorOnly: boolean) => {
       if (!isKingAdmin(profileRef.current.playerName)) return;
       if (socketRef.current?.connected) {
-        socketRef.current.emit('admin:start_race', { spectatorOnly });
+        socketRef.current.emit('admin:start_race', {
+          spectatorOnly,
+          mapId: selectedMapIdRef.current,
+        });
       } else {
         startSoloOrLobbyRace(spectatorOnly);
       }
@@ -2385,7 +2833,7 @@ export default function App() {
       {screen === 'title' && replayHud.active && (
         <ReplayOverlay
           replayHud={replayHud}
-          trackName={activeReplayData?.trackName ?? 'Helios Gorge GP'}
+          trackName={activeReplayData?.trackName ?? getTrackMapConfig(selectedMapId).name}
           onTogglePlay={() => raceEngineRef.current?.setReplayPlaying(!replayHud.playing)}
           onSeek={(ms) => raceEngineRef.current?.seekReplay(ms)}
           onSetSpeed={(spd) => raceEngineRef.current?.setReplaySpeed(spd)}
@@ -2421,7 +2869,7 @@ export default function App() {
                 {profile.bestLapMs !== null ? ` · ${(profile.bestLapMs / 1000).toFixed(2)}s` : ''}
               </span>
               <span className="hidden md:inline text-slate-600" aria-hidden="true">·</span>
-              <span className="hidden md:inline text-slate-300/90">Helios Gorge GP</span>
+              <span className="hidden md:inline text-slate-300/90">{getTrackMapConfig(selectedMapId).name}</span>
               {authUser || adminBypassAuth ? (
                 <button
                   type="button"
@@ -2481,6 +2929,18 @@ export default function App() {
                 Shop Cases
               </button>
               <button
+                type="button"
+                onClick={() => {
+                  setChatOpen(false);
+                  setShowStreakHistory(true);
+                }}
+                className="h-9 px-3 rounded-md bg-[#090b10]/72 border border-white/12 hover:border-amber-400/45 text-slate-200 hover:text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                title="View Login Streak Calendar & Milestones"
+              >
+                <CalendarDays className="w-4 h-4 text-amber-300" />
+                <span>Calendar</span>
+              </button>
+              <button
                 onClick={handleToggleChat}
                 className={`relative w-9 h-9 rounded-md bg-[#090b10]/72 border flex items-center justify-center cursor-pointer transition-colors ${
                   chatOpen
@@ -2537,13 +2997,201 @@ export default function App() {
                 <div className="mt-2.5 h-[2px] w-44 bg-gradient-to-r from-[#ff3b1f] via-[#ff3b1f]/40 to-transparent" />
               </div>
 
+              {/* Compact 4-Map Voting / Selector Strip */}
+              {(() => {
+                const totalVotes = socketConnected && arenaState ? arenaState.totalMapVotes : 0;
+                const myVote =
+                  socketConnected && localSocketId && arenaState
+                    ? (arenaState.playerMapVotes[localSocketId] ?? null)
+                    : null;
+                const leadingMapId = socketConnected && arenaState ? arenaState.mapId : selectedMapId;
+                return (
+                  <div className="pointer-events-auto space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+                      <span className="flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-[#ff3b1f]" />
+                        {socketConnected ? (
+                          arenaState?.phase === 'racing' ? (
+                            <span>Circuit: {getTrackMapConfig(leadingMapId).name} · Voting locked</span>
+                          ) : totalVotes === 0 ? (
+                            <span className="text-amber-200">Vote for a map to select the circuit</span>
+                          ) : (
+                            <span>
+                              Map Vote · Leading: {getTrackMapConfig(leadingMapId).name} ({totalVotes}{' '}
+                              {totalVotes === 1 ? 'vote' : 'votes'})
+                            </span>
+                          )
+                        ) : (
+                          <span>Circuit: {getTrackMapConfig(selectedMapId).name}</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {TRACK_MAPS.map((map) => {
+                        const voteCount = socketConnected && arenaState ? (arenaState.mapVotes[map.id] ?? 0) : 0;
+                        const votePct = totalVotes > 0 ? Math.round((voteCount / totalVotes) * 100) : 0;
+                        const isMyVote = socketConnected ? myVote === map.id : false;
+                        const isLeading = socketConnected
+                          ? totalVotes > 0 && leadingMapId === map.id
+                          : selectedMapId === map.id;
+                        const locked = socketConnected && arenaState?.phase === 'racing';
+                        return (
+                          <button
+                            key={map.id}
+                            type="button"
+                            disabled={locked}
+                            onClick={() => handleSelectMap(map.id)}
+                            title={`${map.name} · ${map.difficulty} (${map.lengthLabel})`}
+                            className={`rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                              locked ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'
+                            } ${
+                              isMyVote
+                                ? 'bg-sky-500/[0.18] border-sky-400/75 text-white shadow-[0_2px_10px_rgba(56,189,248,0.22)]'
+                                : isLeading
+                                  ? 'bg-[#0b0e15]/92 border-white/55 text-white shadow-[0_2px_10px_rgba(0,0,0,0.5)]'
+                                  : 'bg-[#090b10]/72 hover:bg-[#131823]/90 border-white/12 text-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold">
+                              <span className="flex items-center gap-1.5 truncate">
+                                <span
+                                  className="w-2 h-2 rounded-xs shrink-0"
+                                  style={{ backgroundColor: map.accentHex }}
+                                />
+                                <span className="truncate">{map.shortName}</span>
+                              </span>
+                              {socketConnected && (
+                                <span className="font-mono text-[10px] text-slate-200 tabular-nums shrink-0">
+                                  {voteCount}v
+                                </span>
+                              )}
+                            </div>
+                            {socketConnected && (
+                              <>
+                                <div className="mt-1 h-0.5 w-full rounded-full bg-white/10 overflow-hidden">
+                                  <div
+                                    className="h-full transition-all duration-200"
+                                    style={{ width: `${votePct}%`, backgroundColor: map.accentHex }}
+                                  />
+                                </div>
+                                {(isMyVote || isLeading) && (
+                                  <div
+                                    className={`text-[9px] font-semibold mt-0.5 ${
+                                      isMyVote ? 'text-sky-300' : 'text-amber-300'
+                                    }`}
+                                  >
+                                    {isMyVote && isLeading ? 'You · Lead' : isMyVote ? 'Your Vote' : 'Leading'}
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Single-Race Lock / 45-Second Post-Race Join Status */}
+              {socketConnected && arenaState?.phase === 'racing' && (
+                <div className="pointer-events-auto rounded-md bg-amber-950/88 border border-amber-400/45 px-3 py-2 text-xs text-amber-100 flex items-center gap-2">
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>
+                    Race live in <span className="font-mono font-bold">{arenaState.activeRoomId ?? 'ARENA'}</span> — wait until finished to join the next race.
+                  </span>
+                </div>
+              )}
+
+              {socketConnected && arenaState?.phase === 'joining' && (() => {
+                const inQueue = Boolean(
+                  localSocketId && arenaState.nextRaceRoster.some((r) => r.socketId === localSocketId),
+                );
+                return (
+                  <div className="pointer-events-auto rounded-md bg-sky-950/90 border border-sky-400/50 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                    <span className="flex items-center gap-1.5 text-sky-100 font-semibold">
+                      <Clock className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                      Next race in <span className="font-mono text-amber-300 font-bold tabular-nums">{arenaCountdownSec}s</span> · {arenaState.nextRaceRoster.length}/4 joined
+                    </span>
+                    {inQueue ? (
+                      <button
+                        type="button"
+                        onClick={handleLeaveNextRace}
+                        className="rounded bg-white/12 hover:bg-white/20 px-2 py-0.5 text-[11px] font-semibold text-white cursor-pointer"
+                      >
+                        Leave
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleJoinNextRace}
+                        className="rounded bg-emerald-500 hover:bg-emerald-400 px-2.5 py-0.5 text-[11px] font-extrabold text-slate-950 cursor-pointer"
+                      >
+                        Join
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="pointer-events-auto flex flex-wrap items-center gap-2.5">
+                {(() => {
+                  const racingLock = socketConnected && arenaState?.phase === 'racing';
+                  const joiningOpen = socketConnected && arenaState?.phase === 'joining';
+                  const needsMapVote =
+                    socketConnected &&
+                    (!arenaState || arenaState.phase === 'idle') &&
+                    (arenaState?.totalMapVotes ?? 0) === 0;
+                  const inQueue = Boolean(
+                    localSocketId && arenaState?.nextRaceRoster.some((r) => r.socketId === localSocketId),
+                  );
+                  return (
+                    <button
+                      onClick={() => startSoloOrLobbyRace(false)}
+                      className={`rounded-md px-6 py-3 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                        racingLock
+                          ? 'bg-white/10 border border-amber-400/40 text-amber-200 hover:bg-white/14'
+                          : joiningOpen
+                            ? inQueue
+                              ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-100 hover:bg-emerald-500/35'
+                              : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold shadow-[0_6px_20px_rgba(16,185,129,0.28)]'
+                            : needsMapVote
+                              ? 'bg-[#090b10]/85 border border-amber-400/55 text-amber-200 hover:bg-amber-500/15'
+                              : 'bg-[#ff3b1f] hover:bg-[#ff5138] text-white shadow-[0_6px_20px_rgba(255,59,31,0.32)]'
+                      }`}
+                    >
+                      {racingLock ? (
+                        <>
+                          <Lock className="w-4 h-4 text-amber-300" />
+                          Race In Progress (Wait)
+                        </>
+                      ) : joiningOpen ? (
+                        <>
+                          <Clock className="w-4 h-4" />
+                          {inQueue ? `Joined (${arenaCountdownSec}s)` : `Join Next Race (${arenaCountdownSec}s)`}
+                        </>
+                      ) : needsMapVote ? (
+                        <>
+                          <MapPin className="w-4 h-4 text-amber-300" />
+                          Vote Map to Race
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-4 h-4 fill-current" />
+                          Race Now
+                        </>
+                      )}
+                    </button>
+                  );
+                })()}
+
                 <button
-                  onClick={() => startSoloOrLobbyRace(false)}
-                  className="rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] text-white px-6 py-3 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors shadow-[0_6px_20px_rgba(255,59,31,0.32)] whitespace-nowrap"
+                  type="button"
+                  onClick={enterTrackWait}
+                  className="rounded-md bg-sky-500/20 hover:bg-sky-500/32 border border-sky-400/55 text-sky-100 px-4 py-3 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shadow-[0_4px_16px_rgba(56,189,248,0.18)]"
                 >
-                  <Play className="w-4 h-4 fill-current" />
-                  Race Now
+                  <Car className="w-4 h-4 text-sky-300" />
+                  {socketConnected ? 'Wait in Track' : 'Free Drive'}
                 </button>
 
                 <button
@@ -2639,6 +3287,16 @@ export default function App() {
                 onRefresh={() => void loadLeaderboard(true)}
               />
 
+              <LoginStreakCard
+                loginStreak={profile.loginStreak}
+                dailyRewardClaimed={dailyRewardClaimed}
+                onClaimDailyReward={handleClaimDailyLoginReward}
+                onOpenCalendar={() => {
+                  setChatOpen(false);
+                  setShowStreakHistory(true);
+                }}
+              />
+
               {/* Compact Single-Surface Daily Missions Ledger */}
               <div className="pointer-events-auto w-full rounded-lg bg-[#090b10]/78 border border-white/12 px-4 py-3">
                 <div className="flex items-center justify-between pb-2 border-b border-white/10">
@@ -2703,7 +3361,11 @@ export default function App() {
       {/* IN-RACE HUD */}
       {(screen === 'playing' || screen === 'paused') && (
         <RaceHud
-          hud={hud}
+          hud={{
+            ...hud,
+            isTrackWait: hud.isTrackWait ?? isTrackWait,
+            streakMultiplier: getStreakMultiplier(profile.loginStreak?.currentStreak ?? 1),
+          }}
           minimapPath={minimapPath}
           muted={muted}
           joystickEnabled={joystickEnabled}
@@ -2749,6 +3411,27 @@ export default function App() {
           onAdminResetRoom={handleAdminResetRoom}
           onAdminBoost={() => raceEngineRef.current?.grantAdminBoost()}
           onOpenAdminPanel={() => setAdminOpen(true)}
+          arenaState={arenaState}
+          arenaCountdownSec={arenaCountdownSec}
+          localSocketId={localSocketId}
+          canLaunchRace={!roomState || roomState.hostId === localSocketId || roomState.players.length <= 1 || isAdmin}
+          onJoinNextRace={handleJoinNextRace}
+          onLeaveNextRace={handleLeaveNextRace}
+          onVoteMap={handleSelectMap}
+          onStartMultiplayerRace={() => {
+            if ((arenaStateRef.current?.totalMapVotes ?? 0) === 0) {
+              showAdminNoticeToast('Vote for a map first before launching the race!', 'warning');
+              return;
+            }
+            socketRef.current?.emit('race:start', { mapId: selectedMapIdRef.current });
+          }}
+          onOpenLobbyFromTrack={() => {
+            setChatOpen(false);
+            setUnreadChatCount(0);
+            socketRef.current?.emit('presence:request_directory');
+            setShowLobby(true);
+          }}
+          onExitTrackWait={exitTrackWait}
           onPause={() => {
             setChatOpen(false);
             setTrollOpen(false);
@@ -2763,12 +3446,17 @@ export default function App() {
       {/* PAUSE MODAL */}
       {screen === 'paused' && (
         <PauseModal
+          trackName={getTrackMapConfig(activeRaceMapId).name}
+          isTrackWait={isTrackWait}
           onResume={() => {
+            if (document.activeElement instanceof HTMLElement) {
+              document.activeElement.blur();
+            }
             raceEngineRef.current?.setPaused(false);
             setScreen('playing');
           }}
-          onRestart={() => startSoloOrLobbyRace(isSpectatorRaceRef.current)}
-          onQuitToTitle={handleReturnTitle}
+          onRestart={() => (isTrackWait ? enterTrackWait() : startSoloOrLobbyRace(isSpectatorRaceRef.current))}
+          onQuitToTitle={isTrackWait ? exitTrackWait : handleReturnTitle}
         />
       )}
 
@@ -2777,7 +3465,19 @@ export default function App() {
         <PodiumModal
           standings={podiumStandings}
           localPlayerId={racePlayerId}
+          trackName={getTrackMapConfig(activeRaceMapId).name}
+          socketConnected={socketConnected}
+          localSocketId={localSocketId}
+          arenaState={arenaState}
+          arenaCountdownSec={arenaCountdownSec}
+          onJoinNextRace={handleJoinNextRace}
+          onLeaveNextRace={handleLeaveNextRace}
+          onVoteMap={handleSelectMap}
+          onEnterTrackWait={enterTrackWait}
           coinsEarned={lastEarnedCoins}
+          streakDays={lastStreakDays}
+          streakMultiplier={lastStreakMultiplier}
+          streakBonusCoins={lastStreakBonus}
           missionBonusCoins={lastMissionBonus}
           completedMissions={lastCompletedMissions}
           bestLapMs={lastBestLapMs}
@@ -2801,6 +3501,12 @@ export default function App() {
           isCustomServerUrl={multiplayerConfig.isCustomOverride}
           connectionError={socketError}
           roomState={roomState}
+          arenaState={arenaState}
+          arenaCountdownSec={arenaCountdownSec}
+          selectedMapId={selectedMapId}
+          onSelectMap={handleSelectMap}
+          onJoinNextRace={handleJoinNextRace}
+          onLeaveNextRace={handleLeaveNextRace}
           localSocketId={localSocketId}
           playerName={profile.playerName}
           isAdmin={isAdmin}
@@ -2810,8 +3516,15 @@ export default function App() {
           onJoinRoom={handleJoinRoom}
           onConfigureServerUrl={handleConfigureMultiplayerServer}
           onRefreshOnline={() => socketRef.current?.emit('presence:request_directory')}
-          onStartMultiplayerRace={() => socketRef.current?.emit('race:start')}
+          onStartMultiplayerRace={() => {
+            if ((arenaStateRef.current?.totalMapVotes ?? 0) === 0) {
+              showAdminNoticeToast('Vote for a map first before launching the race!', 'warning');
+              return;
+            }
+            socketRef.current?.emit('race:start', { mapId: selectedMapIdRef.current });
+          }}
           onStartSoloBotRace={() => startSoloOrLobbyRace(false)}
+          onEnterTrackWait={enterTrackWait}
           onStartSpectateSolo={() => startSoloOrLobbyRace(true)}
           onAdminStartSpectate={() => handleAdminStartRoomRace(true)}
           onAdminSpectateLive={handleAdminSpectateLive}
@@ -2942,6 +3655,17 @@ export default function App() {
             markWelcomeGuideSeen();
             setShowWelcomeModal(false);
           }}
+        />
+      )}
+
+      {/* LOGIN STREAK HISTORY & MILESTONES MODAL */}
+      {!accountLocked && screen === 'title' && showStreakHistory && (
+        <LoginStreakHistoryModal
+          playerName={profile.playerName}
+          loginStreak={profile.loginStreak}
+          dailyRewardClaimed={dailyRewardClaimed}
+          onClaimDailyReward={handleClaimDailyLoginReward}
+          onClose={() => setShowStreakHistory(false)}
         />
       )}
     </div>

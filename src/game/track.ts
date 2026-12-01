@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import type { ProceduralTextureSet } from './materials';
+import type { TrackMapId } from '../shared/types';
+import { DEFAULT_TRACK_MAP_ID, getTrackMapConfig, type TrackMapConfig } from './maps';
+import { createMapSurfaceTextures, type ProceduralTextureSet } from './materials';
 
 export const TRACK_HALF_WIDTH = 11.0; // 22m wide road
 export const TRACK_SAMPLES = 480;
@@ -67,6 +69,8 @@ export interface NearestTrackResult {
 }
 
 export interface TrackWorld {
+  mapId: TrackMapId;
+  config: TrackMapConfig;
   group: THREE.Group;
   curve: THREE.CatmullRomCurve3;
   totalLength: number;
@@ -94,7 +98,11 @@ const _interpUp = new THREE.Vector3();
 export function createTrackWorld(
   textures: ProceduralTextureSet,
   isSoftwareGl: boolean,
+  mapId: TrackMapId = DEFAULT_TRACK_MAP_ID,
+  maxAnisotropy = 4,
 ): TrackWorld {
+  const config = getTrackMapConfig(mapId);
+  const surfaceTex = createMapSurfaceTextures(config, maxAnisotropy);
   const group = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -108,22 +116,7 @@ export function createTrackWorld(
     return m;
   };
 
-  // Closed-loop Neon Canyon Circuit (~1150m perimeter) with wide, flowing banked corners
-  const cleanPoints = [
-    new THREE.Vector3(0, 0.6, 140),
-    new THREE.Vector3(0, 0.6, 15),
-    new THREE.Vector3(24, 1.8, -108),
-    new THREE.Vector3(118, 5.2, -186),
-    new THREE.Vector3(236, 7.6, -158),
-    new THREE.Vector3(286, 3.8, -42),
-    new THREE.Vector3(230, 1.8, 66),
-    new THREE.Vector3(172, 3.4, 148),
-    new THREE.Vector3(212, 8.2, 246),
-    new THREE.Vector3(135, 5.0, 326),
-    new THREE.Vector3(8, 1.6, 320),
-    new THREE.Vector3(-88, 1.4, 260),
-    new THREE.Vector3(-68, 1.0, 186),
-  ];
+  const cleanPoints = config.waypoints.map(([x, y, z]) => new THREE.Vector3(x, y, z));
 
   const curve = new THREE.CatmullRomCurve3(cleanPoints, true, 'catmullrom', 0.45);
   const totalLength = curve.getLength();
@@ -178,9 +171,9 @@ export function createTrackWorld(
   groundGeo.computeVertexNormals();
   const groundMat = trackMat(
     new THREE.MeshStandardMaterial({
-      map: textures.canyonMap,
-      roughness: 0.94,
-      metalness: 0.05,
+      map: surfaceTex.groundMap,
+      roughness: config.propTheme === 'glacier' ? 0.55 : config.propTheme === 'city' ? 0.42 : 0.94,
+      metalness: config.propTheme === 'city' ? 0.35 : 0.05,
     }),
   );
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
@@ -242,9 +235,9 @@ export function createTrackWorld(
 
   const roadMat = trackMat(
     new THREE.MeshStandardMaterial({
-      map: textures.asphaltMap,
-      roughness: 0.78,
-      metalness: 0.12,
+      map: surfaceTex.roadMap,
+      roughness: config.propTheme === 'glacier' ? 0.62 : 0.78,
+      metalness: config.propTheme === 'city' ? 0.25 : 0.12,
     }),
   );
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -259,8 +252,8 @@ export function createTrackWorld(
 
   const wallMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x162033,
-      emissive: 0x0a2540,
+      color: config.wallColor,
+      emissive: config.wallEmissive,
       emissiveIntensity: 0.65,
       roughness: 0.45,
       metalness: 0.65,
@@ -272,7 +265,9 @@ export function createTrackWorld(
 
   // Support pillars under elevated road sections
   const pillarGeo = trackGeo(new THREE.CylinderGeometry(1.1, 1.4, 14, 8));
-  const pillarMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e2536, roughness: 0.7, metalness: 0.4 }));
+  const pillarMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: config.pillarColor, roughness: 0.7, metalness: 0.4 }),
+  );
   const pillarPositions: THREE.Vector3[] = [];
   for (let i = 0; i < TRACK_SAMPLES; i += 16) {
     if (samples[i].point.y > 2.0) {
@@ -318,8 +313,8 @@ export function createTrackWorld(
   const gantryMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x141b2d, metalness: 0.75, roughness: 0.28 }));
   const gantryNeonMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x00f0ff,
-      emissive: 0x00e5ff,
+      color: config.pylonEmissive,
+      emissive: config.pylonEmissive,
       emissiveIntensity: 2.0,
       roughness: 0.2,
     }),
@@ -342,29 +337,54 @@ export function createTrackWorld(
   gantryGroup.quaternion.setFromRotationMatrix(gantryRot);
   group.add(gantryGroup);
 
-  // 4. Instanced Canyon Mesas/Rocks + Trackside Neon Light Pylons
-  const rockGeo = trackGeo(new THREE.DodecahedronGeometry(1, 0));
-  const rockMat = trackMat(
+  // 4. Instanced Biome Scenery (Mesas / Ice Spires / Neon Skyscrapers / Obsidian Peaks)
+  const propGeo = trackGeo(
+    config.propTheme === 'glacier'
+      ? new THREE.ConeGeometry(1, 2.2, 5)
+      : config.propTheme === 'city'
+        ? new THREE.BoxGeometry(1, 1, 1)
+        : new THREE.DodecahedronGeometry(1, 0),
+  );
+  const propMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x7c4330,
-      roughness: 0.88,
-      metalness: 0.08,
-      flatShading: true,
+      color:
+        config.propTheme === 'glacier'
+          ? 0x7dd3fc
+          : config.propTheme === 'city'
+            ? 0x1e1b4b
+            : config.propTheme === 'volcano'
+              ? 0x2c1c1c
+              : 0x7c4330,
+      emissive:
+        config.propTheme === 'city'
+          ? 0x2e1065
+          : config.propTheme === 'volcano'
+            ? 0x3b0a04
+            : config.propTheme === 'glacier'
+              ? 0x083344
+              : 0x000000,
+      emissiveIntensity: config.propTheme === 'city' ? 0.55 : 0.35,
+      roughness: config.propTheme === 'glacier' ? 0.28 : config.propTheme === 'city' ? 0.24 : 0.88,
+      metalness: config.propTheme === 'city' ? 0.65 : config.propTheme === 'glacier' ? 0.15 : 0.08,
+      flatShading: config.propTheme !== 'city',
     }),
   );
-  const rockCount = 72;
-  const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
-  rockInst.castShadow = !isSoftwareGl;
-  rockInst.receiveShadow = true;
-  const rockDummy = new THREE.Object3D();
-  let placedRocks = 0;
+  const propCount = 74;
+  const propInst = new THREE.InstancedMesh(propGeo, propMat, propCount);
+  propInst.castShadow = !isSoftwareGl;
+  propInst.receiveShadow = true;
+  const propDummy = new THREE.Object3D();
+  let placedProps = 0;
   let attempts = 0;
-  while (placedRocks < rockCount && attempts < 800) {
+  while (placedProps < propCount && attempts < 900) {
     attempts++;
     const angle = (attempts * 2.39996) % (Math.PI * 2);
-    const radius = 55 + ((attempts * 37) % 360);
+    const radius = 58 + ((attempts * 37) % 360);
     const rx = 85 + Math.cos(angle) * radius;
     const rz = 70 + Math.sin(angle) * radius;
+
+    // Keep clear of Fort Helios Military Base plateau at (-250, 60)
+    if (Math.hypot(rx + 250, rz - 60) < 120) continue;
 
     // Ensure far enough from road centerline
     let minD2 = Infinity;
@@ -374,34 +394,48 @@ export function createTrackWorld(
       const d2 = dx * dx + dz * dz;
       if (d2 < minD2) minD2 = d2;
     }
-    if (minD2 < 26 * 26) continue;
+    if (minD2 < 28 * 28) continue;
 
-    const sx = 5 + ((attempts * 13) % 14);
-    const sy = 7 + ((attempts * 19) % 24);
-    const sz = 5 + ((attempts * 17) % 14);
-    rockDummy.position.set(rx, sy * 0.35 - 1.5, rz);
-    rockDummy.rotation.set(0, (attempts * 0.7) % Math.PI, 0);
-    rockDummy.scale.set(sx, sy, sz);
-    rockDummy.updateMatrix();
-    rockInst.setMatrixAt(placedRocks, rockDummy.matrix);
-    rockInst.setColorAt(
-      placedRocks,
-      new THREE.Color().setHSL(0.045 + (placedRocks % 5) * 0.012, 0.48, 0.32 + (placedRocks % 3) * 0.05),
-    );
-    placedRocks++;
+    const sx = config.propTheme === 'city' ? 8 + ((attempts * 11) % 10) : 5 + ((attempts * 13) % 14);
+    const sy =
+      config.propTheme === 'city'
+        ? 26 + ((attempts * 23) % 52)
+        : config.propTheme === 'glacier'
+          ? 12 + ((attempts * 19) % 28)
+          : 7 + ((attempts * 19) % 24);
+    const sz = config.propTheme === 'city' ? 8 + ((attempts * 13) % 10) : 5 + ((attempts * 17) % 14);
+    const baseY = config.propTheme === 'city' ? sy * 0.5 - 1.5 : config.propTheme === 'glacier' ? sy * 0.45 - 1.5 : sy * 0.35 - 1.5;
+    propDummy.position.set(rx, baseY, rz);
+    propDummy.rotation.set(0, config.propTheme === 'city' ? 0 : (attempts * 0.7) % Math.PI, 0);
+    propDummy.scale.set(sx, sy, sz);
+    propDummy.updateMatrix();
+    propInst.setMatrixAt(placedProps, propDummy.matrix);
+
+    const tint = new THREE.Color();
+    if (config.propTheme === 'glacier') {
+      tint.setHSL(0.53 + (placedProps % 4) * 0.02, 0.58, 0.55 + (placedProps % 3) * 0.08);
+    } else if (config.propTheme === 'city') {
+      tint.setHSL(0.72 + (placedProps % 5) * 0.04, 0.55, 0.22 + (placedProps % 4) * 0.05);
+    } else if (config.propTheme === 'volcano') {
+      tint.setHSL(0.02 + (placedProps % 4) * 0.015, 0.38, 0.16 + (placedProps % 3) * 0.05);
+    } else {
+      tint.setHSL(0.045 + (placedProps % 5) * 0.012, 0.48, 0.32 + (placedProps % 3) * 0.05);
+    }
+    propInst.setColorAt(placedProps, tint);
+    placedProps++;
   }
-  rockInst.count = placedRocks;
-  rockInst.instanceMatrix.needsUpdate = true;
-  if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
-  rockInst.computeBoundingSphere();
-  group.add(rockInst);
+  propInst.count = placedProps;
+  propInst.instanceMatrix.needsUpdate = true;
+  if (propInst.instanceColor) propInst.instanceColor.needsUpdate = true;
+  propInst.computeBoundingSphere();
+  group.add(propInst);
 
   // Trackside glowing light pylons (InstancedMesh)
   const pylonGeo = trackGeo(new THREE.BoxGeometry(0.4, 4.2, 0.4));
   const pylonMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x162238,
-      emissive: 0x00d2ff,
+      emissive: config.pylonEmissive,
       emissiveIntensity: 0.9,
       roughness: 0.3,
     }),
@@ -562,7 +596,7 @@ export function createTrackWorld(
   const rampMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x202a42,
-      emissive: 0xff2e55,
+      emissive: config.rampEmissive,
       emissiveIntensity: 0.55,
       roughness: 0.45,
       metalness: 0.5,
@@ -732,6 +766,8 @@ export function createTrackWorld(
   };
 
   return {
+    mapId: config.id,
+    config,
     group,
     curve,
     totalLength,
@@ -748,6 +784,7 @@ export function createTrackWorld(
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
+      surfaceTex.dispose();
     },
   };
 }

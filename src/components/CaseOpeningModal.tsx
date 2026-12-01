@@ -16,8 +16,9 @@ import type { CarModelId, PlayerProfile, UpgradeKey } from '../shared/types';
 import { CAR_MODELS, UPGRADE_META } from '../game/catalog';
 import { hasInfiniteCoins, hasUnlockedCasePaint, unlockCasePaint } from '../game/storage';
 import { soundFX } from '../game/audio';
+import { CaseOpening3DStage, type CaseRarity } from './CaseOpening3DStage';
 
-export type CaseRarity = 'common' | 'rare' | 'epic' | 'legendary';
+export type { CaseRarity };
 
 export interface CaseItem {
   id: string;
@@ -97,9 +98,9 @@ export const LOOT_CASES: LootCaseDefinition[] = [
     id: 'standard',
     name: 'Apex Standard Case',
     price: 350,
-    description: 'Signature circuit crate with steady CR payouts, custom paints, tuning parts, and Interceptor drops.',
+    description: 'Signature circuit crate with steady CR payouts, custom paints, tuning parts, and rare Interceptor drops.',
     tierLabel: 'Circuit Tier',
-    weights: { common: 58, rare: 27, epic: 11, legendary: 4 },
+    weights: { common: 64, rare: 27, epic: 8.2, legendary: 0.8 },
     items: [
       {
         id: 'std-1',
@@ -187,9 +188,9 @@ export const LOOT_CASES: LootCaseDefinition[] = [
     id: 'neon',
     name: 'Neon Overdrive Case',
     price: 1250,
-    description: 'High-voltage crate packed with neon finishes, chassis upgrades, Titan Striker, and Volt Hyperion.',
+    description: 'High-voltage crate packed with neon finishes, chassis upgrades, Titan Striker, and rare Volt Hyperion drops.',
     tierLabel: 'Overdrive Tier',
-    weights: { common: 48, rare: 31, epic: 15, legendary: 6 },
+    weights: { common: 55, rare: 31.5, epic: 12, legendary: 1.5 },
     items: [
       {
         id: 'neo-1',
@@ -271,9 +272,9 @@ export const LOOT_CASES: LootCaseDefinition[] = [
     id: 'sovereign',
     name: 'Sovereign Elite Case',
     price: 4500,
-    description: 'High-roller container with elevated Legendary odds, Phantom LMP, Apex Valkyrie, and massive bounties.',
+    description: 'High-roller container with Phantom LMP, ultra-rare Apex Valkyrie drops, and massive bounties.',
     tierLabel: 'Elite Tier',
-    weights: { common: 38, rare: 34, epic: 19, legendary: 9 },
+    weights: { common: 45, rare: 36, epic: 16.5, legendary: 2.5 },
     items: [
       {
         id: 'sov-1',
@@ -560,7 +561,7 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
   onClose,
 }) => {
   const [selectedCase, setSelectedCase] = useState<LootCaseDefinition>(LOOT_CASES[0]);
-  const [phase, setPhase] = useState<'browse' | 'spinning' | 'locked' | 'result'>('browse');
+  const [phase, setPhase] = useState<'browse' | 'unboxing3d' | 'spinning' | 'locked' | 'result'>('browse');
   const [tickerItems, setTickerItems] = useState<CaseItem[]>([]);
   const [outcome, setOutcome] = useState<RewardOutcome | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
@@ -623,11 +624,49 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
 
     lockTimerRef.current = window.setTimeout(() => {
       settleWinner(winner);
-    }, 620);
+    }, 520);
+  };
+
+  const beginReelSpin = () => {
+    const winner = activeWinnerRef.current;
+    if (!winner) return;
+    const endPx = targetOffsetRef.current;
+    setPhase('spinning');
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const durationMs = prefersReducedMotion ? 300 : 2300;
+    const startTime = performance.now();
+    let lastCardIndexPassed = Math.floor(START_OFFSET_PX / CARD_STRIDE);
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - t, 4.1);
+      const currentPx = START_OFFSET_PX + (endPx - START_OFFSET_PX) * eased;
+
+      if (trackRef.current) {
+        trackRef.current.style.transform = `translate3d(-${currentPx}px, 0, 0)`;
+      }
+
+      const cardIndex = Math.floor(currentPx / CARD_STRIDE);
+      if (cardIndex > lastCardIndexPassed) {
+        lastCardIndexPassed = cardIndex;
+        soundFX.playCaseTick();
+      }
+
+      if (t < 1) {
+        rafRef.current = window.requestAnimationFrame(step);
+      } else {
+        finishSpinAndLock(winner, endPx);
+      }
+    };
+
+    rafRef.current = window.requestAnimationFrame(step);
   };
 
   const startOpening = () => {
-    if (phase === 'spinning' || phase === 'locked') return;
+    if (phase === 'unboxing3d' || phase === 'spinning' || phase === 'locked') return;
     const current = latestProfileRef.current;
     const isFree = hasInfiniteCoins(current);
 
@@ -667,42 +706,12 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
     const endPx = WIN_INDEX * CARD_STRIDE + CARD_WIDTH / 2 + jitter;
     targetOffsetRef.current = endPx;
 
-    setPhase('spinning');
-
-    const prefersReducedMotion =
-      typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const durationMs = prefersReducedMotion ? 350 : 4800;
-    const startTime = performance.now();
-    let lastCardIndexPassed = Math.floor(START_OFFSET_PX / CARD_STRIDE);
-
-    const step = (now: number) => {
-      const elapsed = now - startTime;
-      const t = Math.min(1, elapsed / durationMs);
-      const eased = 1 - Math.pow(1 - t, 4.35);
-      const currentPx = START_OFFSET_PX + (endPx - START_OFFSET_PX) * eased;
-
-      if (trackRef.current) {
-        trackRef.current.style.transform = `translate3d(-${currentPx}px, 0, 0)`;
-      }
-
-      const cardIndex = Math.floor(currentPx / CARD_STRIDE);
-      if (cardIndex > lastCardIndexPassed) {
-        lastCardIndexPassed = cardIndex;
-        soundFX.playCaseTick();
-      }
-
-      if (t < 1) {
-        rafRef.current = window.requestAnimationFrame(step);
-      } else {
-        finishSpinAndLock(winner, endPx);
-      }
-    };
-
-    rafRef.current = window.requestAnimationFrame(step);
+    soundFX.playCaseTick();
+    setPhase('unboxing3d');
   };
 
   const handleSkipAnimation = () => {
-    if (phase !== 'spinning' || !activeWinnerRef.current) return;
+    if ((phase !== 'spinning' && phase !== 'unboxing3d') || !activeWinnerRef.current) return;
     finishSpinAndLock(activeWinnerRef.current, targetOffsetRef.current);
   };
 
@@ -733,10 +742,10 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
     return <Coins className={`${size} text-amber-400`} />;
   };
 
-  const isBusy = phase === 'spinning' || phase === 'locked';
+  const isBusy = phase === 'unboxing3d' || phase === 'spinning' || phase === 'locked';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 overflow-y-auto">
       <div className="w-full max-w-4xl rounded-xl bg-[#0b0e15] border border-white/15 p-6 shadow-2xl space-y-6 my-auto">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
@@ -882,6 +891,35 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Quick 3D Crate Unboxing Phase */}
+        {phase === 'unboxing3d' && activeWinnerRef.current && (
+          <div className="py-4 flex flex-col items-center justify-center space-y-4">
+            <div className="text-center space-y-1">
+              <h3 className="font-display text-xl font-extrabold text-white">
+                Unsealing {selectedCase.name}...
+              </h3>
+              <p className="text-xs text-slate-400">
+                Popping titanium latches before the item reel locks in
+              </p>
+            </div>
+
+            <CaseOpening3DStage
+              caseId={selectedCase.id}
+              rarity={activeWinnerRef.current.rarity}
+              onAnimationComplete={beginReelSpin}
+            />
+
+            <button
+              type="button"
+              onClick={handleSkipAnimation}
+              className="rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-slate-200 px-4 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <FastForward className="w-3.5 h-3.5" />
+              Skip to Drop
+            </button>
           </div>
         )}
 

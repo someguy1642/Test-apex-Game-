@@ -11,9 +11,10 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import type { CarModelId, DailyMissionState, LeaderboardEntry, PlayerProfile } from '../shared/types';
+import type { CarModelId, DailyMissionState, LeaderboardEntry, LoginStreakState, PlayerProfile } from '../shared/types';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { ensureTodayMissions } from './missions';
+import { sanitizeLoginStreakState, syncLoginStreak } from './streak';
 import { createFreshDefaultProfile, isKingAdmin } from './storage';
 
 const VALID_CARS: ReadonlySet<CarModelId> = new Set([
@@ -98,6 +99,7 @@ function buildSanitizedProfileFields(profile: PlayerProfile) {
         : null,
     infiniteCoins: isKingAdmin(playerName) ? Boolean(profile.infiniteCoins) : false,
     dailyMissions: sanitizeDailyMissions(profile.dailyMissions),
+    loginStreak: sanitizeLoginStreakState(profile.loginStreak) ?? syncLoginStreak().streak,
   };
 }
 
@@ -135,6 +137,7 @@ function parseCloudDoc(data: Record<string, unknown>): PlayerProfile {
     bestLapMs: typeof data.bestLapMs === 'number' && data.bestLapMs >= 0 ? data.bestLapMs : null,
     infiniteCoins: isKingAdmin(playerName) ? Boolean(data.infiniteCoins) : false,
     dailyMissions: ensureTodayMissions(data.dailyMissions as DailyMissionState | undefined),
+    loginStreak: sanitizeLoginStreakState(data.loginStreak as Partial<LoginStreakState> | undefined),
   };
 }
 
@@ -159,8 +162,15 @@ export async function loadCloudProfile(uid: string): Promise<PlayerProfile | nul
   try {
     const snap = await getDoc(doc(db, 'users', uid));
     if (!snap.exists()) return null;
-    const parsed = parseCloudDoc(snap.data() as Record<string, unknown>);
-    lastSyncedJsonByUid.set(uid, JSON.stringify(buildSanitizedProfileFields(parsed)));
+    const rawData = snap.data() as Record<string, unknown>;
+    const parsed = parseCloudDoc(rawData);
+    const rawStreak = rawData.loginStreak as Record<string, unknown> | undefined;
+    const hasCloudHistory = Boolean(rawStreak && Array.isArray(rawStreak.recentLoginDates));
+    if (parsed.loginStreak && hasCloudHistory) {
+      lastSyncedJsonByUid.set(uid, JSON.stringify(buildSanitizedProfileFields(parsed)));
+    } else {
+      lastSyncedJsonByUid.delete(uid);
+    }
     return parsed;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -216,7 +226,7 @@ function buildSanitizedLeaderboardPayload(uid: string, profile: PlayerProfile): 
   if (
     typeof profile.bestLapMs !== 'number' ||
     !Number.isFinite(profile.bestLapMs) ||
-    profile.bestLapMs <= 0 ||
+    profile.bestLapMs < 4000 ||
     profile.bestLapMs > 3600000
   ) {
     return null;
@@ -311,7 +321,7 @@ export async function fetchGlobalTop10(): Promise<LeaderboardEntry[]> {
   try {
     const q = query(
       collection(db, 'leaderboard'),
-      where('bestLapMs', '>', 0),
+      where('bestLapMs', '>=', 4000),
       orderBy('bestLapMs', 'asc'),
       limit(10),
     );
@@ -320,7 +330,7 @@ export async function fetchGlobalTop10(): Promise<LeaderboardEntry[]> {
       .map((docSnap) => {
         const d = docSnap.data() as Record<string, unknown>;
         const bestLapMs = typeof d.bestLapMs === 'number' ? d.bestLapMs : 0;
-        if (!Number.isFinite(bestLapMs) || bestLapMs <= 0) return null;
+        if (!Number.isFinite(bestLapMs) || bestLapMs < 4000) return null;
         return {
           uid: typeof d.uid === 'string' ? d.uid : docSnap.id,
           playerName:

@@ -47,6 +47,13 @@ export interface RaceMissionStats {
   lapsCompleted: number;
 }
 
+export interface LoginStreakState {
+  currentStreak: number;
+  longestStreak: number;
+  lastLoginDateKey: string; // YYYY-MM-DD
+  recentLoginDates?: string[]; // Sorted ascending YYYY-MM-DD check-in dates (max 45)
+}
+
 export interface PlayerProfile {
   playerName: string;
   nameChosen?: boolean;
@@ -60,6 +67,7 @@ export interface PlayerProfile {
   bestLapMs: number | null;
   infiniteCoins?: boolean;
   dailyMissions?: DailyMissionState;
+  loginStreak?: LoginStreakState;
 }
 
 export interface LeaderboardEntry {
@@ -128,6 +136,8 @@ export interface RacerNetState {
   vehicleMode?: 'car' | 'jet';
 }
 
+export type TrackMapId = 'canyon' | 'glacier' | 'cybercity' | 'caldera';
+
 export interface LobbyPlayer {
   id: string;
   name: string;
@@ -144,10 +154,38 @@ export interface LobbyRoomState {
   roomId: string;
   status: 'waiting' | 'racing' | 'finished';
   hostId: string | null;
+  mapId?: TrackMapId;
   players: LobbyPlayer[];
 }
 
-export type OnlineScreenState = 'auth' | 'title' | 'garage' | 'playing' | 'paused' | 'podium';
+export type ArenaPhase = 'idle' | 'racing' | 'joining';
+
+export interface ArenaParticipant {
+  socketId: string;
+  playerName: string;
+  carModel: CarModelId;
+  paintColor: string;
+  upgrades: UpgradeLevels;
+  isAdmin?: boolean;
+}
+
+export interface ArenaStatePayload {
+  phase: ArenaPhase;
+  activeRoomId: string | null;
+  mapId: TrackMapId;
+  activeRacersCount: number;
+  activeHumanIds: string[];
+  raceStartedAt: number | null;
+  joinWindowEndsAt: number | null;
+  joinWindowDurationMs: number;
+  serverNow: number;
+  nextRaceRoster: ArenaParticipant[];
+  mapVotes: Record<TrackMapId, number>;
+  playerMapVotes: Record<string, TrackMapId>;
+  totalMapVotes: number;
+}
+
+export type OnlineScreenState = 'auth' | 'title' | 'garage' | 'track_wait' | 'playing' | 'paused' | 'podium';
 
 export interface OnlinePlayerInfo {
   socketId: string;
@@ -245,6 +283,7 @@ export interface HudSnapshot {
   countdownText: string | null;
   wrongWay: boolean;
   raceCoinsEarned: number;
+  streakMultiplier?: number;
   combatHits: number;
   bannerText: string | null;
   bannerTone: 'info' | 'boost' | 'warning' | 'combat';
@@ -257,6 +296,7 @@ export interface HudSnapshot {
   frozenTimer: number;
   moonGravity: boolean;
   isSpectating: boolean;
+  isTrackWait?: boolean;
   spectatorOnly: boolean;
   spectateTargetId: string | null;
   spectateTargetName: string | null;
@@ -325,6 +365,7 @@ export interface ReplayKeyframe {
 
 export interface RaceReplayData {
   version: 1;
+  mapId?: TrackMapId;
   trackName: string;
   recordedAt: string;
   playerName: string;

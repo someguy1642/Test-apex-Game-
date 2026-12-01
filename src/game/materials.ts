@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { TrackMapConfig } from './maps';
 
 export interface ProceduralTextureSet {
   asphaltMap: THREE.CanvasTexture;
@@ -8,6 +9,144 @@ export interface ProceduralTextureSet {
   startFinishMap: THREE.CanvasTexture;
   contactShadowMap: THREE.CanvasTexture;
   dispose: () => void;
+}
+
+export interface MapSurfaceTextures {
+  roadMap: THREE.CanvasTexture;
+  groundMap: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+export function createMapSurfaceTextures(
+  config: TrackMapConfig,
+  maxAnisotropy: number,
+): MapSurfaceTextures {
+  const aniso = Math.max(1, maxAnisotropy);
+
+  // Road texture with themed asphalt, curbs, and centerline
+  const roadCanvas = document.createElement('canvas');
+  roadCanvas.width = 512;
+  roadCanvas.height = 512;
+  const rctx = roadCanvas.getContext('2d')!;
+  rctx.fillStyle = config.roadHex;
+  rctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 5500; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const v = 22 + Math.floor(Math.random() * 28);
+    rctx.fillStyle =
+      config.propTheme === 'glacier'
+        ? `rgba(${v + 28}, ${v + 48}, ${v + 74}, 0.35)`
+        : config.propTheme === 'city'
+          ? `rgba(${v + 12}, ${v + 16}, ${v + 38}, 0.35)`
+          : `rgba(${v + 12}, ${v + 6}, ${v + 6}, 0.32)`;
+    rctx.fillRect(x, y, 2, 2);
+  }
+
+  rctx.fillStyle = 'rgba(8, 10, 16, 0.25)';
+  rctx.fillRect(110, 0, 65, 512);
+  rctx.fillRect(337, 0, 65, 512);
+
+  for (let y = 0; y < 512; y += 64) {
+    rctx.fillStyle = (y / 64) % 2 === 0 ? config.curbColorA : '#101622';
+    rctx.fillRect(0, y, 18, 64);
+    rctx.fillStyle = (y / 64) % 2 === 0 ? config.curbColorB : '#101622';
+    rctx.fillRect(494, y, 18, 64);
+  }
+
+  rctx.fillStyle = 'rgba(255,255,255,0.42)';
+  rctx.fillRect(26, 0, 4, 512);
+  rctx.fillRect(482, 0, 4, 512);
+
+  rctx.fillStyle = config.centerLineColor;
+  for (let y = 20; y < 512; y += 128) {
+    rctx.fillRect(252, y, 8, 64);
+  }
+
+  const roadMap = new THREE.CanvasTexture(roadCanvas);
+  roadMap.colorSpace = THREE.SRGBColorSpace;
+  roadMap.wrapS = THREE.ClampToEdgeWrapping;
+  roadMap.wrapT = THREE.RepeatWrapping;
+  roadMap.anisotropy = aniso;
+
+  // Ground terrain texture tailored to the biome
+  const groundCanvas = document.createElement('canvas');
+  groundCanvas.width = 512;
+  groundCanvas.height = 512;
+  const gctx = groundCanvas.getContext('2d')!;
+  gctx.fillStyle = config.groundBaseHex;
+  gctx.fillRect(0, 0, 512, 512);
+
+  if (config.propTheme === 'city') {
+    gctx.strokeStyle = 'rgba(139, 92, 246, 0.24)';
+    gctx.lineWidth = 2;
+    for (let k = 0; k <= 512; k += 64) {
+      gctx.beginPath();
+      gctx.moveTo(k, 0);
+      gctx.lineTo(k, 512);
+      gctx.stroke();
+      gctx.beginPath();
+      gctx.moveTo(0, k);
+      gctx.lineTo(512, k);
+      gctx.stroke();
+    }
+    gctx.strokeStyle = 'rgba(0, 240, 255, 0.16)';
+    gctx.lineWidth = 1;
+    for (let k = 32; k < 512; k += 64) {
+      gctx.beginPath();
+      gctx.moveTo(k, 0);
+      gctx.lineTo(k, 512);
+      gctx.stroke();
+    }
+  } else if (config.propTheme === 'volcano') {
+    for (let i = 0; i < 3600; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const w = 3 + Math.random() * 14;
+      gctx.fillStyle = Math.random() > 0.78 ? config.groundAccentHex : config.groundShadowHex;
+      gctx.fillRect(x, y, w, 2);
+    }
+    gctx.strokeStyle = 'rgba(249, 115, 22, 0.42)';
+    gctx.lineWidth = 2.5;
+    for (let v = 0; v < 14; v++) {
+      let px = Math.random() * 512;
+      let py = Math.random() * 512;
+      gctx.beginPath();
+      gctx.moveTo(px, py);
+      for (let s = 0; s < 5; s++) {
+        px += (Math.random() - 0.5) * 90;
+        py += (Math.random() - 0.5) * 90;
+        gctx.lineTo(px, py);
+      }
+      gctx.stroke();
+    }
+  } else {
+    for (let i = 0; i < 4200; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const w = 4 + Math.random() * 14;
+      const tone = Math.random();
+      gctx.fillStyle = tone > 0.58 ? config.groundAccentHex : config.groundShadowHex;
+      gctx.fillRect(x, y, w, 2);
+    }
+  }
+
+  const groundMap = new THREE.CanvasTexture(groundCanvas);
+  groundMap.colorSpace = THREE.SRGBColorSpace;
+  groundMap.wrapS = THREE.RepeatWrapping;
+  groundMap.wrapT = THREE.RepeatWrapping;
+  groundMap.repeat.set(36, 36);
+  groundMap.anisotropy = aniso;
+
+  return {
+    roadMap,
+    groundMap,
+    dispose: () => {
+      roadMap.dispose();
+      groundMap.dispose();
+    },
+  };
 }
 
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextureSet {

@@ -77,6 +77,7 @@ const SCREEN_LABEL: Record<OnlineScreenState, string> = {
   title: 'Title Screen',
   garage: 'Garage',
   playing: 'In Race',
+  track_wait: 'Waiting on Track',
   paused: 'Paused',
   podium: 'Podium',
 };
@@ -86,6 +87,7 @@ const SCREEN_COLOR: Record<OnlineScreenState, string> = {
   title: 'text-sky-300',
   garage: 'text-amber-300',
   playing: 'text-emerald-300',
+  track_wait: 'text-cyan-300',
   paused: 'text-orange-300',
   podium: 'text-purple-300',
 };

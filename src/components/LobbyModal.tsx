@@ -21,8 +21,20 @@ import {
   ArrowRight,
   Search,
   Server,
+  MapPin,
+  Clock,
+  Lock,
+  Car,
 } from 'lucide-react';
-import type { ChatMessage, LobbyRoomState, OnlineScreenState, PublicOnlinePlayer } from '../shared/types';
+import type {
+  ArenaStatePayload,
+  ChatMessage,
+  LobbyRoomState,
+  OnlineScreenState,
+  PublicOnlinePlayer,
+  TrackMapId,
+} from '../shared/types';
+import { TRACK_MAPS, getTrackMapConfig } from '../game/maps';
 import { RoomChatInline } from './ChatPanel';
 
 const ONLINE_SCREEN_TEXT: Record<OnlineScreenState, string> = {
@@ -30,6 +42,7 @@ const ONLINE_SCREEN_TEXT: Record<OnlineScreenState, string> = {
   title: 'Title Menu',
   garage: 'In Garage',
   playing: 'Racing',
+  track_wait: 'Waiting on Track',
   paused: 'Paused',
   podium: 'Podium',
 };
@@ -41,6 +54,12 @@ interface LobbyModalProps {
   isCustomServerUrl?: boolean;
   connectionError?: string | null;
   roomState: LobbyRoomState | null;
+  arenaState?: ArenaStatePayload | null;
+  arenaCountdownSec?: number;
+  selectedMapId: TrackMapId;
+  onSelectMap: (mapId: TrackMapId) => void;
+  onJoinNextRace?: () => void;
+  onLeaveNextRace?: () => void;
   localSocketId: string | null;
   playerName: string;
   isAdmin?: boolean;
@@ -52,6 +71,7 @@ interface LobbyModalProps {
   onRefreshOnline?: () => void;
   onStartMultiplayerRace: () => void;
   onStartSoloBotRace: () => void;
+  onEnterTrackWait?: () => void;
   onStartSpectateSolo?: () => void;
   onAdminStartSpectate?: () => void;
   onAdminSpectateLive?: () => void;
@@ -69,6 +89,12 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   isCustomServerUrl = false,
   connectionError = null,
   roomState,
+  arenaState = null,
+  arenaCountdownSec = 0,
+  selectedMapId,
+  onSelectMap,
+  onJoinNextRace,
+  onLeaveNextRace,
   localSocketId,
   playerName,
   isAdmin = false,
@@ -80,6 +106,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   onRefreshOnline,
   onStartMultiplayerRace,
   onStartSoloBotRace,
+  onEnterTrackWait,
   onStartSpectateSolo,
   onAdminStartSpectate,
   onAdminSpectateLive,
@@ -189,7 +216,20 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
 
   const isHost = !roomState || roomState.hostId === localSocketId || roomState.players.length <= 1;
   const canLaunchRace = isHost || isAdmin;
-  const roomIsRacing = roomState?.status === 'racing';
+  const arenaPhase = connected && arenaState ? arenaState.phase : 'idle';
+  const arenaIsRacing = arenaPhase === 'racing';
+  const arenaIsJoining = arenaPhase === 'joining';
+  const roomIsRacing = roomState?.status === 'racing' || arenaIsRacing;
+  const effectiveMapId = connected && arenaState ? arenaState.mapId : selectedMapId;
+  const activeMapConfig = getTrackMapConfig(effectiveMapId);
+  const totalMapVotes = connected && arenaState ? arenaState.totalMapVotes : 0;
+  const myVotedMapId =
+    connected && localSocketId && arenaState ? (arenaState.playerMapVotes[localSocketId] ?? null) : null;
+  const noVotesYet = connected && arenaPhase === 'idle' && totalMapVotes === 0;
+  const inNextQueue = Boolean(
+    localSocketId && arenaState?.nextRaceRoster.some((p) => p.socketId === localSocketId),
+  );
+  const nextRosterFull = Boolean(arenaState && arenaState.nextRaceRoster.length >= 4 && !inNextQueue);
   const humanCount = roomState?.players.length ?? 0;
   const botFillCount = Math.max(0, 4 - humanCount);
 
@@ -246,6 +286,161 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
             >
               <X className="w-4 h-4" />
             </button>
+          </div>
+        </div>
+
+        {/* Global Single-Race Lock & 45s Post-Race Join Window */}
+        {connected && arenaIsRacing && (
+          <div className="rounded-lg border border-amber-400/40 bg-amber-500/[0.08] p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="flex items-center gap-1.5 font-bold text-amber-200">
+                <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                Race In Progress ({arenaState?.activeRoomId ?? 'LIVE'})
+              </span>
+              <span className="font-mono text-[10px] text-amber-200/90">
+                {getTrackMapConfig(arenaState?.mapId).shortName}
+              </span>
+            </div>
+            <p className="text-[11px] text-amber-100/85 leading-relaxed">
+              Only 1 race can run at a time. Wait for this race to finish — once it ends, everyone has 45 seconds to join the next race.
+            </p>
+          </div>
+        )}
+
+        {connected && arenaIsJoining && arenaState && (
+          <div className="rounded-lg border border-sky-400/45 bg-sky-500/[0.09] p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-bold text-sky-100">
+                <Clock className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                Next Race Join Window Open
+              </span>
+              <span className="font-mono text-sm font-extrabold text-amber-300 tabular-nums">
+                {arenaCountdownSec}s
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.max(0, (arenaCountdownSec / 45) * 100))}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+              <span>
+                {arenaState.nextRaceRoster.length}/4 joined ·{' '}
+                {totalMapVotes > 0
+                  ? `Leading: ${getTrackMapConfig(arenaState.mapId).shortName} (${totalMapVotes} ${totalMapVotes === 1 ? 'vote' : 'votes'})`
+                  : 'Vote below for next map'}
+              </span>
+              {inNextQueue ? (
+                <button
+                  type="button"
+                  onClick={onLeaveNextRace}
+                  className="rounded bg-white/10 hover:bg-white/18 border border-white/15 px-2.5 py-1 text-[11px] font-semibold text-slate-200 cursor-pointer transition-colors"
+                >
+                  Leave Queue
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={nextRosterFull}
+                  onClick={onJoinNextRace}
+                  className="rounded bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-slate-950 px-3 py-1 text-[11px] font-extrabold cursor-pointer transition-colors"
+                >
+                  {nextRosterFull ? 'Grid Full (4/4)' : `Join Next Race (${arenaCountdownSec}s)`}
+                </button>
+              )}
+            </div>
+            {arenaState.nextRaceRoster.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {arenaState.nextRaceRoster.map((p) => (
+                  <span
+                    key={p.socketId}
+                    className="inline-flex items-center gap-1.5 rounded bg-white/[0.06] border border-white/12 px-2 py-0.5 text-[10px] font-medium text-white"
+                  >
+                    <span className="w-2 h-2 rounded-xs" style={{ backgroundColor: p.paintColor }} />
+                    {p.playerName}
+                    {p.socketId === localSocketId ? ' (You)' : ''}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Circuit / Map Voting (4 Maps) */}
+        <div className="border-t border-white/10 pt-3.5 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="flex items-center gap-1.5 font-semibold text-slate-200">
+              <MapPin className="w-3.5 h-3.5 text-[#ff3b1f]" />
+              {connected ? 'Vote Circuit' : 'Select Circuit'}
+            </span>
+            <span className="text-[11px] text-slate-400">
+              {arenaIsRacing
+                ? `Locked · ${activeMapConfig.shortName}`
+                : connected
+                  ? totalMapVotes === 0
+                    ? 'Vote required to launch'
+                    : `Leading: ${activeMapConfig.shortName} (${totalMapVotes} ${totalMapVotes === 1 ? 'vote' : 'votes'})`
+                  : activeMapConfig.name}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {TRACK_MAPS.map((map) => {
+              const voteCount = connected && arenaState ? (arenaState.mapVotes[map.id] ?? 0) : 0;
+              const votePct = totalMapVotes > 0 ? Math.round((voteCount / totalMapVotes) * 100) : 0;
+              const isMyVote = connected ? myVotedMapId === map.id : false;
+              const isLeading = connected ? totalMapVotes > 0 && effectiveMapId === map.id : effectiveMapId === map.id;
+              return (
+                <button
+                  key={map.id}
+                  type="button"
+                  disabled={arenaIsRacing}
+                  onClick={() => onSelectMap(map.id)}
+                  className={`rounded-md border px-3 py-2 text-left transition-colors ${
+                    arenaIsRacing ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'
+                  } ${
+                    isMyVote
+                      ? 'bg-sky-500/[0.12] border-sky-400/70 text-white'
+                      : isLeading
+                        ? 'bg-white/[0.09] border-white/45 text-white'
+                        : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/10 text-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold truncate">
+                      <span
+                        className="w-2 h-2 rounded-xs shrink-0"
+                        style={{ backgroundColor: map.accentHex }}
+                      />
+                      <span className="truncate">{map.shortName}</span>
+                    </span>
+                    {connected ? (
+                      <span className="font-mono text-[10px] font-bold text-slate-200 tabular-nums shrink-0">
+                        {voteCount} {voteCount === 1 ? 'vote' : 'votes'}
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[10px] text-slate-400 shrink-0">{map.lengthLabel}</span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-1.5 text-[10px] text-slate-400 mt-0.5">
+                    <span className="truncate">{map.difficulty}</span>
+                    {connected && (isMyVote || isLeading) && (
+                      <span className={`font-semibold shrink-0 ${isMyVote ? 'text-sky-300' : 'text-amber-300'}`}>
+                        {isMyVote && isLeading ? 'Voted · Lead' : isMyVote ? 'Your Vote' : 'Leading'}
+                      </span>
+                    )}
+                  </div>
+                  {connected && (
+                    <div className="mt-1.5 h-1 w-full rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full transition-all duration-200"
+                        style={{ width: `${votePct}%`, backgroundColor: map.accentHex }}
+                      />
+                    </div>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -699,19 +894,57 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
 
         <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
           {connected ? (
-            <button
-              type="button"
-              disabled={!canLaunchRace}
-              onClick={onStartMultiplayerRace}
-              className={`flex-1 rounded-md py-3 text-xs font-semibold flex items-center justify-center gap-2 transition-colors ${
-                canLaunchRace
-                  ? 'bg-[#ff3b1f] hover:bg-[#ff5138] text-white cursor-pointer'
-                  : 'bg-white/6 text-slate-400 cursor-not-allowed'
-              }`}
-            >
-              <Play className="w-4 h-4 fill-current" />
-              {isHost ? 'Launch Race' : isAdmin ? 'Force Launch Race' : 'Waiting for Host...'}
-            </button>
+            arenaIsRacing ? (
+              <div className="flex-1 rounded-md py-2.5 px-3 text-xs font-semibold flex items-center justify-center gap-2 bg-white/6 border border-amber-400/25 text-amber-200/85">
+                <Lock className="w-4 h-4 text-amber-300 shrink-0" />
+                <span>Race In Progress — Wait for 45s Join Window</span>
+              </div>
+            ) : arenaIsJoining ? (
+              inNextQueue ? (
+                <button
+                  type="button"
+                  onClick={onLeaveNextRace}
+                  className="flex-1 rounded-md py-3 text-xs font-semibold flex items-center justify-center gap-2 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 cursor-pointer transition-colors"
+                >
+                  <Clock className="w-4 h-4 text-emerald-300" />
+                  Joined Next Race — Starting in {arenaCountdownSec}s (Click to Leave)
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={nextRosterFull}
+                  onClick={onJoinNextRace}
+                  className="flex-1 rounded-md py-3 text-xs font-bold flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 disabled:bg-white/6 disabled:text-slate-400 text-slate-950 cursor-pointer transition-colors"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  {nextRosterFull
+                    ? 'Next Race Grid Full (4/4)'
+                    : `Join Next Race (${arenaCountdownSec}s left)`}
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                disabled={!canLaunchRace || noVotesYet}
+                onClick={onStartMultiplayerRace}
+                className={`flex-1 rounded-md py-3 text-xs font-semibold flex items-center justify-center gap-2 transition-colors ${
+                  canLaunchRace && !noVotesYet
+                    ? 'bg-[#ff3b1f] hover:bg-[#ff5138] text-white cursor-pointer'
+                    : 'bg-white/6 text-slate-400 cursor-not-allowed'
+                }`}
+              >
+                <Play className="w-4 h-4 fill-current" />
+                {noVotesYet
+                  ? canLaunchRace
+                    ? 'Vote for a Map First'
+                    : 'Waiting for Map Vote...'
+                  : isHost
+                    ? `Launch Race · ${activeMapConfig.shortName}`
+                    : isAdmin
+                      ? `Force Launch · ${activeMapConfig.shortName}`
+                      : 'Waiting for Host...'}
+              </button>
+            )
           ) : (
             <button
               type="button"
@@ -719,7 +952,17 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
               className="flex-1 rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] text-white py-3 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <Play className="w-4 h-4 fill-current" />
-              Start Solo Race
+              Start Solo Race · {activeMapConfig.shortName}
+            </button>
+          )}
+          {onEnterTrackWait && (
+            <button
+              type="button"
+              onClick={onEnterTrackWait}
+              className="rounded-md bg-sky-500/18 hover:bg-sky-500/30 border border-sky-400/50 text-sky-100 px-4 py-3 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <Car className="w-4 h-4 text-sky-300" />
+              {connected ? 'Wait in Track' : 'Free Drive'}
             </button>
           )}
         </div>

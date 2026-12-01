@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import type { CarModelId, UpgradeLevels } from '../shared/types';
-import { buildCarRig, type CarRig } from './carMesh';
+import { buildCarRig, preloadPublicCarModels, type CarRig } from './carMesh';
 import { createConfiguredRenderer, scheduleSoftwareFrame } from './glUtils';
 
 export class GarageTurntableEngine {
@@ -37,6 +37,7 @@ export class GarageTurntableEngine {
     onContextLost?: () => void,
   ) {
     this.container = container;
+    preloadPublicCarModels();
     const glSetup = createConfiguredRenderer(container, onContextLost);
     this.renderer = glSetup.renderer;
     this.isSoftwareGl = glSetup.isSoftwareGl;
@@ -191,6 +192,7 @@ export class GarageTurntableEngine {
       upgrades,
       isSoftwareGl: this.isSoftwareGl,
       contactShadowMap: this.contactShadowMap,
+      onModelLoaded: () => this.requestRender(),
     });
     this.carRig.root.position.set(0, 0, 0);
     this.scene.add(this.carRig.root);

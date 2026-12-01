@@ -5,7 +5,9 @@ import type {
   ReplayKeyframe,
   ReplayRacerMeta,
   ReplayRacerSample,
+  TrackMapId,
 } from '../shared/types';
+import { VALID_TRACK_MAP_IDS } from './maps';
 
 const VALID_CAR_MODELS = new Set<CarModelId>([
   'viper',
@@ -169,6 +171,10 @@ export function parseReplayJson(rawText: string): RaceReplayData {
 
   return {
     version: 1,
+    mapId:
+      typeof obj.mapId === 'string' && VALID_TRACK_MAP_IDS.has(obj.mapId)
+        ? (obj.mapId as TrackMapId)
+        : 'canyon',
     trackName:
       typeof obj.trackName === 'string' && obj.trackName.trim()
         ? obj.trackName.trim().slice(0, 40)

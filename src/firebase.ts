@@ -1,9 +1,27 @@
 import { initializeApp } from 'firebase/app';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
+const DEFAULT_RECAPTCHA_ENTERPRISE_SITE_KEY = '6LdNjTouAAAAAMO3Drv-K1WJzvDEWOAOPW_mizvH';
+const appCheckSiteKey = (
+  import.meta.env.VITE_FIREBASE_APP_CHECK_SITE_KEY ||
+  firebaseConfig.recaptchaSiteKey ||
+  DEFAULT_RECAPTCHA_ENTERPRISE_SITE_KEY
+).trim();
+if (typeof window !== 'undefined' && appCheckSiteKey) {
+  try {
+    initializeAppCheck(app, {
+      provider: new ReCaptchaEnterpriseProvider(appCheckSiteKey),
+      isTokenAutoRefreshEnabled: true,
+    });
+  } catch (err) {
+    console.warn('Firebase App Check initialization skipped:', err);
+  }
+}
+
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 auth.useDeviceLanguage();

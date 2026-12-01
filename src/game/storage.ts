@@ -1,10 +1,15 @@
-import type { CarModelId, PlayerProfile, UpgradeKey } from '../shared/types';
+import type { CarModelId, PlayerProfile, TrackMapId, UpgradeKey } from '../shared/types';
 import { CAR_MODELS, getUpgradeCost } from './catalog';
+import { DEFAULT_TRACK_MAP_ID, VALID_TRACK_MAP_IDS } from './maps';
 import { ensureTodayMissions } from './missions';
+import { syncLoginStreak } from './streak';
 
 const STORAGE_KEY = 'apex_overdrive_profile_v1';
 const CASE_PAINTS_KEY = 'apex_overdrive_case_paints_v1';
 const WELCOME_SEEN_KEY = 'apex_overdrive_welcome_v1';
+const STREAK_NOTICE_KEY = 'apex_overdrive_streak_notice_v1';
+const DAILY_CLAIM_KEY = 'apex_overdrive_daily_claim_v1';
+const SELECTED_MAP_KEY = 'apex_overdrive_selected_map_v1';
 let activeStorageScope = 'guest';
 
 function normalizeScope(scope: string): string {
@@ -28,6 +33,14 @@ function getWelcomeSeenStorageKey(): string {
   return activeStorageScope === 'guest' ? WELCOME_SEEN_KEY : `${WELCOME_SEEN_KEY}_${activeStorageScope}`;
 }
 
+function getStreakNoticeStorageKey(): string {
+  return activeStorageScope === 'guest' ? STREAK_NOTICE_KEY : `${STREAK_NOTICE_KEY}_${activeStorageScope}`;
+}
+
+function getDailyClaimStorageKey(): string {
+  return activeStorageScope === 'guest' ? DAILY_CLAIM_KEY : `${DAILY_CLAIM_KEY}_${activeStorageScope}`;
+}
+
 export function hasSeenWelcomeGuide(): boolean {
   try {
     return window.localStorage.getItem(getWelcomeSeenStorageKey()) === '1';
@@ -44,11 +57,65 @@ export function markWelcomeGuideSeen(): void {
   }
 }
 
+export function hasAnnouncedStreakForDate(dateKey: string): boolean {
+  try {
+    return window.localStorage.getItem(getStreakNoticeStorageKey()) === dateKey;
+  } catch {
+    return false;
+  }
+}
+
+export function markStreakAnnouncedForDate(dateKey: string): void {
+  try {
+    window.localStorage.setItem(getStreakNoticeStorageKey(), dateKey);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function hasClaimedDailyLoginReward(dateKey: string): boolean {
+  try {
+    return window.localStorage.getItem(getDailyClaimStorageKey()) === dateKey;
+  } catch {
+    return false;
+  }
+}
+
+export function markDailyLoginRewardClaimed(dateKey: string): void {
+  try {
+    window.localStorage.setItem(getDailyClaimStorageKey(), dateKey);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadSelectedMapId(): TrackMapId {
+  try {
+    const raw = window.localStorage.getItem(SELECTED_MAP_KEY);
+    if (raw && VALID_TRACK_MAP_IDS.has(raw)) {
+      return raw as TrackMapId;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_TRACK_MAP_ID;
+}
+
+export function saveSelectedMapId(mapId: TrackMapId): void {
+  try {
+    window.localStorage.setItem(SELECTED_MAP_KEY, mapId);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function clearStoredProfile(): void {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
     window.localStorage.removeItem(CASE_PAINTS_KEY);
     window.localStorage.removeItem(WELCOME_SEEN_KEY);
+    window.localStorage.removeItem(STREAK_NOTICE_KEY);
+    window.localStorage.removeItem(DAILY_CLAIM_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -80,6 +147,7 @@ export function createFreshDefaultProfile(playerName = 'APEX-01'): PlayerProfile
     unlockedCars: [...DEFAULT_PROFILE.unlockedCars],
     upgrades: { ...DEFAULT_PROFILE.upgrades },
     dailyMissions: ensureTodayMissions(),
+    loginStreak: syncLoginStreak().streak,
   };
 }
 
@@ -104,12 +172,15 @@ export function loadProfile(): PlayerProfile {
   try {
     const raw = window.localStorage.getItem(getProfileStorageKey());
     if (!raw) {
-      return {
+      const fresh: PlayerProfile = {
         ...DEFAULT_PROFILE,
         unlockedCars: [...DEFAULT_PROFILE.unlockedCars],
         upgrades: { ...DEFAULT_PROFILE.upgrades },
         dailyMissions: ensureTodayMissions(),
+        loginStreak: syncLoginStreak().streak,
       };
+      saveProfile(fresh);
+      return fresh;
     }
     const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
     const parsedUnlocked = Array.isArray(parsed.unlockedCars)
@@ -123,7 +194,8 @@ export function loadProfile(): PlayerProfile {
       typeof parsed.playerName === 'string' && parsed.playerName.trim()
         ? parsed.playerName.slice(0, 14)
         : DEFAULT_PROFILE.playerName;
-    return {
+    const syncedStreak = syncLoginStreak(parsed.loginStreak);
+    const result: PlayerProfile = {
       playerName,
       nameChosen: Boolean(parsed.nameChosen),
       coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? Math.floor(parsed.coins) : DEFAULT_PROFILE.coins,
@@ -142,13 +214,19 @@ export function loadProfile(): PlayerProfile {
       bestLapMs: typeof parsed.bestLapMs === 'number' ? parsed.bestLapMs : null,
       infiniteCoins: isKingAdmin(playerName) ? Boolean(parsed.infiniteCoins) : false,
       dailyMissions: ensureTodayMissions(parsed.dailyMissions),
+      loginStreak: syncedStreak.streak,
     };
+    if (syncedStreak.changed) {
+      saveProfile(result);
+    }
+    return result;
   } catch {
     return {
       ...DEFAULT_PROFILE,
       unlockedCars: [...DEFAULT_PROFILE.unlockedCars],
       upgrades: { ...DEFAULT_PROFILE.upgrades },
       dailyMissions: ensureTodayMissions(),
+      loginStreak: syncLoginStreak().streak,
     };
   }
 }

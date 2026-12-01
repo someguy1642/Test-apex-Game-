@@ -65,6 +65,10 @@
           "type": "object",
           "description": "Current daily missions state keyed by YYYY-MM-DD."
         },
+        "loginStreak": {
+          "type": "object",
+          "description": "Daily login streak state ({ currentStreak, longestStreak, lastLoginDateKey, recentLoginDates }) driving race coin bonus multipliers and login calendar history."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -122,7 +126,7 @@
         },
         "bestLapMs": {
           "type": "number",
-          "description": "Fastest recorded lap time in milliseconds (> 0)."
+          "description": "Fastest recorded lap time in milliseconds (>= 4000 and <= 3600000)."
         },
         "wins": {
           "type": "integer",

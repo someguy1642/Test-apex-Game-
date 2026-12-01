@@ -24,12 +24,27 @@ import {
   ChevronLeft,
   ChevronRight,
   Video,
+  Clock,
+  Lock,
+  MapPin,
+  Users,
+  Home,
+  Play,
 } from 'lucide-react';
-import type { ChatMessage, HudSnapshot, PowerUpType, TrollActionType } from '../shared/types';
+import type {
+  ArenaStatePayload,
+  ChatMessage,
+  HudSnapshot,
+  PowerUpType,
+  TrackMapId,
+  TrollActionType,
+} from '../shared/types';
 import { RecentChatFeed, RoomChatDrawer } from './ChatPanel';
 import { TrollMenu } from './TrollMenu';
 import { NitroSpeedOverlay } from './NitroSpeedOverlay';
 import { TrackOverviewMap } from './TrackOverviewMap';
+import { TRACK_MAPS, getTrackMapConfig } from '../game/maps';
+import { formatStreakMultiplier } from '../game/streak';
 
 export type TouchActionKey = 'drift' | 'item' | 'jetClimb' | 'jetDive';
 
@@ -76,6 +91,16 @@ interface RaceHudProps {
   onAdminResetRoom?: () => void;
   onAdminBoost?: () => void;
   onOpenAdminPanel?: () => void;
+  arenaState?: ArenaStatePayload | null;
+  arenaCountdownSec?: number;
+  localSocketId?: string | null;
+  canLaunchRace?: boolean;
+  onJoinNextRace?: () => void;
+  onLeaveNextRace?: () => void;
+  onVoteMap?: (mapId: TrackMapId) => void;
+  onStartMultiplayerRace?: () => void;
+  onOpenLobbyFromTrack?: () => void;
+  onExitTrackWait?: () => void;
 }
 
 function formatTimeMs(ms: number | null): string {
@@ -118,6 +143,9 @@ const JOYSTICK_MAX_RADIUS = 40;
 const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ disabled, onChange }) => {
   const baseRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   const [knob, setKnob] = useState<{ x: number; y: number; active: boolean; reversing: boolean }>({
     x: 0,
     y: 0,
@@ -125,20 +153,13 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ disabled, onChange })
     reversing: false,
   });
 
-  const resetStick = () => {
+  const resetStick = React.useCallback(() => {
     pointerIdRef.current = null;
     setKnob({ x: 0, y: 0, active: false, reversing: false });
-    onChange(0, 0, false);
-  };
+    onChangeRef.current(0, 0, false);
+  }, []);
 
-  useEffect(() => {
-    if (disabled) {
-      resetStick();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disabled]);
-
-  const updateFromClientPoint = (clientX: number, clientY: number) => {
+  const updateFromClientPoint = React.useCallback((clientX: number, clientY: number) => {
     const el = baseRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
@@ -161,22 +182,55 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ disabled, onChange })
     let throttle = 0;
     let reversing = false;
 
-    if (mag >= 0.1) {
-      if (Math.abs(nx) >= 0.09) {
-        const linear = (Math.abs(nx) - 0.09) / 0.91;
-        steer = -Math.sign(nx) * Math.pow(linear, 1.38);
+    if (mag >= 0.06) {
+      if (Math.abs(nx) >= 0.06) {
+        const linear = (Math.abs(nx) - 0.06) / 0.94;
+        steer = -Math.sign(nx) * Math.pow(linear, 1.15);
       }
-      if (ny <= 0.24) {
-        throttle = Math.min(1, mag * 1.15);
+      if (ny <= 0.30) {
+        throttle = Math.min(1, Math.max(0.28, mag * 1.35));
       } else {
-        throttle = -Math.min(1, (ny - 0.24) / 0.76);
+        throttle = -Math.min(1, (ny - 0.30) / 0.70);
         reversing = true;
       }
     }
 
     setKnob({ x: dx, y: dy, active: true, reversing });
-    onChange(steer, throttle, true);
-  };
+    onChangeRef.current(steer, throttle, true);
+  }, []);
+
+  useEffect(() => {
+    if (disabled) {
+      resetStick();
+    }
+  }, [disabled, resetStick]);
+
+  useEffect(() => {
+    const onWinMove = (e: PointerEvent) => {
+      if (pointerIdRef.current === null || pointerIdRef.current !== e.pointerId) return;
+      updateFromClientPoint(e.clientX, e.clientY);
+    };
+    const onWinEnd = (e: PointerEvent) => {
+      if (pointerIdRef.current === null || pointerIdRef.current !== e.pointerId) return;
+      resetStick();
+    };
+    const onWinBlur = () => {
+      if (pointerIdRef.current !== null) {
+        resetStick();
+      }
+    };
+
+    window.addEventListener('pointermove', onWinMove);
+    window.addEventListener('pointerup', onWinEnd);
+    window.addEventListener('pointercancel', onWinEnd);
+    window.addEventListener('blur', onWinBlur);
+    return () => {
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinEnd);
+      window.removeEventListener('pointercancel', onWinEnd);
+      window.removeEventListener('blur', onWinBlur);
+    };
+  }, [resetStick, updateFromClientPoint]);
 
   return (
     <div
@@ -187,8 +241,9 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ disabled, onChange })
       aria-valuemax={1}
       aria-valuenow={Math.round((knob.x / JOYSTICK_MAX_RADIUS) * 100) / 100}
       onPointerDown={(e) => {
-        if (disabled || pointerIdRef.current !== null) return;
+        if (disabled) return;
         e.preventDefault();
+        // Always adopt a fresh touch/pointer instead of getting permanently stuck on a dropped pointerId
         pointerIdRef.current = e.pointerId;
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -212,8 +267,8 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ disabled, onChange })
         e.preventDefault();
         resetStick();
       }}
-      onLostPointerCapture={() => {
-        if (pointerIdRef.current !== null) {
+      onLostPointerCapture={(e) => {
+        if (pointerIdRef.current === e.pointerId) {
           resetStick();
         }
       }}
@@ -287,11 +342,22 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
   onAdminResetRoom,
   onAdminBoost,
   onOpenAdminPanel,
+  arenaState = null,
+  arenaCountdownSec = 0,
+  localSocketId = null,
+  canLaunchRace = false,
+  onJoinNextRace,
+  onLeaveNextRace,
+  onVoteMap,
+  onStartMultiplayerRace,
+  onOpenLobbyFromTrack,
+  onExitTrackWait,
 }) => {
   const [driftPressed, setDriftPressed] = useState(false);
   const [climbPressed, setClimbPressed] = useState(false);
   const [divePressed, setDivePressed] = useState(false);
   const [adminQuickOpen, setAdminQuickOpen] = useState(false);
+  const [trackWaitBarCollapsed, setTrackWaitBarCollapsed] = useState(false);
 
   useEffect(() => {
     if (isPaused || !joystickEnabled) {
@@ -400,259 +466,515 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
         </div>
       ))}
 
-      {/* Top-Left: Single Slim Telemetry Strip (adapts cleanly for Spectating or Military Base / Jet) */}
-      <div className="fixed top-4 left-4 flex items-center gap-3 rounded-lg bg-[#090b10]/74 border border-white/12 px-3.5 py-2">
-        {hud.isSpectating ? (
-          <>
-            <div className="flex items-center gap-1.5 font-display text-xs font-bold text-sky-300 whitespace-nowrap">
-              <Eye className="w-3.5 h-3.5" />
-              {hud.spectateTargetName ?? 'Spectating'}
-            </div>
-            <span className="h-4 w-px bg-white/12" aria-hidden="true" />
-            <div className="flex items-center gap-2 text-xs font-semibold tabular-nums text-slate-200">
-              <span>#{hud.position}/{hud.totalRacers}</span>
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <span>Lap {hud.lap}/{hud.totalLaps}</span>
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <span className="font-mono text-sky-300">{formatTimeMs(hud.raceTimeMs)}</span>
-            </div>
-          </>
-        ) : inMilitary ? (
-          <>
-            <div className="flex items-center gap-1.5 font-display text-xs font-bold text-sky-300 whitespace-nowrap">
-              <Plane className="w-3.5 h-3.5" />
-              {inJet ? 'F-22 Fighter Jet' : 'Fort Helios Base'}
-            </div>
-            <span className="h-4 w-px bg-white/12" aria-hidden="true" />
-            <div className="flex items-center gap-2.5 text-xs font-semibold tabular-nums text-slate-200">
-              {inJet ? (
-                <span className="font-mono">ALT {hud.altitudeM}m</span>
-              ) : (
-                <span className="text-amber-300">Rockets Armed</span>
-              )}
-              {hud.raceCoinsEarned > 0 && (
-                <>
+      {/* Unified Non-Overlapping Top HUD Stack */}
+      <div className="pointer-events-none fixed inset-x-3 sm:inset-x-4 top-3 sm:top-4 z-20 flex flex-col gap-2">
+        {/* Top Row: Telemetry Strip (Left) + Action Controls & Minimap (Right) */}
+        <div className="flex items-start justify-between gap-2">
+          {/* Top-Left: Slim Telemetry Strip */}
+          <div className="min-w-0 max-w-full flex flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-1 rounded-lg bg-[#090b10]/76 border border-white/12 px-2.5 sm:px-3.5 py-1.5 sm:py-2">
+            {hud.isSpectating ? (
+              <>
+                <div className="flex items-center gap-1.5 font-display text-xs font-bold text-sky-300 whitespace-nowrap">
+                  <Eye className="w-3.5 h-3.5" />
+                  <span className="truncate max-w-[110px] sm:max-w-[160px]">{hud.spectateTargetName ?? 'Spectating'}</span>
+                </div>
+                <span className="h-4 w-px bg-white/12" aria-hidden="true" />
+                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold tabular-nums text-slate-200">
+                  <span>#{hud.position}/{hud.totalRacers}</span>
                   <span className="text-slate-600" aria-hidden="true">·</span>
-                  <span className="font-display text-amber-300">+{hud.raceCoinsEarned} CR</span>
-                </>
+                  <span>Lap {hud.lap}/{hud.totalLaps}</span>
+                  <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+                  <span className="font-mono text-sky-300 hidden sm:inline">{formatTimeMs(hud.raceTimeMs)}</span>
+                </div>
+              </>
+            ) : inMilitary ? (
+              <>
+                <div className="flex items-center gap-1.5 font-display text-[11px] sm:text-xs font-bold text-sky-300 whitespace-nowrap">
+                  <Plane className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden md:inline">{inJet ? 'F-22 Fighter Jet' : 'Fort Helios Base'}</span>
+                  <span className="md:hidden">{inJet ? 'F-22 Jet' : 'Fort Helios'}</span>
+                </div>
+                <span className="h-3.5 w-px bg-white/12" aria-hidden="true" />
+                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold tabular-nums text-slate-200">
+                  {inJet ? (
+                    <span className="font-mono">ALT {hud.altitudeM}m</span>
+                  ) : (
+                    <span className="text-amber-300 whitespace-nowrap">
+                      <span className="hidden sm:inline">Rockets </span>Armed
+                    </span>
+                  )}
+                  {hud.raceCoinsEarned > 0 && (
+                    <>
+                      <span className="text-slate-600" aria-hidden="true">·</span>
+                      <span className="font-display text-amber-300 whitespace-nowrap">+{hud.raceCoinsEarned} CR</span>
+                    </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onReturnToTrack();
+                  }}
+                  title="Return to Race Track (R)"
+                  className="pointer-events-auto rounded bg-white/12 hover:bg-white/22 px-2 py-0.5 text-[11px] font-medium text-white flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Track
+                </button>
+              </>
+            ) : hud.isTrackWait ? (
+              <>
+                <div className="flex items-center gap-1.5 font-display text-[11px] sm:text-xs font-bold text-sky-300 whitespace-nowrap">
+                  <Car className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Track Warmup</span>
+                  <span className="sm:hidden">Warmup</span>
+                </div>
+                <span className="h-3.5 w-px bg-white/12" aria-hidden="true" />
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-slate-200">
+                  {socketConnected && arenaState?.phase === 'racing' ? (
+                    <span className="flex items-center gap-1 text-amber-200 whitespace-nowrap">
+                      <Lock className="w-3 h-3 text-amber-300" />
+                      Race Live
+                    </span>
+                  ) : socketConnected && arenaState?.phase === 'joining' ? (
+                    <span className="flex items-center gap-1 text-emerald-300 tabular-nums whitespace-nowrap">
+                      <Clock className="w-3 h-3" />
+                      Join: {arenaCountdownSec}s
+                    </span>
+                  ) : (
+                    <span className="text-slate-300 whitespace-nowrap">Free Drive</span>
+                  )}
+                  {onOpenLobbyFromTrack && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onOpenLobbyFromTrack();
+                      }}
+                      className="pointer-events-auto rounded bg-white/10 hover:bg-white/20 px-2 py-0.5 text-[11px] font-semibold text-white flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Users className="w-3 h-3 text-sky-300" />
+                      Lobby
+                    </button>
+                  )}
+                  {onExitTrackWait && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onExitTrackWait();
+                      }}
+                      className="pointer-events-auto rounded bg-white/8 hover:bg-white/18 px-2 py-0.5 text-[11px] font-medium text-slate-200 flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Home className="w-3 h-3" />
+                      Exit
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-baseline gap-0.5 leading-none">
+                  <span className="font-display text-xl sm:text-2xl font-extrabold italic text-white tabular-nums">{hud.position}</span>
+                  <span className="font-display text-[10px] font-bold text-[#ff3b1f]">{ordinalSuffix(hud.position)}</span>
+                  <span className="font-mono text-[10px] text-slate-400 ml-0.5 tabular-nums">/{hud.totalRacers}</span>
+                </div>
+
+                <span className="h-5 w-px bg-white/12" aria-hidden="true" />
+
+                <div className="flex items-center gap-2 sm:gap-2.5 text-[11px] sm:text-xs font-semibold tabular-nums">
+                  <span className="text-slate-300 whitespace-nowrap">
+                    Lap <span className="font-display text-white">{hud.lap}/{hud.totalLaps}</span>
+                  </span>
+                  <span className="text-slate-600" aria-hidden="true">·</span>
+                  <span className="text-sky-300 font-mono">{formatTimeMs(hud.currentLapMs)}</span>
+                  {hud.raceCoinsEarned > 0 && (
+                    <>
+                      <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+                      <span className="font-display text-amber-300 whitespace-nowrap">
+                        +{hud.raceCoinsEarned}
+                        {(hud.streakMultiplier ?? 1) > 1 && (
+                          <span className="ml-1 text-[10px] font-mono text-emerald-300 hidden sm:inline">
+                            {formatStreakMultiplier(hud.streakMultiplier ?? 1)}
+                          </span>
+                        )}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Top-Right: Compact Controls + Slim Radar */}
+          <div className="shrink-0 flex items-start gap-1.5 sm:gap-2">
+            <div className="pointer-events-auto flex flex-wrap justify-end items-center gap-1 sm:gap-1.5 max-w-[144px] sm:max-w-none">
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setAdminQuickOpen((v) => {
+                      const next = !v;
+                      if (next) {
+                        onCloseTroll();
+                        onCloseTrackMap();
+                      }
+                      return next;
+                    });
+                  }}
+                  title="Admin Race Controls"
+                  className={`w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border flex items-center justify-center transition-colors cursor-pointer ${
+                    adminQuickOpen
+                      ? 'border-amber-400 text-amber-300 bg-amber-500/20'
+                      : 'border-amber-400/45 text-amber-300 hover:border-amber-300 hover:bg-amber-500/15'
+                  }`}
+                >
+                  <Crown className="w-4 h-4" />
+                </button>
               )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setAdminQuickOpen(false);
+                  onToggleTrackMap();
+                }}
+                title="Track Overview Map (M)"
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border flex items-center justify-center transition-colors cursor-pointer ${
+                  trackMapOpen
+                    ? 'border-sky-400/55 text-sky-300'
+                    : 'border-white/12 text-slate-200 hover:border-white/30 hover:text-white'
+                }`}
+              >
+                <MapIcon className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleJoystick();
+                }}
+                title={joystickEnabled ? 'Hide Joystick' : 'Show Joystick'}
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border flex items-center justify-center transition-colors cursor-pointer ${
+                  joystickEnabled
+                    ? 'border-sky-400/55 text-sky-300'
+                    : 'border-white/12 text-slate-400 hover:text-white'
+                }`}
+              >
+                <Gamepad2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleTroll();
+                }}
+                title="Troll Menu (G)"
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border flex items-center justify-center transition-colors cursor-pointer ${
+                  trollOpen
+                    ? 'border-[#ff3b1f]/70 text-[#ff3b1f]'
+                    : 'border-white/12 text-slate-200 hover:border-white/30 hover:text-white'
+                }`}
+              >
+                <Skull className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleChat();
+                }}
+                title="Room Chat (T)"
+                className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border flex items-center justify-center transition-colors cursor-pointer ${
+                  chatOpen
+                    ? 'border-sky-400/55 text-sky-300'
+                    : 'border-white/12 text-slate-200 hover:border-white/30'
+                }`}
+              >
+                <MessageSquare className="w-4 h-4" />
+                {unreadChatCount > 0 && !chatOpen && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#ff3b1f] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleMute();
+                }}
+                title={muted ? 'Unmute Audio' : 'Mute Audio'}
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border border-white/12 hover:border-white/30 flex items-center justify-center text-slate-200 transition-colors cursor-pointer"
+              >
+                {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-slate-200" />}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onPause();
+                }}
+                title="Pause (Esc)"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border border-white/12 hover:border-white/30 flex items-center justify-center text-slate-200 transition-colors cursor-pointer"
+              >
+                <Pause className="w-4 h-4" />
+              </button>
             </div>
+
             <button
               type="button"
-              onClick={onReturnToTrack}
-              title="Return to Race Track (R)"
-              className="pointer-events-auto ml-1 rounded bg-white/10 hover:bg-white/20 px-2 py-0.5 text-[11px] font-medium text-white flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
-            >
-              <RotateCcw className="w-3 h-3" />
-              Track
-            </button>
-          </>
-        ) : (
-          <>
-            <div className="flex items-baseline gap-0.5 leading-none">
-              <span className="font-display text-2xl font-extrabold italic text-white tabular-nums">{hud.position}</span>
-              <span className="font-display text-[10px] font-bold text-[#ff3b1f]">{ordinalSuffix(hud.position)}</span>
-              <span className="font-mono text-[10px] text-slate-400 ml-0.5 tabular-nums">/{hud.totalRacers}</span>
-            </div>
-
-            <span className="h-5 w-px bg-white/12" aria-hidden="true" />
-
-            <div className="flex items-center gap-2.5 text-xs font-semibold tabular-nums">
-              <span className="text-slate-300">
-                Lap <span className="font-display text-white">{hud.lap}/{hud.totalLaps}</span>
-              </span>
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <span className="text-sky-300 font-mono">{formatTimeMs(hud.currentLapMs)}</span>
-              {hud.raceCoinsEarned > 0 && (
-                <>
-                  <span className="text-slate-600" aria-hidden="true">·</span>
-                  <span className="font-display text-amber-300">+{hud.raceCoinsEarned}</span>
-                </>
-              )}
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Top-Left: Collapsible Chat Drawer or Non-Blocking Recent Messages */}
-      <div className="fixed top-16 left-4">
-        {chatOpen ? (
-          <RoomChatDrawer
-            messages={chatMessages}
-            connected={chatConnected}
-            roomId={chatRoomId}
-            showQuickPhrases
-            onSend={onSendChat}
-            onClose={onCloseChat}
-          />
-        ) : (
-          <RecentChatFeed messages={chatMessages} />
-        )}
-      </div>
-
-      {/* Top-Right: Compact Controls + Slim Radar */}
-      <div className="fixed top-4 right-4 flex items-start gap-2">
-        <div className="pointer-events-auto flex items-center gap-1.5">
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={() => {
-                setAdminQuickOpen((v) => {
-                  const next = !v;
-                  if (next) {
-                    onCloseTroll();
-                    onCloseTrackMap();
-                  }
-                  return next;
-                });
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleTrackMap();
               }}
-              title="Admin Race Controls"
-              className={`w-9 h-9 rounded-md bg-[#090b10]/74 border flex items-center justify-center transition-colors cursor-pointer ${
-                adminQuickOpen
-                  ? 'border-amber-400 text-amber-300 bg-amber-500/20'
-                  : 'border-amber-400/45 text-amber-300 hover:border-amber-300 hover:bg-amber-500/15'
+              title={trackMapOpen ? 'Close Track Overview (M)' : 'Expand Track Overview (M)'}
+              aria-label="Toggle Track Overview Map"
+              className={`pointer-events-auto relative rounded-lg bg-[#090b10]/68 border p-1 cursor-pointer transition-colors shrink-0 ${
+                trackMapOpen
+                  ? 'border-sky-400/60'
+                  : 'border-white/12 hover:border-white/35'
               }`}
             >
-              <Crown className="w-4 h-4" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setAdminQuickOpen(false);
-              onToggleTrackMap();
-            }}
-            title="Track Overview Map (M)"
-            className={`w-9 h-9 rounded-md bg-[#090b10]/74 border flex items-center justify-center transition-colors cursor-pointer ${
-              trackMapOpen
-                ? 'border-sky-400/55 text-sky-300'
-                : 'border-white/12 text-slate-200 hover:border-white/30 hover:text-white'
-            }`}
-          >
-            <MapIcon className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleJoystick}
-            title={joystickEnabled ? 'Hide Joystick' : 'Show Joystick'}
-            className={`w-9 h-9 rounded-md bg-[#090b10]/74 border flex items-center justify-center transition-colors cursor-pointer ${
-              joystickEnabled
-                ? 'border-sky-400/55 text-sky-300'
-                : 'border-white/12 text-slate-400 hover:text-white'
-            }`}
-          >
-            <Gamepad2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleTroll}
-            title="Troll Menu (G)"
-            className={`w-9 h-9 rounded-md bg-[#090b10]/74 border flex items-center justify-center transition-colors cursor-pointer ${
-              trollOpen
-                ? 'border-[#ff3b1f]/70 text-[#ff3b1f]'
-                : 'border-white/12 text-slate-200 hover:border-white/30 hover:text-white'
-            }`}
-          >
-            <Skull className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleChat}
-            title="Room Chat (T)"
-            className={`relative w-9 h-9 rounded-md bg-[#090b10]/74 border flex items-center justify-center transition-colors cursor-pointer ${
-              chatOpen
-                ? 'border-sky-400/55 text-sky-300'
-                : 'border-white/12 text-slate-200 hover:border-white/30'
-            }`}
-          >
-            <MessageSquare className="w-4 h-4" />
-            {unreadChatCount > 0 && !chatOpen && (
-              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#ff3b1f] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-                {unreadChatCount > 9 ? '9+' : unreadChatCount}
+              <svg viewBox="0 0 88 88" className="block w-[68px] h-[68px] sm:w-[88px] sm:h-[88px]">
+                {baseBox && (
+                  <rect
+                    x={baseBox.x}
+                    y={baseBox.y}
+                    width={baseBox.w}
+                    height={baseBox.h}
+                    rx="2"
+                    fill="rgba(245,158,11,0.16)"
+                    stroke="rgba(245,158,11,0.6)"
+                    strokeWidth="1"
+                  />
+                )}
+                <path d={pathD} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="4.5" strokeLinejoin="round" />
+                <path d={pathD} fill="none" stroke="rgba(56,189,248,0.75)" strokeWidth="1.5" strokeLinejoin="round" />
+                {hud.minimapMissiles.map((m, idx) => {
+                  const c = toMapCoord(m.x, m.z);
+                  return <circle key={idx} cx={c.cx} cy={c.cy} r="2.5" fill="#ff3b1f" />;
+                })}
+                {hud.minimapRacers.map((r) => {
+                  const c = toMapCoord(r.x, r.z);
+                  if (r.isJet) {
+                    return (
+                      <polygon
+                        key={r.id}
+                        points={`${c.cx},${c.cy - 4.5} ${c.cx + 3.5},${c.cy + 3.5} ${c.cx - 3.5},${c.cy + 3.5}`}
+                        fill={r.isPlayer ? '#38bdf8' : r.color}
+                        stroke="#ffffff"
+                        strokeWidth="0.9"
+                      />
+                    );
+                  }
+                  return (
+                    <circle
+                      key={r.id}
+                      cx={c.cx}
+                      cy={c.cy}
+                      r={r.isPlayer ? 4 : 2.8}
+                      fill={r.isPlayer ? '#ffffff' : r.color}
+                      stroke={r.isPlayer ? '#ff3b1f' : '#090b10'}
+                      strokeWidth={r.isPlayer ? 1.5 : 1}
+                    />
+                  );
+                })}
+              </svg>
+              <span
+                className="absolute bottom-1 right-1 w-4 h-4 rounded bg-[#090b10]/85 border border-white/15 text-slate-300 flex items-center justify-center"
+                aria-hidden="true"
+              >
+                <Maximize2 className="w-2.5 h-2.5" />
               </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onToggleMute}
-            title={muted ? 'Unmute Audio' : 'Mute Audio'}
-            className="w-9 h-9 rounded-md bg-[#090b10]/74 border border-white/12 hover:border-white/30 flex items-center justify-center text-slate-200 transition-colors cursor-pointer"
-          >
-            {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-slate-200" />}
-          </button>
-          <button
-            type="button"
-            onClick={onPause}
-            title="Pause (Esc)"
-            className="w-9 h-9 rounded-md bg-[#090b10]/74 border border-white/12 hover:border-white/30 flex items-center justify-center text-slate-200 transition-colors cursor-pointer"
-          >
-            <Pause className="w-4 h-4" />
-          </button>
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleTrackMap}
-          title={trackMapOpen ? 'Close Track Overview (M)' : 'Expand Track Overview (M)'}
-          aria-label="Toggle Track Overview Map"
-          className={`pointer-events-auto relative rounded-lg bg-[#090b10]/68 border p-1 cursor-pointer transition-colors ${
-            trackMapOpen
-              ? 'border-sky-400/60'
-              : 'border-white/12 hover:border-white/35'
-          }`}
-        >
-          <svg width="88" height="88" viewBox="0 0 88 88" className="block">
-            {baseBox && (
-              <rect
-                x={baseBox.x}
-                y={baseBox.y}
-                width={baseBox.w}
-                height={baseBox.h}
-                rx="2"
-                fill="rgba(245,158,11,0.16)"
-                stroke="rgba(245,158,11,0.6)"
-                strokeWidth="1"
-              />
-            )}
-            <path d={pathD} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="4.5" strokeLinejoin="round" />
-            <path d={pathD} fill="none" stroke="rgba(56,189,248,0.75)" strokeWidth="1.5" strokeLinejoin="round" />
-            {hud.minimapMissiles.map((m, idx) => {
-              const c = toMapCoord(m.x, m.z);
-              return <circle key={idx} cx={c.cx} cy={c.cy} r="2.5" fill="#ff3b1f" />;
-            })}
-            {hud.minimapRacers.map((r) => {
-              const c = toMapCoord(r.x, r.z);
-              if (r.isJet) {
-                return (
-                  <polygon
-                    key={r.id}
-                    points={`${c.cx},${c.cy - 4.5} ${c.cx + 3.5},${c.cy + 3.5} ${c.cx - 3.5},${c.cy + 3.5}`}
-                    fill={r.isPlayer ? '#38bdf8' : r.color}
-                    stroke="#ffffff"
-                    strokeWidth="0.9"
-                  />
-                );
-              }
-              return (
-                <circle
-                  key={r.id}
-                  cx={c.cx}
-                  cy={c.cy}
-                  r={r.isPlayer ? 4 : 2.8}
-                  fill={r.isPlayer ? '#ffffff' : r.color}
-                  stroke={r.isPlayer ? '#ff3b1f' : '#090b10'}
-                  strokeWidth={r.isPlayer ? 1.5 : 1}
-                />
-              );
-            })}
-          </svg>
-          <span
-            className="absolute bottom-1 right-1 w-4 h-4 rounded bg-[#090b10]/85 border border-white/15 text-slate-300 flex items-center justify-center"
-            aria-hidden="true"
+        {/* Row 2: Track Wait Interactive Arena / Map Voting Bar (flows cleanly below Row 1, zero overlap) */}
+        {hud.isTrackWait && !isPaused && socketConnected && arenaState && (() => {
+          const totalVotes = arenaState.totalMapVotes;
+          const myVote = localSocketId ? (arenaState.playerMapVotes[localSocketId] ?? null) : null;
+          const inQueue = Boolean(
+            localSocketId && arenaState.nextRaceRoster.some((r) => r.socketId === localSocketId),
+          );
+          const rosterFull = arenaState.nextRaceRoster.length >= 4 && !inQueue;
+          const canVote = arenaState.phase !== 'racing' && Boolean(onVoteMap);
+          return (
+            <div
+              className="pointer-events-auto self-center w-full max-w-md rounded-lg bg-[#090b10]/86 border border-white/15 px-3 py-2 shadow-xl space-y-1.5"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              {arenaState.phase === 'racing' ? (
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="flex items-center gap-1.5 font-semibold text-amber-200 truncate">
+                    <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    Race running in {arenaState.activeRoomId ?? 'ARENA'} ({getTrackMapConfig(arenaState.mapId).shortName})
+                  </span>
+                  <span className="text-[10px] text-slate-300 shrink-0">45s join next</span>
+                </div>
+              ) : arenaState.phase === 'joining' ? (
+                <>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="flex items-center gap-1.5 font-bold text-sky-100">
+                      <Clock className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                      Next Race in <span className="font-mono text-amber-300 tabular-nums">{arenaCountdownSec}s</span> ·{' '}
+                      {arenaState.nextRaceRoster.length}/4
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {inQueue ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            onLeaveNextRace?.();
+                          }}
+                          className="rounded bg-emerald-500/20 hover:bg-emerald-500/32 border border-emerald-400/50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200 cursor-pointer"
+                        >
+                          Joined ✓
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={rosterFull}
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            onJoinNextRace?.();
+                          }}
+                          className="rounded bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-950 cursor-pointer"
+                        >
+                          {rosterFull ? 'Full (4/4)' : 'Join Race'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          setTrackWaitBarCollapsed((v) => !v);
+                        }}
+                        className="rounded bg-white/8 hover:bg-white/16 px-1.5 py-0.5 text-[10px] text-slate-300 cursor-pointer"
+                        title={trackWaitBarCollapsed ? 'Show Map Vote' : 'Minimize'}
+                      >
+                        {trackWaitBarCollapsed ? 'Maps' : 'Hide'}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-300"
+                      style={{ width: `${Math.min(100, Math.max(0, (arenaCountdownSec / 45) * 100))}%` }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="flex items-center gap-1.5 font-semibold text-slate-200 truncate">
+                    <MapPin className="w-3.5 h-3.5 text-[#ff3b1f] shrink-0" />
+                    {totalVotes === 0
+                      ? 'Vote map to start race'
+                      : `Leading: ${getTrackMapConfig(arenaState.mapId).shortName} (${totalVotes}v)`}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {canLaunchRace && totalVotes > 0 && onStartMultiplayerRace && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onStartMultiplayerRace();
+                        }}
+                        className="rounded bg-[#ff3b1f] hover:bg-[#ff5138] px-2.5 py-0.5 text-[10px] font-bold text-white flex items-center gap-1 cursor-pointer"
+                      >
+                        <Play className="w-2.5 h-2.5 fill-current" />
+                        Launch
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        setTrackWaitBarCollapsed((v) => !v);
+                      }}
+                      className="rounded bg-white/8 hover:bg-white/16 px-1.5 py-0.5 text-[10px] text-slate-300 cursor-pointer"
+                      title={trackWaitBarCollapsed ? 'Show Map Vote' : 'Minimize'}
+                    >
+                      {trackWaitBarCollapsed ? 'Maps' : 'Hide'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {canVote && !trackWaitBarCollapsed && (
+                <div className="grid grid-cols-4 gap-1">
+                  {TRACK_MAPS.map((map) => {
+                    const votes = arenaState.mapVotes[map.id] ?? 0;
+                    const isMyVote = myVote === map.id;
+                    const isLead = totalVotes > 0 && arenaState.mapId === map.id;
+                    return (
+                      <button
+                        key={map.id}
+                        type="button"
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onVoteMap?.(map.id);
+                        }}
+                        className={`rounded border px-1.5 py-1 text-[10px] font-semibold flex items-center justify-between gap-1 cursor-pointer transition-colors ${
+                          isMyVote
+                            ? 'bg-sky-500/25 border-sky-400/75 text-white'
+                            : isLead
+                              ? 'bg-white/12 border-white/45 text-white'
+                              : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 text-slate-300'
+                        }`}
+                      >
+                        <span className="truncate">{map.shortName}</span>
+                        <span className="font-mono text-[9px] text-slate-200 tabular-nums shrink-0">{votes}v</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Row 3: Wrong Way / Banner (centered below top HUD) & Collapsible Chat Feed (left) */}
+        {hud.wrongWay && !hud.countdownText && (
+          <div className="self-center rounded-md bg-[#ff3b1f] px-4 py-1 font-display text-xs font-bold tracking-widest text-white">
+            Wrong Way
+          </div>
+        )}
+
+        {hud.bannerText && !hud.wrongWay && (
+          <div
+            className={`self-center rounded-md px-4 py-1 font-display text-xs font-bold tracking-wider border ${
+              hud.bannerTone === 'boost'
+                ? 'bg-[#090b10]/85 border-sky-400/50 text-sky-200'
+                : hud.bannerTone === 'warning'
+                  ? 'bg-[#090b10]/85 border-[#ff3b1f]/60 text-rose-200'
+                  : hud.bannerTone === 'combat'
+                    ? 'bg-[#090b10]/85 border-amber-400/50 text-amber-200'
+                    : 'bg-[#090b10]/85 border-white/18 text-white'
+            }`}
           >
-            <Maximize2 className="w-2.5 h-2.5" />
-          </span>
-        </button>
+            {hud.bannerText}
+          </div>
+        )}
+
+        <div className="self-start">
+          {chatOpen ? (
+            <RoomChatDrawer
+              messages={chatMessages}
+              connected={chatConnected}
+              roomId={chatRoomId}
+              showQuickPhrases
+              onSend={onSendChat}
+              onClose={onCloseChat}
+            />
+          ) : (
+            <RecentChatFeed messages={chatMessages} />
+          )}
+        </div>
       </div>
 
       {/* Top-Right: High-Level Track Overview Map Overlay */}
@@ -672,7 +994,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
       {/* Top-Right: Admin Quick Actions Drawer */}
       {isAdmin && adminQuickOpen && (
         <div
-          className="pointer-events-auto fixed top-[116px] right-4 z-40 w-60 rounded-lg bg-[#0b0e15]/95 border border-amber-400/35 p-3 shadow-2xl space-y-2"
+          className="pointer-events-auto fixed top-[104px] sm:top-[116px] right-3 sm:right-4 z-40 w-60 rounded-lg bg-[#0b0e15]/95 border border-amber-400/35 p-3 shadow-2xl space-y-2"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
@@ -774,7 +1096,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
       {/* Top-Right: Collapsible Troll Menu */}
       {trollOpen && (
         <div
-          className="pointer-events-auto fixed top-[116px] right-4 z-40 max-h-[calc(100vh-14.5rem)] overflow-y-auto rounded-lg"
+          className="pointer-events-auto fixed top-[104px] sm:top-[116px] right-3 sm:right-4 z-40 max-h-[calc(100vh-14.5rem)] overflow-y-auto rounded-lg"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <TrollMenu
@@ -790,37 +1112,11 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
         </div>
       )}
 
-      {/* Center Banners & Countdown */}
+      {/* Center Countdown */}
       {hud.countdownText && (
         <div className="fixed inset-x-0 top-1/4 flex justify-center">
           <div className="font-display text-7xl font-extrabold italic tracking-tight text-white drop-shadow-[0_6px_24px_rgba(0,0,0,0.85)]">
             {hud.countdownText}
-          </div>
-        </div>
-      )}
-
-      {hud.wrongWay && !hud.countdownText && (
-        <div className="fixed inset-x-0 top-16 flex justify-center">
-          <div className="rounded-md bg-[#ff3b1f] px-4 py-1 font-display text-xs font-bold tracking-widest text-white">
-            Wrong Way
-          </div>
-        </div>
-      )}
-
-      {hud.bannerText && !hud.wrongWay && (
-        <div className="fixed inset-x-0 top-16 flex justify-center">
-          <div
-            className={`rounded-md px-4 py-1 font-display text-xs font-bold tracking-wider border ${
-              hud.bannerTone === 'boost'
-                ? 'bg-[#090b10]/85 border-sky-400/50 text-sky-200'
-                : hud.bannerTone === 'warning'
-                  ? 'bg-[#090b10]/85 border-[#ff3b1f]/60 text-rose-200'
-                  : hud.bannerTone === 'combat'
-                    ? 'bg-[#090b10]/85 border-amber-400/50 text-amber-200'
-                    : 'bg-[#090b10]/85 border-white/18 text-white'
-            }`}
-          >
-            {hud.bannerText}
           </div>
         </div>
       )}

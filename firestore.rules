@@ -52,6 +52,10 @@ service cloud.firestore {
         up.armor is int && up.armor >= 1 && up.armor <= 5;
     }
 
+    function dataFirstIsMap(items) {
+      return items[0] is map;
+    }
+
     function isValidDailyMissions(dm) {
       return dm is map &&
         dm.keys().hasAll(['dateKey', 'missions']) &&
@@ -64,8 +68,27 @@ service cloud.firestore {
         (dm.missions.size() == 0 || dataFirstIsMap(dm.missions));
     }
 
-    function dataFirstIsMap(items) {
-      return items[0] is map;
+    function isValidLoginStreak(ls) {
+      return ls is map &&
+        ls.keys().hasAll(['currentStreak', 'longestStreak', 'lastLoginDateKey']) &&
+        ls.keys().hasOnly(['currentStreak', 'longestStreak', 'lastLoginDateKey', 'recentLoginDates']) &&
+        ls.currentStreak is int &&
+        ls.currentStreak >= 1 &&
+        ls.currentStreak <= 10000 &&
+        ls.longestStreak is int &&
+        ls.longestStreak >= ls.currentStreak &&
+        ls.longestStreak <= 10000 &&
+        ls.lastLoginDateKey is string &&
+        ls.lastLoginDateKey.size() == 10 &&
+        ls.lastLoginDateKey.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        (!('recentLoginDates' in ls) || (
+          ls.recentLoginDates is list &&
+          ls.recentLoginDates.size() >= 1 &&
+          ls.recentLoginDates.size() <= 45 &&
+          ls.recentLoginDates[0] is string &&
+          ls.recentLoginDates[0].size() == 10 &&
+          ls.recentLoginDates[0].matches('^\\d{4}-\\d{2}-\\d{2}$')
+        ));
     }
 
     function isValidUserProfile(data, userId) {
@@ -98,6 +121,7 @@ service cloud.firestore {
           'bestLapMs',
           'infiniteCoins',
           'dailyMissions',
+          'loginStreak',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -127,8 +151,58 @@ service cloud.firestore {
         (!('bestLapMs' in data) || data.bestLapMs == null || ((data.bestLapMs is int || data.bestLapMs is float) && data.bestLapMs >= 0)) &&
         (!('infiniteCoins' in data) || data.infiniteCoins is bool) &&
         (!('dailyMissions' in data) || isValidDailyMissions(data.dailyMissions)) &&
+        (!('loginStreak' in data) || isValidLoginStreak(data.loginStreak)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isStarterUserProfile(data) {
+      return data.coins == 500 &&
+        data.wins == 0 &&
+        data.racesPlayed == 0 &&
+        (!('bestLapMs' in data) || data.bestLapMs == null) &&
+        data.carModel == 'viper' &&
+        data.unlockedCars.size() == 1 &&
+        data.unlockedCars[0] == 'viper' &&
+        data.upgrades.engine == 1 &&
+        data.upgrades.turbo == 1 &&
+        data.upgrades.handling == 1 &&
+        data.upgrades.armor == 1 &&
+        (!('infiniteCoins' in data) || data.infiniteCoins == false) &&
+        (!('loginStreak' in data) || (
+          data.loginStreak.currentStreak == 1 &&
+          data.loginStreak.longestStreak == 1
+        ));
+    }
+
+    function isSafeOwnerUserUpdate(next, prev) {
+      return (!('infiniteCoins' in next) || next.infiniteCoins == false) &&
+        next.coins <= prev.coins + 105000 &&
+        next.wins >= prev.wins &&
+        next.wins <= prev.wins + 5 &&
+        next.racesPlayed >= prev.racesPlayed &&
+        next.racesPlayed <= prev.racesPlayed + 5 &&
+        next.unlockedCars.hasAll(prev.unlockedCars) &&
+        next.upgrades.engine >= prev.upgrades.engine &&
+        next.upgrades.turbo >= prev.upgrades.turbo &&
+        next.upgrades.handling >= prev.upgrades.handling &&
+        next.upgrades.armor >= prev.upgrades.armor &&
+        (
+          !('bestLapMs' in next) ||
+          next.bestLapMs == null ||
+          next.bestLapMs >= 4000 ||
+          (('bestLapMs' in prev) && prev.bestLapMs != null && next.bestLapMs == prev.bestLapMs)
+        ) &&
+        (
+          !('loginStreak' in prev)
+            ? (!('loginStreak' in next) || (next.loginStreak.currentStreak == 1 && next.loginStreak.longestStreak == 1))
+            : (
+              'loginStreak' in next &&
+              next.loginStreak.longestStreak >= prev.loginStreak.longestStreak &&
+              next.loginStreak.longestStreak <= prev.loginStreak.longestStreak + 1 &&
+              next.loginStreak.currentStreak <= prev.loginStreak.currentStreak + 1
+            )
+        );
     }
 
     function isValidLeaderboardEntry(data, userId) {
@@ -164,7 +238,7 @@ service cloud.firestore {
         data.paintColor.size() <= 16 &&
         data.paintColor.matches('^#[0-9a-fA-F]{6}$') &&
         (data.bestLapMs is int || data.bestLapMs is float) &&
-        data.bestLapMs > 0 &&
+        data.bestLapMs >= 4000 &&
         data.bestLapMs <= 3600000 &&
         data.wins is int &&
         data.wins >= 0 &&
@@ -183,7 +257,8 @@ service cloud.firestore {
         isValidUserProfile(incoming(), userId) &&
         incoming().uid == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isStarterUserProfile(incoming()));
 
       allow update: if isSignedIn() &&
         isValidId(userId) &&
@@ -195,6 +270,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(userId) &&
+            isSafeOwnerUserUpdate(incoming(), existing()) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'playerName',
               'nameChosen',
@@ -208,6 +284,7 @@ service cloud.firestore {
               'bestLapMs',
               'infiniteCoins',
               'dailyMissions',
+              'loginStreak',
               'updatedAt'
             ])
           )
@@ -219,7 +296,7 @@ service cloud.firestore {
     match /leaderboard/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn() &&
-        resource.data.bestLapMs > 0 &&
+        resource.data.bestLapMs >= 4000 &&
         request.query.limit <= 10;
 
       allow create: if isSignedIn() &&
@@ -227,7 +304,8 @@ service cloud.firestore {
         isOwner(userId) &&
         isValidLeaderboardEntry(incoming(), userId) &&
         incoming().uid == request.auth.uid &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(userId));
 
       allow update: if isSignedIn() &&
         isValidId(userId) &&
@@ -238,6 +316,9 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(userId) &&
+            incoming().wins >= existing().wins &&
+            incoming().racesPlayed >= existing().racesPlayed &&
+            incoming().bestLapMs <= existing().bestLapMs &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'playerName',
               'carModel',

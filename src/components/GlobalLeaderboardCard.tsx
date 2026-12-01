@@ -110,7 +110,7 @@ export const GlobalLeaderboardCard: React.FC<GlobalLeaderboardCardProps> = ({
           )}
         </div>
       ) : (
-        <div className="max-h-[252px] overflow-y-auto divide-y divide-white/8 pr-0.5">
+        <div className="max-h-[188px] overflow-y-auto divide-y divide-white/8 pr-0.5">
           {entries.map((entry, idx) => {
             const rank = idx + 1;
             const isYou = Boolean(currentUserUid && entry.uid === currentUserUid);
