@@ -144,7 +144,7 @@ export const PodiumModal: React.FC<PodiumModalProps> = ({
   const inNextQueue = Boolean(
     localSocketId && arenaState?.nextRaceRoster.some((p) => p.socketId === localSocketId),
   );
-  const nextRosterFull = Boolean(arenaState && arenaState.nextRaceRoster.length >= 4 && !inNextQueue);
+  const nextRosterFull = Boolean(arenaState && arenaState.nextRaceRoster.length >= 7 && !inNextQueue);
   const totalMapVotes = socketConnected && arenaState ? arenaState.totalMapVotes : 0;
   const myVotedMapId =
     socketConnected && localSocketId && arenaState ? (arenaState.playerMapVotes[localSocketId] ?? null) : null;
@@ -157,7 +157,7 @@ export const PodiumModal: React.FC<PodiumModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#05070b]/84 p-4">
-      <div className="w-full max-w-xl rounded-lg bg-[#0b0e15] border border-white/12 p-6 shadow-2xl space-y-5">
+      <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-lg bg-[#0b0e15] border border-white/12 p-6 shadow-2xl space-y-5">
         <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
           <div className="flex items-center gap-3">
             <Trophy className="w-6 h-6 text-amber-400 shrink-0" />
@@ -312,7 +312,7 @@ export const PodiumModal: React.FC<PodiumModalProps> = ({
             </div>
             <div className="flex items-center justify-between text-[11px] text-slate-300">
               <span>
-                {arenaState.nextRaceRoster.length}/4 joined ·{' '}
+                {arenaState.nextRaceRoster.length}/7 joined ·{' '}
                 {totalMapVotes > 0
                   ? `Leading: ${getTrackMapConfig(arenaState.mapId).shortName}`
                   : 'Vote for next map'}
@@ -419,7 +419,7 @@ export const PodiumModal: React.FC<PodiumModalProps> = ({
                   className="flex-1 rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:bg-white/6 disabled:text-slate-400 text-slate-950 py-3 px-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  {nextRosterFull ? 'Grid Full (4/4)' : `Join Next Race (${arenaCountdownSec}s)`}
+                  {nextRosterFull ? 'Grid Full (7/7)' : `Join Next Race (${arenaCountdownSec}s)`}
                 </button>
               )}
               {onEnterTrackWait && (

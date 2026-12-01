@@ -1,0 +1,257 @@
+import type { TrackMapId } from '../shared/types';
+
+export type TrackPropTheme = 'canyon' | 'glacier' | 'forest' | 'coast';
+
+export interface TrackMapConfig {
+  id: TrackMapId;
+  name: string;
+  shortName: string;
+  subtitle: string;
+  difficulty: 'Circuit' | 'Technical' | 'High Speed' | 'Extreme';
+  lengthLabel: string;
+  accentHex: string;
+  skyHex: number;
+  fogHex: number;
+  fogDensity: number;
+  hemiSkyHex: number;
+  hemiGroundHex: number;
+  hemiIntensity: number;
+  sunHex: number;
+  sunIntensity: number;
+  rimHex: number;
+  rimIntensity: number;
+  roadHex: string;
+  curbColorA: string;
+  curbColorB: string;
+  centerLineColor: string;
+  wallColor: number;
+  wallEmissive: number;
+  pylonEmissive: number;
+  pillarColor: number;
+  groundBaseHex: string;
+  groundAccentHex: string;
+  groundShadowHex: string;
+  rampEmissive: number;
+  propTheme: TrackPropTheme;
+  waypoints: ReadonlyArray<readonly [number, number, number]>;
+}
+
+export const DEFAULT_TRACK_MAP_ID: TrackMapId = 'canyon';
+
+export const TRACK_MAPS: TrackMapConfig[] = [
+  {
+    id: 'canyon',
+    name: 'Helios Gorge GP',
+    shortName: 'Helios Gorge',
+    subtitle: 'Crimson desert canyon with wide flowing sweepers.',
+    difficulty: 'Circuit',
+    lengthLabel: '1.15 km',
+    accentHex: '#ff3b1f',
+    skyHex: 0x131726,
+    fogHex: 0x131726,
+    fogDensity: 0.0021,
+    hemiSkyHex: 0x88b4ff,
+    hemiGroundHex: 0x4b261d,
+    hemiIntensity: 0.72,
+    sunHex: 0xffdfb8,
+    sunIntensity: 1.85,
+    rimHex: 0x38bdf8,
+    rimIntensity: 0.65,
+    roadHex: '#1b1f2a',
+    curbColorA: '#00e5ff',
+    curbColorB: '#ff2e55',
+    centerLineColor: 'rgba(255, 198, 64, 0.72)',
+    wallColor: 0x162033,
+    wallEmissive: 0x0a2540,
+    pylonEmissive: 0x00d2ff,
+    pillarColor: 0x1e2536,
+    groundBaseHex: '#3b2420',
+    groundAccentHex: 'rgba(148, 78, 52, 0.24)',
+    groundShadowHex: 'rgba(28, 18, 26, 0.28)',
+    rampEmissive: 0xff2e55,
+    propTheme: 'canyon',
+    waypoints: [
+      [0, 0.6, 140],
+      [0, 0.6, 15],
+      [24, 1.8, -108],
+      [118, 5.2, -186],
+      [236, 7.6, -158],
+      [286, 3.8, -42],
+      [230, 1.8, 66],
+      [172, 3.4, 148],
+      [212, 8.2, 246],
+      [135, 5.0, 326],
+      [8, 1.6, 320],
+      [-88, 1.4, 260],
+      [-68, 1.0, 186],
+    ],
+  },
+  {
+    id: 'glacier',
+    name: 'Glacier Alpine Pass',
+    shortName: 'Glacier Pass',
+    subtitle: 'Frozen mountain switchbacks and aurora ice spires.',
+    difficulty: 'Technical',
+    lengthLabel: '1.28 km',
+    accentHex: '#38bdf8',
+    skyHex: 0x0b1929,
+    fogHex: 0x0d2136,
+    fogDensity: 0.0022,
+    hemiSkyHex: 0xbfe8ff,
+    hemiGroundHex: 0x1f3a52,
+    hemiIntensity: 0.85,
+    sunHex: 0xe6f4ff,
+    sunIntensity: 1.75,
+    rimHex: 0x2dd4bf,
+    rimIntensity: 0.85,
+    roadHex: '#182436',
+    curbColorA: '#38bdf8',
+    curbColorB: '#e2e8f0',
+    centerLineColor: 'rgba(125, 211, 252, 0.78)',
+    wallColor: 0x1e354d,
+    wallEmissive: 0x0c4a6e,
+    pylonEmissive: 0x2dd4bf,
+    pillarColor: 0x26435e,
+    groundBaseHex: '#1d3247',
+    groundAccentHex: 'rgba(186, 230, 253, 0.25)',
+    groundShadowHex: 'rgba(12, 24, 42, 0.34)',
+    rampEmissive: 0x38bdf8,
+    propTheme: 'glacier',
+    waypoints: [
+      [0, 0.8, 130],
+      [0, 1.2, -10],
+      [62, 5.4, -135],
+      [175, 11.5, -172],
+      [272, 13.0, -95],
+      [255, 6.2, 14],
+      [154, 4.0, 48],
+      [196, 8.6, 152],
+      [268, 10.5, 254],
+      [164, 5.5, 342],
+      [24, 2.2, 318],
+      [-76, 3.0, 242],
+      [-58, 1.4, 178],
+    ],
+  },
+  {
+    id: 'forest',
+    name: 'Emerald Pines Rally',
+    shortName: 'Emerald Pines',
+    subtitle: 'Misty pine-forest stage: four tight switchback legs and rolling hills.',
+    difficulty: 'Technical',
+    lengthLabel: '1.68 km',
+    accentHex: '#22c55e',
+    skyHex: 0x0a1a14,
+    fogHex: 0x0f2a20,
+    fogDensity: 0.0029,
+    hemiSkyHex: 0xa7f3d0,
+    hemiGroundHex: 0x14301f,
+    hemiIntensity: 0.8,
+    sunHex: 0xfff1c9,
+    sunIntensity: 1.6,
+    rimHex: 0x34d399,
+    rimIntensity: 0.7,
+    roadHex: '#2b2722',
+    curbColorA: '#22c55e',
+    curbColorB: '#f5f5f4',
+    centerLineColor: 'rgba(253, 224, 71, 0.7)',
+    wallColor: 0x2a1f14,
+    wallEmissive: 0x14532d,
+    pylonEmissive: 0x4ade80,
+    pillarColor: 0x3b2a1a,
+    groundBaseHex: '#14301f',
+    groundAccentHex: 'rgba(74, 222, 128, 0.22)',
+    groundShadowHex: 'rgba(5, 20, 12, 0.35)',
+    rampEmissive: 0x22c55e,
+    propTheme: 'forest',
+    waypoints: [
+      [0, 0.8, 140],
+      [0, 1.2, 30],
+      [-22, 2.6, -40],
+      [-4, 4.2, -108],
+      [30, 6.8, -156],
+      [80, 8.2, -156],
+      [104, 5.0, -96],
+      [90, 2.2, -34],
+      [108, 1.4, 36],
+      [144, 3.8, 86],
+      [190, 6.4, 80],
+      [204, 7.6, 18],
+      [186, 4.0, -50],
+      [204, 4.6, -108],
+      [256, 6.8, -104],
+      [284, 7.4, -44],
+      [272, 4.6, 36],
+      [284, 2.0, 116],
+      [252, 2.6, 196],
+      [190, 1.4, 248],
+      [112, 1.0, 268],
+      [34, 0.8, 254],
+      [-48, 0.8, 214],
+      [-40, 0.8, 172],
+    ],
+  },
+  {
+    id: 'coast',
+    name: 'Sunset Coast Run',
+    shortName: 'Sunset Coast',
+    subtitle: 'Sun-baked cliff highway: huge straights, a fast headland crest and a seaside chicane.',
+    difficulty: 'High Speed',
+    lengthLabel: '1.59 km',
+    accentHex: '#fb923c',
+    skyHex: 0x3a1c40,
+    fogHex: 0x5a2a45,
+    fogDensity: 0.0017,
+    hemiSkyHex: 0xfdba74,
+    hemiGroundHex: 0x1e3a5f,
+    hemiIntensity: 0.85,
+    sunHex: 0xffb27a,
+    sunIntensity: 2.0,
+    rimHex: 0x38bdf8,
+    rimIntensity: 0.75,
+    roadHex: '#23232b',
+    curbColorA: '#fb923c',
+    curbColorB: '#f8fafc',
+    centerLineColor: 'rgba(254, 240, 138, 0.8)',
+    wallColor: 0x2b2a3a,
+    wallEmissive: 0x7c2d12,
+    pylonEmissive: 0xfb923c,
+    pillarColor: 0x3a3447,
+    groundBaseHex: '#8a6a48',
+    groundAccentHex: 'rgba(56, 189, 248, 0.2)',
+    groundShadowHex: 'rgba(60, 30, 20, 0.3)',
+    rampEmissive: 0xfb923c,
+    propTheme: 'coast',
+    waypoints: [
+      [0, 0.8, 140],
+      [0, 0.8, -40],
+      [4, 2.0, -150],
+      [54, 4.0, -212],
+      [150, 6.5, -224],
+      [250, 8.0, -192],
+      [308, 6.5, -120],
+      [300, 4.0, -30],
+      [258, 5.0, 40],
+      [284, 10.0, 128],
+      [284, 7.0, 214],
+      [222, 3.4, 276],
+      [160, 2.2, 262],
+      [122, 1.6, 296],
+      [48, 1.0, 322],
+      [-38, 0.8, 292],
+      [-70, 0.8, 216],
+    ],
+  },
+];
+
+export const VALID_TRACK_MAP_IDS: ReadonlySet<string> = new Set<TrackMapId>(
+  TRACK_MAPS.map((m) => m.id),
+);
+
+export function getTrackMapConfig(mapId?: string | null): TrackMapConfig {
+  if (mapId) {
+    const found = TRACK_MAPS.find((m) => m.id === mapId);
+    if (found) return found;
+  }
+  return TRACK_MAPS[0];
+}

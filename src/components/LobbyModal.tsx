@@ -229,9 +229,9 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   const inNextQueue = Boolean(
     localSocketId && arenaState?.nextRaceRoster.some((p) => p.socketId === localSocketId),
   );
-  const nextRosterFull = Boolean(arenaState && arenaState.nextRaceRoster.length >= 4 && !inNextQueue);
+  const nextRosterFull = Boolean(arenaState && arenaState.nextRaceRoster.length >= 7 && !inNextQueue);
   const humanCount = roomState?.players.length ?? 0;
-  const botFillCount = Math.max(0, 4 - humanCount);
+  const botFillCount = Math.max(0, 7 - humanCount);
 
   const visibleOnlinePlayers = useMemo(() => {
     const q = onlineFilter.trim().toLowerCase();
@@ -326,7 +326,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
             </div>
             <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
               <span>
-                {arenaState.nextRaceRoster.length}/4 joined ·{' '}
+                {arenaState.nextRaceRoster.length}/7 joined ·{' '}
                 {totalMapVotes > 0
                   ? `Leading: ${getTrackMapConfig(arenaState.mapId).shortName} (${totalMapVotes} ${totalMapVotes === 1 ? 'vote' : 'votes'})`
                   : 'Vote below for next map'}
@@ -346,7 +346,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                   onClick={onJoinNextRace}
                   className="rounded bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-slate-950 px-3 py-1 text-[11px] font-extrabold cursor-pointer transition-colors"
                 >
-                  {nextRosterFull ? 'Grid Full (4/4)' : `Join Next Race (${arenaCountdownSec}s)`}
+                  {nextRosterFull ? 'Grid Full (7/7)' : `Join Next Race (${arenaCountdownSec}s)`}
                 </button>
               )}
             </div>
@@ -538,7 +538,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
           <div className="flex items-center justify-between text-xs">
             <span className="flex items-center gap-1.5 font-semibold text-slate-200">
               <Users className="w-3.5 h-3.5 text-sky-400" />
-              Starting Grid (4 Racers)
+              Starting Grid (7 Racers)
             </span>
             <span className="text-[11px] text-slate-400">Bots fill open slots</span>
           </div>
@@ -918,7 +918,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                 >
                   <Play className="w-4 h-4 fill-current" />
                   {nextRosterFull
-                    ? 'Next Race Grid Full (4/4)'
+                    ? 'Next Race Grid Full (7/7)'
                     : `Join Next Race (${arenaCountdownSec}s left)`}
                 </button>
               )

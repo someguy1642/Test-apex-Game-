@@ -144,7 +144,7 @@ const INITIAL_HUD: HudSnapshot = {
   rpmRatio: 0,
   gear: 1,
   position: 1,
-  totalRacers: 4,
+  totalRacers: 7,
   lap: 1,
   totalLaps: 3,
   raceTimeMs: 0,
@@ -203,6 +203,9 @@ const BOT_FALLBACK_ROSTER: Array<{ name: string; model: CarModelId; color: strin
   { name: 'KAIRO-X', model: 'phantom', color: '#00d2ff' },
   { name: 'NOVA-7', model: 'volt', color: '#ff8a00' },
   { name: 'VALKYRIE', model: 'valkyrie', color: '#9333ea' },
+  { name: 'PHANTOM-Z', model: 'interceptor', color: '#10b981' },
+  { name: 'VOLT-9', model: 'viper', color: '#facc15' },
+  { name: 'TITAN-V', model: 'titan', color: '#f43f5e' },
 ];
 
 function getInitialRoomFromUrl(): string | null {
@@ -3111,7 +3114,7 @@ export default function App() {
                   <div className="pointer-events-auto rounded-md bg-sky-950/90 border border-sky-400/50 px-3 py-2 flex items-center justify-between gap-2 text-xs">
                     <span className="flex items-center gap-1.5 text-sky-100 font-semibold">
                       <Clock className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                      Next race in <span className="font-mono text-amber-300 font-bold tabular-nums">{arenaCountdownSec}s</span> · {arenaState.nextRaceRoster.length}/4 joined
+                      Next race in <span className="font-mono text-amber-300 font-bold tabular-nums">{arenaCountdownSec}s</span> · {arenaState.nextRaceRoster.length}/7 joined
                     </span>
                     {inQueue ? (
                       <button

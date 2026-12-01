@@ -624,6 +624,99 @@ class ProceduralAudioEngine {
       osc.stop(startTime + 0.45);
     });
   }
+
+  public playDriftTierChime(tier: 1 | 2 | 3): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    const baseFreq = tier === 1 ? 587.33 : tier === 2 ? 783.99 : 1046.5;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(baseFreq, t);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.25, t + 0.11);
+    gain.gain.setValueAtTime(0.14, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.17);
+  }
+
+  public playThreatBeep(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(1180, t);
+    osc.frequency.setValueAtTime(920, t + 0.06);
+    gain.gain.setValueAtTime(0.11, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.15);
+  }
+
+  public playCryoShatter(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    [1480, 1980, 2640].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t + i * 0.025);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.55, t + 0.22);
+      gain.gain.setValueAtTime(0.14, t + i * 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+      osc.connect(gain);
+      gain.connect(this.masterGain!);
+      osc.start(t + i * 0.025);
+      osc.stop(t + 0.26);
+    });
+  }
+
+  public playIonStrike(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(940, t);
+    osc.frequency.exponentialRampToValueAtTime(52, t + 0.45);
+    gain.gain.setValueAtTime(0.28, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.5);
+  }
+
+  public playChristmasJackpot(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const master = this.masterGain;
+    const t = ctx.currentTime;
+    // Festive sleigh bell arpeggio (E5-E5-E5, E5-E5-E5, E5-G5-C5-D5-E5!)
+    const notes = [659.25, 659.25, 659.25, 783.99, 523.25, 587.33, 659.25, 1046.5];
+    notes.forEach((freq, idx) => {
+      const st = t + idx * 0.11;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, st);
+      gain.gain.setValueAtTime(0.18, st);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.36);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(st);
+      osc.stop(st + 0.38);
+    });
+  }
 }
 
 export const soundFX = new ProceduralAudioEngine();

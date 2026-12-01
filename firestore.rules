@@ -38,8 +38,20 @@ service cloud.firestore {
 
     function isValidCarId(carId) {
       return carId is string &&
+        carId.size() >= 1 &&
         carId.size() <= 20 &&
-        carId in ['viper', 'interceptor', 'titan', 'phantom', 'volt', 'valkyrie'];
+        carId in [
+          'viper',
+          'interceptor',
+          'titan',
+          'phantom',
+          'volt',
+          'valkyrie',
+          'kurogane',
+          'blockster',
+          'nebula',
+          'sleigh'
+        ];
     }
 
     function isValidUpgrades(up) {
@@ -50,6 +62,48 @@ service cloud.firestore {
         up.turbo is int && up.turbo >= 1 && up.turbo <= 5 &&
         up.handling is int && up.handling >= 1 && up.handling <= 5 &&
         up.armor is int && up.armor >= 1 && up.armor <= 5;
+    }
+
+    function isValidTuning(t) {
+      return t is map &&
+        t.keys().hasAll(['gearRatio', 'suspension', 'downforce']) &&
+        t.keys().hasOnly(['gearRatio', 'suspension', 'downforce']) &&
+        t.gearRatio is int && t.gearRatio >= -5 && t.gearRatio <= 5 &&
+        t.suspension is int && t.suspension >= -5 && t.suspension <= 5 &&
+        t.downforce is int && t.downforce >= -5 && t.downforce <= 5;
+    }
+
+    function isValidCustomization(c) {
+      return c is map &&
+        c.keys().hasAll(['livery', 'rimFinish', 'underglowColor']) &&
+        c.keys().hasOnly(['livery', 'rimFinish', 'underglowColor']) &&
+        c.livery is string &&
+        c.livery.size() >= 1 &&
+        c.livery.size() <= 20 &&
+        c.livery in ['none', 'stripes', 'carbon_hood', 'two_tone'] &&
+        c.rimFinish is string &&
+        c.rimFinish.size() >= 1 &&
+        c.rimFinish.size() <= 20 &&
+        c.rimFinish in ['titanium', 'bronze', 'carbon', 'neon'] &&
+        c.underglowColor is string &&
+        c.underglowColor.size() <= 16 &&
+        c.underglowColor.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidLapValue(v) {
+      return (v is int || v is float) && v >= 4000 && v <= 3600000;
+    }
+
+    function isValidBestLapsByMap(m) {
+      return m is map &&
+        m.keys().size() <= 6 &&
+        m.keys().hasOnly(['canyon', 'voxel', 'sakura', 'orbital', 'glacier', 'foundry']) &&
+        (!('canyon' in m) || isValidLapValue(m.canyon)) &&
+        (!('voxel' in m) || isValidLapValue(m.voxel)) &&
+        (!('sakura' in m) || isValidLapValue(m.sakura)) &&
+        (!('orbital' in m) || isValidLapValue(m.orbital)) &&
+        (!('glacier' in m) || isValidLapValue(m.glacier)) &&
+        (!('foundry' in m) || isValidLapValue(m.foundry));
     }
 
     function dataFirstIsMap(items) {
@@ -116,9 +170,16 @@ service cloud.firestore {
           'paintColor',
           'unlockedCars',
           'upgrades',
+          'tuning',
+          'customization',
           'wins',
           'racesPlayed',
+          'cupsWon',
+          'knockoutWins',
           'bestLapMs',
+          'bestLapsByMap',
+          'sleighSerial',
+          'lastFreeSpinDateKey',
           'infiniteCoins',
           'dailyMissions',
           'loginStreak',
@@ -140,15 +201,36 @@ service cloud.firestore {
         data.paintColor.matches('^#[0-9a-fA-F]{6}$') &&
         data.unlockedCars is list &&
         data.unlockedCars.size() >= 1 &&
-        data.unlockedCars.size() <= 6 &&
+        data.unlockedCars.size() <= 10 &&
         data.unlockedCars[0] is string &&
-        data.unlockedCars.hasOnly(['viper', 'interceptor', 'titan', 'phantom', 'volt', 'valkyrie']) &&
+        data.unlockedCars.hasOnly([
+          'viper',
+          'interceptor',
+          'titan',
+          'phantom',
+          'volt',
+          'valkyrie',
+          'kurogane',
+          'blockster',
+          'nebula',
+          'sleigh'
+        ]) &&
         isValidUpgrades(data.upgrades) &&
+        (!('tuning' in data) || isValidTuning(data.tuning)) &&
+        (!('customization' in data) || isValidCustomization(data.customization)) &&
         data.wins is int &&
         data.wins >= 0 &&
         data.racesPlayed is int &&
         data.racesPlayed >= 0 &&
+        (!('cupsWon' in data) || (data.cupsWon is int && data.cupsWon >= 0)) &&
+        (!('knockoutWins' in data) || (data.knockoutWins is int && data.knockoutWins >= 0)) &&
         (!('bestLapMs' in data) || data.bestLapMs == null || ((data.bestLapMs is int || data.bestLapMs is float) && data.bestLapMs >= 0)) &&
+        (!('bestLapsByMap' in data) || isValidBestLapsByMap(data.bestLapsByMap)) &&
+        (!('sleighSerial' in data) || data.sleighSerial == null || (data.sleighSerial is int && data.sleighSerial >= 1 && data.sleighSerial <= 359)) &&
+        (!('lastFreeSpinDateKey' in data) || (
+          data.lastFreeSpinDateKey is string &&
+          (data.lastFreeSpinDateKey == '' || (data.lastFreeSpinDateKey.size() == 10 && data.lastFreeSpinDateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        )) &&
         (!('infiniteCoins' in data) || data.infiniteCoins is bool) &&
         (!('dailyMissions' in data) || isValidDailyMissions(data.dailyMissions)) &&
         (!('loginStreak' in data) || isValidLoginStreak(data.loginStreak)) &&
@@ -160,7 +242,12 @@ service cloud.firestore {
       return data.coins == 500 &&
         data.wins == 0 &&
         data.racesPlayed == 0 &&
+        (!('cupsWon' in data) || data.cupsWon == 0) &&
+        (!('knockoutWins' in data) || data.knockoutWins == 0) &&
         (!('bestLapMs' in data) || data.bestLapMs == null) &&
+        (!('bestLapsByMap' in data) || data.bestLapsByMap.keys().size() == 0) &&
+        (!('sleighSerial' in data) || data.sleighSerial == null) &&
+        (!('lastFreeSpinDateKey' in data) || data.lastFreeSpinDateKey == '') &&
         data.carModel == 'viper' &&
         data.unlockedCars.size() == 1 &&
         data.unlockedCars[0] == 'viper' &&
@@ -182,7 +269,24 @@ service cloud.firestore {
         next.wins <= prev.wins + 5 &&
         next.racesPlayed >= prev.racesPlayed &&
         next.racesPlayed <= prev.racesPlayed + 5 &&
+        (!('cupsWon' in prev) ? (!('cupsWon' in next) || next.cupsWon <= 1) : ('cupsWon' in next && next.cupsWon >= prev.cupsWon && next.cupsWon <= prev.cupsWon + 1)) &&
+        (!('knockoutWins' in prev) ? (!('knockoutWins' in next) || next.knockoutWins <= 1) : ('knockoutWins' in next && next.knockoutWins >= prev.knockoutWins && next.knockoutWins <= prev.knockoutWins + 1)) &&
         next.unlockedCars.hasAll(prev.unlockedCars) &&
+        (
+          !('sleigh' in next.unlockedCars) ||
+          ('sleigh' in prev.unlockedCars) ||
+          (
+            existsAfter(/databases/$(database)/documents/events/christmas_sleigh/claims/$(next.uid)) &&
+            'sleighSerial' in next &&
+            next.sleighSerial != null &&
+            next.sleighSerial == getAfter(/databases/$(database)/documents/events/christmas_sleigh/claims/$(next.uid)).data.serialNumber
+          )
+        ) &&
+        (
+          !('sleighSerial' in prev) || prev.sleighSerial == null
+            ? true
+            : ('sleighSerial' in next && next.sleighSerial == prev.sleighSerial)
+        ) &&
         next.upgrades.engine >= prev.upgrades.engine &&
         next.upgrades.turbo >= prev.upgrades.turbo &&
         next.upgrades.handling >= prev.upgrades.handling &&
@@ -223,7 +327,9 @@ service cloud.firestore {
           'carModel',
           'paintColor',
           'bestLapMs',
+          'bestLapsByMap',
           'wins',
+          'cupsWon',
           'racesPlayed',
           'updatedAt'
         ]) &&
@@ -240,11 +346,41 @@ service cloud.firestore {
         (data.bestLapMs is int || data.bestLapMs is float) &&
         data.bestLapMs >= 4000 &&
         data.bestLapMs <= 3600000 &&
+        (!('bestLapsByMap' in data) || isValidBestLapsByMap(data.bestLapsByMap)) &&
         data.wins is int &&
         data.wins >= 0 &&
+        (!('cupsWon' in data) || (data.cupsWon is int && data.cupsWon >= 0)) &&
         data.racesPlayed is int &&
         data.racesPlayed >= 0 &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidSleighEvent(data) {
+      return data is map &&
+        data.keys().hasAll(['totalCopies', 'claimedCount', 'updatedAt']) &&
+        data.keys().hasOnly(['totalCopies', 'claimedCount', 'updatedAt']) &&
+        data.totalCopies is int &&
+        data.totalCopies == 359 &&
+        data.claimedCount is int &&
+        data.claimedCount >= 0 &&
+        data.claimedCount <= 359 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSleighClaim(data, userId) {
+      return data is map &&
+        data.keys().hasAll(['uid', 'playerName', 'serialNumber', 'claimedAt']) &&
+        data.keys().hasOnly(['uid', 'playerName', 'serialNumber', 'claimedAt']) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.playerName is string &&
+        data.playerName.size() >= 1 &&
+        data.playerName.size() <= 14 &&
+        data.serialNumber is int &&
+        data.serialNumber >= 1 &&
+        data.serialNumber <= 359 &&
+        data.claimedAt is timestamp;
     }
 
     match /users/{userId} {
@@ -279,9 +415,16 @@ service cloud.firestore {
               'paintColor',
               'unlockedCars',
               'upgrades',
+              'tuning',
+              'customization',
               'wins',
               'racesPlayed',
+              'cupsWon',
+              'knockoutWins',
               'bestLapMs',
+              'bestLapsByMap',
+              'sleighSerial',
+              'lastFreeSpinDateKey',
               'infiniteCoins',
               'dailyMissions',
               'loginStreak',
@@ -297,7 +440,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn() &&
         resource.data.bestLapMs >= 4000 &&
-        request.query.limit <= 10;
+        request.query.limit <= 25;
 
       allow create: if isSignedIn() &&
         isValidId(userId) &&
@@ -317,6 +460,7 @@ service cloud.firestore {
           (
             isOwner(userId) &&
             incoming().wins >= existing().wins &&
+            (!('cupsWon' in existing()) || incoming().cupsWon >= existing().cupsWon) &&
             incoming().racesPlayed >= existing().racesPlayed &&
             incoming().bestLapMs <= existing().bestLapMs &&
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -324,7 +468,9 @@ service cloud.firestore {
               'carModel',
               'paintColor',
               'bestLapMs',
+              'bestLapsByMap',
               'wins',
+              'cupsWon',
               'racesPlayed',
               'updatedAt'
             ])
@@ -332,6 +478,51 @@ service cloud.firestore {
         );
 
       allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && eventId == 'christmas_sleigh';
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(eventId) &&
+        eventId == 'christmas_sleigh' &&
+        isValidSleighEvent(incoming()) &&
+        incoming().claimedCount == 1 &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/events/christmas_sleigh/claims/$(request.auth.uid));
+
+      allow update: if isSignedIn() &&
+        isValidId(eventId) &&
+        eventId == 'christmas_sleigh' &&
+        isValidSleighEvent(incoming()) &&
+        incoming().totalCopies == existing().totalCopies &&
+        incoming().claimedCount == existing().claimedCount + 1 &&
+        incoming().claimedCount <= 359 &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['claimedCount', 'updatedAt']) &&
+        !exists(/databases/$(database)/documents/events/christmas_sleigh/claims/$(request.auth.uid)) &&
+        existsAfter(/databases/$(database)/documents/events/christmas_sleigh/claims/$(request.auth.uid));
+
+      allow delete: if isAdmin() && isValidId(eventId);
+
+      match /claims/{userId} {
+        allow get: if isSignedIn() && isValidId(eventId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin();
+
+        allow create: if isSignedIn() &&
+          isValidId(eventId) &&
+          isValidId(userId) &&
+          eventId == 'christmas_sleigh' &&
+          isOwner(userId) &&
+          isValidSleighClaim(incoming(), userId) &&
+          incoming().uid == request.auth.uid &&
+          incoming().claimedAt == request.time &&
+          getAfter(/databases/$(database)/documents/events/christmas_sleigh).data.claimedCount == incoming().serialNumber;
+
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(eventId) && isValidId(userId);
+      }
     }
   }
 }

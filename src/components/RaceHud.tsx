@@ -3,7 +3,6 @@ import {
   Volume2,
   VolumeX,
   Pause,
-  Shield,
   Zap,
   Flame,
   Crosshair,
@@ -129,7 +128,15 @@ const POWERUP_COLORS: Record<PowerUpType, { color: string; bg: string }> = {
 function PowerUpIcon({ type }: { type: PowerUpType }) {
   if (type === 'nitro') return <Flame className="w-6 h-6 text-cyan-300" />;
   if (type === 'missile') return <Crosshair className="w-6 h-6 text-rose-400" />;
-  if (type === 'shield') return <Shield className="w-6 h-6 text-sky-300" />;
+  if (type === 'shield') {
+    return (
+      <img
+        src="./assets/shield-emblem.png"
+        alt="Shield"
+        className="w-7 h-7 object-contain drop-shadow-[0_0_6px_rgba(56,189,248,0.65)]"
+      />
+    );
+  }
   return <Zap className="w-6 h-6 text-purple-300" />;
 }
 
@@ -800,7 +807,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
           const inQueue = Boolean(
             localSocketId && arenaState.nextRaceRoster.some((r) => r.socketId === localSocketId),
           );
-          const rosterFull = arenaState.nextRaceRoster.length >= 4 && !inQueue;
+          const rosterFull = arenaState.nextRaceRoster.length >= 7 && !inQueue;
           const canVote = arenaState.phase !== 'racing' && Boolean(onVoteMap);
           return (
             <div
@@ -821,7 +828,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                     <span className="flex items-center gap-1.5 font-bold text-sky-100">
                       <Clock className="w-3.5 h-3.5 text-sky-300 shrink-0" />
                       Next Race in <span className="font-mono text-amber-300 tabular-nums">{arenaCountdownSec}s</span> ·{' '}
-                      {arenaState.nextRaceRoster.length}/4
+                      {arenaState.nextRaceRoster.length}/7
                     </span>
                     <div className="flex items-center gap-1.5">
                       {inQueue ? (
@@ -845,7 +852,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                           }}
                           className="rounded bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-950 cursor-pointer"
                         >
-                          {rosterFull ? 'Full (4/4)' : 'Join Race'}
+                          {rosterFull ? 'Full (7/7)' : 'Join Race'}
                         </button>
                       )}
                       <button
@@ -1246,8 +1253,15 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
 
           {hud.shieldTimer > 0 && (
             <div className="w-36 space-y-0.5">
-              <div className="flex justify-between text-[10px] font-semibold text-sky-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-                <span>Shield</span>
+              <div className="flex items-center justify-between text-[10px] font-semibold text-sky-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+                <span className="inline-flex items-center gap-1">
+                  <img
+                    src="./assets/shield-emblem.png"
+                    alt=""
+                    className="w-3.5 h-3.5 object-contain"
+                  />
+                  Shield
+                </span>
                 <span className="font-mono tabular-nums">{hud.shieldTimer.toFixed(1)}s</span>
               </div>
               <div className="h-1 rounded-full bg-black/60 overflow-hidden">

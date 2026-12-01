@@ -1,6 +1,23 @@
-export type PowerUpType = 'nitro' | 'missile' | 'shield' | 'emp';
+export type PowerUpType =
+  | 'nitro'
+  | 'missile'
+  | 'shield'
+  | 'emp'
+  | 'cryo_mine'
+  | 'phase_warp'
+  | 'ion_strike';
 
-export type CarModelId = 'viper' | 'interceptor' | 'titan' | 'phantom' | 'volt' | 'valkyrie';
+export type CarModelId =
+  | 'viper'
+  | 'interceptor'
+  | 'titan'
+  | 'phantom'
+  | 'volt'
+  | 'valkyrie'
+  | 'kurogane'
+  | 'blockster'
+  | 'nebula'
+  | 'sleigh';
 
 export type UpgradeKey = 'engine' | 'turbo' | 'handling' | 'armor';
 
@@ -10,6 +27,24 @@ export interface UpgradeLevels {
   handling: number; // 1..5
   armor: number; // 1..5
 }
+
+export interface TuningConfig {
+  gearRatio: number; // -5 (accel) .. +5 (top speed)
+  suspension: number; // -5 (drift slip) .. +5 (grip)
+  downforce: number; // -5 (low drag) .. +5 (cornering)
+}
+
+export type RimFinish = 'titanium' | 'bronze' | 'carbon' | 'neon';
+export type LiveryPattern = 'none' | 'stripes' | 'carbon_hood' | 'two_tone';
+
+export interface PlayerCustomization {
+  livery: LiveryPattern;
+  rimFinish: RimFinish;
+  underglowColor: string;
+}
+
+export type GameMode = 'gp' | 'knockout' | 'time_trial' | 'cup';
+export type AiDifficulty = 'rookie' | 'pro' | 'ace';
 
 export type MissionMetric =
   | 'top3'
@@ -54,6 +89,8 @@ export interface LoginStreakState {
   recentLoginDates?: string[]; // Sorted ascending YYYY-MM-DD check-in dates (max 45)
 }
 
+export type TrackMapId = 'canyon' | 'voxel' | 'sakura' | 'orbital' | 'glacier' | 'foundry';
+
 export interface PlayerProfile {
   playerName: string;
   nameChosen?: boolean;
@@ -62,9 +99,16 @@ export interface PlayerProfile {
   paintColor: string;
   unlockedCars: CarModelId[];
   upgrades: UpgradeLevels;
+  tuning?: TuningConfig;
+  customization?: PlayerCustomization;
   wins: number;
   racesPlayed?: number;
+  cupsWon?: number;
+  knockoutWins?: number;
   bestLapMs: number | null;
+  bestLapsByMap?: Partial<Record<TrackMapId, number>>;
+  sleighSerial?: number | null;
+  lastFreeSpinDateKey?: string;
   infiniteCoins?: boolean;
   dailyMissions?: DailyMissionState;
   loginStreak?: LoginStreakState;
@@ -76,7 +120,9 @@ export interface LeaderboardEntry {
   carModel: CarModelId;
   paintColor: string;
   bestLapMs: number;
+  bestLapsByMap?: Partial<Record<TrackMapId, number>>;
   wins: number;
+  cupsWon?: number;
   racesPlayed: number;
 }
 
@@ -85,6 +131,8 @@ export interface CarModelSpec {
   name: string;
   tagline: string;
   cost: number;
+  wheelOnly?: boolean;
+  limitedTotal?: number;
   baseSpeedBonus: number;
   baseHandlingBonus: number;
   baseArmorBonus: number;
@@ -116,6 +164,7 @@ export interface RacerNetState {
   isBot: boolean;
   carModel: CarModelId;
   paintColor: string;
+  customization?: PlayerCustomization;
   gridSlot: number;
   pos: Vec3Tuple;
   quat: QuatTuple;
@@ -128,15 +177,15 @@ export interface RacerNetState {
   activePowerUp: PowerUpType | null;
   shieldActive: boolean;
   nitroActive: boolean;
+  phaseWarpActive?: boolean;
   spinning: boolean;
   empSlowed: boolean;
+  eliminated?: boolean;
   finished: boolean;
   finishTimeMs: number | null;
   bestLapMs: number | null;
   vehicleMode?: 'car' | 'jet';
 }
-
-export type TrackMapId = 'canyon' | 'glacier' | 'cybercity' | 'caldera';
 
 export interface LobbyPlayer {
   id: string;
@@ -148,6 +197,23 @@ export interface LobbyPlayer {
   carModel: CarModelId;
   paintColor: string;
   upgrades: UpgradeLevels;
+  tuning?: TuningConfig;
+  customization?: PlayerCustomization;
+}
+
+export interface CupStandingRow {
+  id: string;
+  name: string;
+  color: string;
+  points: number;
+}
+
+export interface CupStatePayload {
+  active: boolean;
+  round: number; // 1..3
+  totalRounds: number;
+  mapOrder: TrackMapId[];
+  standings: CupStandingRow[];
 }
 
 export interface LobbyRoomState {
@@ -155,6 +221,9 @@ export interface LobbyRoomState {
   status: 'waiting' | 'racing' | 'finished';
   hostId: string | null;
   mapId?: TrackMapId;
+  mode?: GameMode;
+  aiDifficulty?: AiDifficulty;
+  cupState?: CupStatePayload | null;
   players: LobbyPlayer[];
 }
 
@@ -166,6 +235,8 @@ export interface ArenaParticipant {
   carModel: CarModelId;
   paintColor: string;
   upgrades: UpgradeLevels;
+  tuning?: TuningConfig;
+  customization?: PlayerCustomization;
   isAdmin?: boolean;
 }
 
@@ -173,6 +244,9 @@ export interface ArenaStatePayload {
   phase: ArenaPhase;
   activeRoomId: string | null;
   mapId: TrackMapId;
+  mode?: GameMode;
+  aiDifficulty?: AiDifficulty;
+  cupState?: CupStatePayload | null;
   activeRacersCount: number;
   activeHumanIds: string[];
   raceStartedAt: number | null;
@@ -279,6 +353,16 @@ export interface HudSnapshot {
   nitroTimer: number;
   driftCharge: number; // 0..1
   driftTier: 0 | 1 | 2 | 3;
+  driftChain?: number;
+  driftChainWindow?: number;
+  slipstreamRatio?: number;
+  incomingThreat?: 'missile' | 'ion_strike' | null;
+  gameMode?: GameMode;
+  knockoutNextElimSec?: number | null;
+  isEliminated?: boolean;
+  ghostDeltaMs?: number | null;
+  cupRound?: number;
+  cupTotalRounds?: number;
   isDrifting: boolean;
   countdownText: string | null;
   wrongWay: boolean;

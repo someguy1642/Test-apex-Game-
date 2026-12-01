@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Persistent player racing account, garage unlocks, upgrades, and career stats.",
+      "description": "Persistent player racing account, garage unlocks, tuning, visual customization, and career stats.",
       "type": "object",
       "properties": {
         "uid": {
@@ -28,7 +28,7 @@
         "carModel": {
           "type": "string",
           "description": "Currently equipped car chassis ID.",
-          "enum": ["viper", "interceptor", "titan", "phantom", "volt", "valkyrie"],
+          "enum": ["viper", "interceptor", "titan", "phantom", "volt", "valkyrie", "kurogane", "blockster", "nebula", "sleigh"],
           "maxLength": 20
         },
         "paintColor": {
@@ -39,11 +39,19 @@
         },
         "unlockedCars": {
           "type": "array",
-          "description": "List of unlocked car chassis IDs (max 6)."
+          "description": "List of unlocked car chassis IDs (max 10)."
         },
         "upgrades": {
           "type": "object",
           "description": "Upgrade levels (1..5) for engine, turbo, handling, armor."
+        },
+        "tuning": {
+          "type": "object",
+          "description": "Performance fine-tuning sliders (-5..+5) for gearRatio, suspension, downforce."
+        },
+        "customization": {
+          "type": "object",
+          "description": "Visual trims ({ livery, rimFinish, underglowColor })."
         },
         "wins": {
           "type": "integer",
@@ -53,9 +61,30 @@
           "type": "integer",
           "description": "Total career races completed."
         },
+        "cupsWon": {
+          "type": "integer",
+          "description": "Total 3-race Cup championships won."
+        },
+        "knockoutWins": {
+          "type": "integer",
+          "description": "Total Knockout survival wins."
+        },
         "bestLapMs": {
           "type": "number",
           "description": "Fastest lap time in milliseconds, or null if none set."
+        },
+        "bestLapsByMap": {
+          "type": "object",
+          "description": "Best lap times keyed by TrackMapId."
+        },
+        "sleighSerial": {
+          "type": "integer",
+          "description": "Serialized limited-edition Crimson Noel Sleigh copy number (1..359) or null."
+        },
+        "lastFreeSpinDateKey": {
+          "type": "string",
+          "description": "UTC date key YYYY-MM-DD when the daily free Christmas Wheel spin was used.",
+          "maxLength": 10
         },
         "infiniteCoins": {
           "type": "boolean",
@@ -67,7 +96,7 @@
         },
         "loginStreak": {
           "type": "object",
-          "description": "Daily login streak state ({ currentStreak, longestStreak, lastLoginDateKey, recentLoginDates }) driving race coin bonus multipliers and login calendar history."
+          "description": "Daily login streak state ({ currentStreak, longestStreak, lastLoginDateKey, recentLoginDates })."
         },
         "createdAt": {
           "type": "string",
@@ -97,7 +126,7 @@
     },
     "LeaderboardEntry": {
       "title": "LeaderboardEntry",
-      "description": "Public racing leaderboard entry containing only non-PII racer stats and fastest lap time.",
+      "description": "Public racing leaderboard entry containing only non-PII racer stats and fastest lap times.",
       "type": "object",
       "properties": {
         "uid": {
@@ -108,14 +137,14 @@
         },
         "playerName": {
           "type": "string",
-          "description": "Driver callsign displayed on the Global Top 10 leaderboard.",
+          "description": "Driver callsign displayed on leaderboards.",
           "minLength": 1,
           "maxLength": 14
         },
         "carModel": {
           "type": "string",
           "description": "Equipped car chassis ID used by the racer.",
-          "enum": ["viper", "interceptor", "titan", "phantom", "volt", "valkyrie"],
+          "enum": ["viper", "interceptor", "titan", "phantom", "volt", "valkyrie", "kurogane", "blockster", "nebula", "sleigh"],
           "maxLength": 20
         },
         "paintColor": {
@@ -128,9 +157,17 @@
           "type": "number",
           "description": "Fastest recorded lap time in milliseconds (>= 4000 and <= 3600000)."
         },
+        "bestLapsByMap": {
+          "type": "object",
+          "description": "Fastest lap times per circuit map."
+        },
         "wins": {
           "type": "integer",
           "description": "Total career race wins."
+        },
+        "cupsWon": {
+          "type": "integer",
+          "description": "Total Cup championships won."
         },
         "racesPlayed": {
           "type": "integer",
@@ -152,6 +189,56 @@
         "racesPlayed",
         "updatedAt"
       ]
+    },
+    "ChristmasSleighEvent": {
+      "title": "ChristmasSleighEvent",
+      "description": "Global supply counter enforcing a hard 359-copy cap on the limited Crimson Noel Sleigh.",
+      "type": "object",
+      "properties": {
+        "totalCopies": {
+          "type": "integer",
+          "description": "Fixed total edition cap (359)."
+        },
+        "claimedCount": {
+          "type": "integer",
+          "description": "Atomic count of claimed serials (0..359)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest claim."
+        }
+      },
+      "required": ["totalCopies", "claimedCount", "updatedAt"]
+    },
+    "ChristmasSleighClaim": {
+      "title": "ChristmasSleighClaim",
+      "description": "Immutable per-user serialized ownership record (#001..#359) for the Crimson Noel Sleigh.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "description": "Callsign at claim time.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "serialNumber": {
+          "type": "integer",
+          "description": "Unique serialized copy index between 1 and 359."
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when claimed."
+        }
+      },
+      "required": ["uid", "playerName", "serialNumber", "claimedAt"]
     }
   },
   "firestore": {
@@ -159,13 +246,25 @@
       "schema": {
         "$ref": "#/entities/UserProfile"
       },
-      "description": "Owner-isolated player account profile storing callsign, garage progression, and career stats."
+      "description": "Owner-isolated player account profile storing callsign, garage progression, tuning, and career stats."
     },
     "/leaderboard/{userId}": {
       "schema": {
         "$ref": "#/entities/LeaderboardEntry"
       },
-      "description": "Public signed-in readable Global Top 10 lap-time leaderboard split from private account state."
+      "description": "Public signed-in readable lap-time leaderboard split from private account state."
+    },
+    "/events/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/ChristmasSleighEvent"
+      },
+      "description": "Seasonal limited-edition event counter (christmas_sleigh, max 359 copies)."
+    },
+    "/events/{eventId}/claims/{userId}": {
+      "schema": {
+        "$ref": "#/entities/ChristmasSleighClaim"
+      },
+      "description": "Per-user serialized edition claim document under the parent event."
     }
   }
 }

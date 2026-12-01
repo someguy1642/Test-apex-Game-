@@ -1,5 +1,14 @@
-import type { CarModelId, PlayerProfile, TrackMapId, UpgradeKey } from '../shared/types';
-import { CAR_MODELS, getUpgradeCost } from './catalog';
+import type {
+  CarModelId,
+  LiveryPattern,
+  PlayerCustomization,
+  PlayerProfile,
+  RimFinish,
+  TrackMapId,
+  TuningConfig,
+  UpgradeKey,
+} from '../shared/types';
+import { CAR_MODELS, DEFAULT_CUSTOMIZATION, DEFAULT_TUNING, getUpgradeCost } from './catalog';
 import { DEFAULT_TRACK_MAP_ID, VALID_TRACK_MAP_IDS } from './maps';
 import { ensureTodayMissions } from './missions';
 import { syncLoginStreak } from './streak';
@@ -10,7 +19,19 @@ const WELCOME_SEEN_KEY = 'apex_overdrive_welcome_v1';
 const STREAK_NOTICE_KEY = 'apex_overdrive_streak_notice_v1';
 const DAILY_CLAIM_KEY = 'apex_overdrive_daily_claim_v1';
 const SELECTED_MAP_KEY = 'apex_overdrive_selected_map_v1';
+const GHOST_STORAGE_PREFIX = 'apex_overdrive_ghost_v1_';
 let activeStorageScope = 'guest';
+
+export interface StoredGhostSample {
+  t: number;
+  p: [number, number, number];
+  q: [number, number, number, number];
+}
+
+export interface StoredTimeTrialGhost {
+  lapMs: number;
+  samples: StoredGhostSample[];
+}
 
 function normalizeScope(scope: string): string {
   const clean = scope.trim().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -121,6 +142,47 @@ export function clearStoredProfile(): void {
   }
 }
 
+const VALID_LIVERIES: ReadonlySet<LiveryPattern> = new Set(['none', 'stripes', 'carbon_hood', 'two_tone']);
+const VALID_RIMS: ReadonlySet<RimFinish> = new Set(['titanium', 'bronze', 'carbon', 'neon']);
+
+function sanitizeTuneVal(v: unknown): number {
+  if (typeof v !== 'number' || Number.isNaN(v)) return 0;
+  return Math.max(-5, Math.min(5, Math.round(v)));
+}
+
+export function sanitizeTuning(raw: Partial<TuningConfig> | undefined): TuningConfig {
+  return {
+    gearRatio: sanitizeTuneVal(raw?.gearRatio),
+    suspension: sanitizeTuneVal(raw?.suspension),
+    downforce: sanitizeTuneVal(raw?.downforce),
+  };
+}
+
+export function sanitizeCustomization(raw: Partial<PlayerCustomization> | undefined): PlayerCustomization {
+  const livery = typeof raw?.livery === 'string' && VALID_LIVERIES.has(raw.livery as LiveryPattern)
+    ? (raw.livery as LiveryPattern)
+    : DEFAULT_CUSTOMIZATION.livery;
+  const rimFinish = typeof raw?.rimFinish === 'string' && VALID_RIMS.has(raw.rimFinish as RimFinish)
+    ? (raw.rimFinish as RimFinish)
+    : DEFAULT_CUSTOMIZATION.rimFinish;
+  const underglowColor =
+    typeof raw?.underglowColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.underglowColor.trim())
+      ? raw.underglowColor.trim()
+      : DEFAULT_CUSTOMIZATION.underglowColor;
+  return { livery, rimFinish, underglowColor };
+}
+
+function sanitizeBestLapsByMap(raw: unknown): Partial<Record<TrackMapId, number>> {
+  const clean: Partial<Record<TrackMapId, number>> = {};
+  if (!raw || typeof raw !== 'object') return clean;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (VALID_TRACK_MAP_IDS.has(k) && typeof v === 'number' && Number.isFinite(v) && v >= 4000 && v <= 3600000) {
+      clean[k as TrackMapId] = Math.round(v);
+    }
+  }
+  return clean;
+}
+
 const DEFAULT_PROFILE: PlayerProfile = {
   playerName: 'APEX-01',
   nameChosen: false,
@@ -134,9 +196,16 @@ const DEFAULT_PROFILE: PlayerProfile = {
     handling: 1,
     armor: 1,
   },
+  tuning: { ...DEFAULT_TUNING },
+  customization: { ...DEFAULT_CUSTOMIZATION },
   wins: 0,
   racesPlayed: 0,
+  cupsWon: 0,
+  knockoutWins: 0,
   bestLapMs: null,
+  bestLapsByMap: {},
+  sleighSerial: null,
+  lastFreeSpinDateKey: '',
   infiniteCoins: false,
 };
 
@@ -146,6 +215,9 @@ export function createFreshDefaultProfile(playerName = 'APEX-01'): PlayerProfile
     playerName: playerName.trim().slice(0, 14) || 'APEX-01',
     unlockedCars: [...DEFAULT_PROFILE.unlockedCars],
     upgrades: { ...DEFAULT_PROFILE.upgrades },
+    tuning: { ...DEFAULT_TUNING },
+    customization: { ...DEFAULT_CUSTOMIZATION },
+    bestLapsByMap: {},
     dailyMissions: ensureTodayMissions(),
     loginStreak: syncLoginStreak().streak,
   };
@@ -166,6 +238,10 @@ const VALID_CAR_MODELS: ReadonlySet<string> = new Set<CarModelId>([
   'phantom',
   'volt',
   'valkyrie',
+  'kurogane',
+  'blockster',
+  'nebula',
+  'sleigh',
 ]);
 
 export function loadProfile(): PlayerProfile {
@@ -176,6 +252,9 @@ export function loadProfile(): PlayerProfile {
         ...DEFAULT_PROFILE,
         unlockedCars: [...DEFAULT_PROFILE.unlockedCars],
         upgrades: { ...DEFAULT_PROFILE.upgrades },
+        tuning: { ...DEFAULT_TUNING },
+        customization: { ...DEFAULT_CUSTOMIZATION },
+        bestLapsByMap: {},
         dailyMissions: ensureTodayMissions(),
         loginStreak: syncLoginStreak().streak,
       };
@@ -184,7 +263,13 @@ export function loadProfile(): PlayerProfile {
     }
     const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
     const parsedUnlocked = Array.isArray(parsed.unlockedCars)
-      ? parsed.unlockedCars.filter((c): c is CarModelId => typeof c === 'string' && VALID_CAR_MODELS.has(c))
+      ? Array.from(
+          new Set(
+            parsed.unlockedCars.filter(
+              (c): c is CarModelId => typeof c === 'string' && VALID_CAR_MODELS.has(c),
+            ),
+          ),
+        )
       : [];
     const carModel: CarModelId =
       typeof parsed.carModel === 'string' && VALID_CAR_MODELS.has(parsed.carModel)
@@ -195,6 +280,18 @@ export function loadProfile(): PlayerProfile {
         ? parsed.playerName.slice(0, 14)
         : DEFAULT_PROFILE.playerName;
     const syncedStreak = syncLoginStreak(parsed.loginStreak);
+    const sleighSerial =
+      typeof parsed.sleighSerial === 'number' &&
+      Number.isInteger(parsed.sleighSerial) &&
+      parsed.sleighSerial >= 1 &&
+      parsed.sleighSerial <= 359
+        ? parsed.sleighSerial
+        : null;
+    const lastFreeSpinDateKey =
+      typeof parsed.lastFreeSpinDateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.lastFreeSpinDateKey)
+        ? parsed.lastFreeSpinDateKey
+        : '';
+
     const result: PlayerProfile = {
       playerName,
       nameChosen: Boolean(parsed.nameChosen),
@@ -208,10 +305,18 @@ export function loadProfile(): PlayerProfile {
         handling: clampLevel(parsed.upgrades?.handling),
         armor: clampLevel(parsed.upgrades?.armor),
       },
+      tuning: sanitizeTuning(parsed.tuning),
+      customization: sanitizeCustomization(parsed.customization),
       wins: typeof parsed.wins === 'number' && parsed.wins >= 0 ? Math.floor(parsed.wins) : 0,
       racesPlayed:
         typeof parsed.racesPlayed === 'number' && parsed.racesPlayed >= 0 ? Math.floor(parsed.racesPlayed) : 0,
+      cupsWon: typeof parsed.cupsWon === 'number' && parsed.cupsWon >= 0 ? Math.floor(parsed.cupsWon) : 0,
+      knockoutWins:
+        typeof parsed.knockoutWins === 'number' && parsed.knockoutWins >= 0 ? Math.floor(parsed.knockoutWins) : 0,
       bestLapMs: typeof parsed.bestLapMs === 'number' ? parsed.bestLapMs : null,
+      bestLapsByMap: sanitizeBestLapsByMap(parsed.bestLapsByMap),
+      sleighSerial,
+      lastFreeSpinDateKey,
       infiniteCoins: isKingAdmin(playerName) ? Boolean(parsed.infiniteCoins) : false,
       dailyMissions: ensureTodayMissions(parsed.dailyMissions),
       loginStreak: syncedStreak.streak,
@@ -225,6 +330,9 @@ export function loadProfile(): PlayerProfile {
       ...DEFAULT_PROFILE,
       unlockedCars: [...DEFAULT_PROFILE.unlockedCars],
       upgrades: { ...DEFAULT_PROFILE.upgrades },
+      tuning: { ...DEFAULT_TUNING },
+      customization: { ...DEFAULT_CUSTOMIZATION },
+      bestLapsByMap: {},
       dailyMissions: ensureTodayMissions(),
       loginStreak: syncLoginStreak().streak,
     };
@@ -269,7 +377,7 @@ export function purchaseOrSelectCar(profile: PlayerProfile, carId: CarModelId): 
     return next;
   }
   const spec = CAR_MODELS.find((c) => c.id === carId);
-  if (!spec) return null;
+  if (!spec || spec.wheelOnly) return null;
   const infinite = hasInfiniteCoins(profile);
   if (!infinite && profile.coins < spec.cost) return null;
   const next: PlayerProfile = {
@@ -277,6 +385,27 @@ export function purchaseOrSelectCar(profile: PlayerProfile, carId: CarModelId): 
     coins: infinite ? profile.coins : profile.coins - spec.cost,
     carModel: carId,
     unlockedCars: [...profile.unlockedCars, carId],
+  };
+  saveProfile(next);
+  return next;
+}
+
+export function updateTuning(profile: PlayerProfile, patch: Partial<TuningConfig>): PlayerProfile {
+  const next: PlayerProfile = {
+    ...profile,
+    tuning: sanitizeTuning({ ...(profile.tuning ?? DEFAULT_TUNING), ...patch }),
+  };
+  saveProfile(next);
+  return next;
+}
+
+export function updateCustomization(
+  profile: PlayerProfile,
+  patch: Partial<PlayerCustomization>,
+): PlayerProfile {
+  const next: PlayerProfile = {
+    ...profile,
+    customization: sanitizeCustomization({ ...(profile.customization ?? DEFAULT_CUSTOMIZATION), ...patch }),
   };
   saveProfile(next);
   return next;
@@ -305,11 +434,12 @@ export function addAdminCoins(profile: PlayerProfile, amount: number): PlayerPro
 
 export function grantAllUnlocks(profile: PlayerProfile, alsoEnableInfinite = false): PlayerProfile | null {
   if (!isKingAdmin(profile.playerName)) return null;
-  const allCars = CAR_MODELS.map((c) => c.id);
+  const storeCars = CAR_MODELS.filter((c) => !c.wheelOnly).map((c) => c.id);
+  const preservedSleigh: CarModelId[] = profile.unlockedCars.includes('sleigh') ? ['sleigh'] : [];
   const infiniteCoins = alsoEnableInfinite ? true : Boolean(profile.infiniteCoins);
   const next: PlayerProfile = {
     ...profile,
-    unlockedCars: allCars,
+    unlockedCars: Array.from(new Set<CarModelId>([...storeCars, ...preservedSleigh])),
     upgrades: {
       engine: 5,
       turbo: 5,
@@ -321,6 +451,46 @@ export function grantAllUnlocks(profile: PlayerProfile, alsoEnableInfinite = fal
   };
   saveProfile(next);
   return next;
+}
+
+export function loadTimeTrialGhost(mapId: TrackMapId): StoredTimeTrialGhost | null {
+  try {
+    const raw = window.localStorage.getItem(`${GHOST_STORAGE_PREFIX}${activeStorageScope}_${mapId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredTimeTrialGhost>;
+    if (typeof parsed.lapMs !== 'number' || !Array.isArray(parsed.samples) || parsed.samples.length < 2) {
+      return null;
+    }
+    return {
+      lapMs: parsed.lapMs,
+      samples: parsed.samples.slice(0, 1400),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveTimeTrialGhost(
+  mapId: TrackMapId,
+  lapMs: number,
+  samples: StoredGhostSample[],
+): boolean {
+  if (!Number.isFinite(lapMs) || lapMs < 4000 || !Array.isArray(samples) || samples.length < 2) {
+    return false;
+  }
+  const existing = loadTimeTrialGhost(mapId);
+  if (existing && existing.lapMs <= lapMs) {
+    return false;
+  }
+  try {
+    window.localStorage.setItem(
+      `${GHOST_STORAGE_PREFIX}${activeStorageScope}_${mapId}`,
+      JSON.stringify({ lapMs: Math.round(lapMs), samples: samples.slice(0, 1400) }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface UnlockedCasePaint {
@@ -367,4 +537,3 @@ export function unlockCasePaint(hex: string, name: string): boolean {
   }
   return true;
 }
-

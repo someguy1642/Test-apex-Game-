@@ -3,9 +3,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as CANNON from 'cannon-es';
 import type { Socket } from 'socket.io-client';
 import type {
+  AiDifficulty,
   CarModelId,
+  GameMode,
   HudSnapshot,
   LobbyPlayer,
+  PlayerCustomization,
   PlayerProfile,
   PodiumEntry,
   PowerUpType,
@@ -20,9 +23,10 @@ import type {
   TrackMapId,
   TrollActionType,
   TrollEventPayload,
+  TuningConfig,
   UpgradeLevels,
 } from '../shared/types';
-import { computeCarStats, PODIUM_REWARDS, type ComputedCarStats } from './catalog';
+import { computeCarStats, DEFAULT_CUSTOMIZATION, DEFAULT_TUNING, PODIUM_REWARDS, type ComputedCarStats } from './catalog';
 import { DEFAULT_TRACK_MAP_ID, getTrackMapConfig } from './maps';
 import { createProceduralTextures, type ProceduralTextureSet } from './materials';
 import { buildCarRig, preloadPublicCarModels, type CarRig } from './carMesh';
@@ -36,9 +40,20 @@ import {
   type MilitaryBaseWorld,
   type MilitaryJetRig,
 } from './militaryBase';
-import { RaceEffectsManager, type MissileActor } from './effects';
+import {
+  RaceEffectsManager,
+  type CryoMineActor,
+  type IonStrikeActor,
+  type MissileActor,
+} from './effects';
 import { createConfiguredRenderer, scheduleSoftwareFrame } from './glUtils';
 import { soundFX } from './audio';
+
+export interface GhostSample {
+  t: number;
+  p: [number, number, number];
+  q: [number, number, number, number];
+}
 
 export interface InputState {
   forward: boolean;
@@ -62,6 +77,7 @@ interface RacerEntity {
   isRemoteHuman: boolean;
   carModel: CarModelId;
   paintColor: string;
+  customization: PlayerCustomization;
   gridSlot: number;
   stats: ComputedCarStats;
   rig: CarRig;
@@ -81,14 +97,21 @@ interface RacerEntity {
   bestLapMs: number | null;
   finished: boolean;
   finishTimeMs: number | null;
+  eliminated: boolean;
   activePowerUp: PowerUpType | null;
   nitroTimer: number;
   shieldTimer: number;
+  phaseWarpTimer: number;
   spinTimer: number;
   empSlowTimer: number;
   boostPadCooldown: number;
   oilCooldown: number;
+  hazardCooldown: number;
   driftCharge: number;
+  driftChain: number;
+  driftChainTimer: number;
+  prevDriftTier: 0 | 1 | 2 | 3;
+  slipstreamRatio: number;
   isDrifting: boolean;
   wasDrifting: boolean;
   grounded: boolean;
@@ -117,7 +140,72 @@ interface FloatingPopupInternal {
 }
 
 const TOTAL_LAPS = 3;
-const POWERUP_POOL: PowerUpType[] = ['nitro', 'missile', 'shield', 'emp'];
+
+function rollWeightedPowerUp(position: number, totalRacers: number, difficulty: AiDifficulty): PowerUpType {
+  const rankRatio = totalRacers <= 1 ? 0.5 : (position - 1) / (totalRacers - 1);
+  const diffBias = difficulty === 'ace' ? 0.05 : 0;
+
+  let weights: ReadonlyArray<{ type: PowerUpType; weight: number }>;
+  if (rankRatio <= 0.34) {
+    // Leader / Front-pack: defensive & trap biased
+    weights = [
+      { type: 'shield', weight: 32 },
+      { type: 'cryo_mine', weight: 26 },
+      { type: 'emp', weight: 16 },
+      { type: 'nitro', weight: 14 },
+      { type: 'missile', weight: 8 },
+      { type: 'phase_warp', weight: 4 },
+    ];
+  } else if (rankRatio <= 0.7) {
+    // Mid-pack: full tactical arsenal
+    weights = [
+      { type: 'nitro', weight: 22 },
+      { type: 'missile', weight: 20 },
+      { type: 'shield', weight: 20 },
+      { type: 'cryo_mine', weight: 14 },
+      { type: 'emp', weight: 12 },
+      { type: 'phase_warp', weight: 8 },
+      { type: 'ion_strike', weight: 4 + diffBias * 20 },
+    ];
+  } else {
+    // Catch-up pack: high-impact recovery items
+    weights = [
+      { type: 'phase_warp', weight: 26 },
+      { type: 'nitro', weight: 24 },
+      { type: 'ion_strike', weight: 18 },
+      { type: 'missile', weight: 18 },
+      { type: 'shield', weight: 10 },
+      { type: 'emp', weight: 4 },
+    ];
+  }
+
+  const total = weights.reduce((acc, w) => acc + w.weight, 0);
+  let cursor = Math.random() * total;
+  for (const entry of weights) {
+    cursor -= entry.weight;
+    if (cursor <= 0) return entry.type;
+  }
+  return 'nitro';
+}
+
+function getChassisMass(carModel: CarModelId): number {
+  switch (carModel) {
+    case 'titan':
+      return 180;
+    case 'blockster':
+      return 168;
+    case 'sleigh':
+      return 150;
+    case 'valkyrie':
+    case 'nebula':
+      return 130;
+    case 'interceptor':
+    case 'kurogane':
+      return 138;
+    default:
+      return 145;
+  }
+}
 
 // Module-scope reusable math objects (zero GC in render loop)
 const _v1 = new THREE.Vector3();
@@ -174,8 +262,26 @@ export class RaceSimulationEngine {
   private titleCarKey = '';
   private racers: RacerEntity[] = [];
   private missiles: MissileActor[] = [];
+  private cryoMines: CryoMineActor[] = [];
+  private ionStrikes: IonStrikeActor[] = [];
   private popups: FloatingPopupInternal[] = [];
   private popupNextId = 1;
+
+  // Game mode, AI difficulty, Cup, Threat, Time Trial Ghost & Holiday Snow state
+  private gameMode: GameMode = 'gp';
+  private aiDifficulty: AiDifficulty = 'pro';
+  private cupRound = 1;
+  private cupTotalRounds = 3;
+  private threatBeepCooldown = 0;
+  private knockoutTimer = 28;
+  private ghostFrames: GhostSample[] | null = null;
+  private ghostRig: CarRig | null = null;
+  private currentLapSamples: GhostSample[] = [];
+  private bestLapSamples: GhostSample[] | null = null;
+  private ghostSampleAccum = 0;
+  private winterSnowEnabled = false;
+  private snowPoints: THREE.Points | null = null;
+  private snowPositions: Float32Array | null = null;
 
   // Post-race replay recording & playback state
   private replayFrames: ReplayKeyframe[] = [];
@@ -255,6 +361,7 @@ export class RaceSimulationEngine {
   private spectatorOnly = false;
   private spectateTargetId: string | null = null;
   private spectateCamMode: 'chase' | 'heli' = 'chase';
+  private playerNoShieldStreak = 0;
 
   private input: InputState = {
     forward: false,
@@ -415,8 +522,42 @@ export class RaceSimulationEngine {
     return this.currentMapId;
   }
 
+  public setWinterSnow(enabled: boolean): void {
+    this.winterSnowEnabled = enabled;
+    if (enabled && !this.snowPoints) {
+      const count = this.isSoftwareGl ? 320 : 680;
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] = (Math.random() - 0.5) * 160;
+        positions[i * 3 + 1] = Math.random() * 55;
+        positions[i * 3 + 2] = (Math.random() - 0.5) * 160;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const mat = new THREE.PointsMaterial({
+        color: 0xf8fafc,
+        size: 0.72,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      });
+      this.snowPositions = positions;
+      this.snowPoints = new THREE.Points(geo, mat);
+      this.snowPoints.frustumCulled = false;
+      this.scene.add(this.snowPoints);
+    }
+    if (this.snowPoints) {
+      this.snowPoints.visible = enabled;
+    }
+  }
+
+  public getBestLapGhostSamples(): GhostSample[] | null {
+    return this.bestLapSamples;
+  }
+
   public setTitleShowcase(profile: PlayerProfile): void {
-    const key = `${profile.carModel}:${profile.paintColor}:${profile.upgrades.engine}-${profile.upgrades.turbo}-${profile.upgrades.handling}-${profile.upgrades.armor}`;
+    const custom = { ...DEFAULT_CUSTOMIZATION, ...(profile.customization ?? {}) };
+    const key = `${profile.carModel}:${profile.paintColor}:${profile.upgrades.engine}-${profile.upgrades.turbo}-${profile.upgrades.handling}-${profile.upgrades.armor}:${custom.livery}:${custom.rimFinish}:${custom.underglowColor}`;
     if (this.mode === 'title' && this.titleCarRig && this.titleCarKey === key) {
       return;
     }
@@ -440,6 +581,7 @@ export class RaceSimulationEngine {
       carModel: profile.carModel,
       paintColor: profile.paintColor,
       upgrades: profile.upgrades,
+      customization: custom,
       isSoftwareGl: this.isSoftwareGl,
       contactShadowMap: this.textures.contactShadowMap,
     });
@@ -458,6 +600,11 @@ export class RaceSimulationEngine {
     profile: PlayerProfile;
     spectator?: boolean;
     mapId?: TrackMapId;
+    gameMode?: GameMode;
+    aiDifficulty?: AiDifficulty;
+    cupRound?: number;
+    cupTotalRounds?: number;
+    ghostFrames?: GhostSample[] | null;
   }): void {
     if (options.mapId) {
       this.setTrackMap(options.mapId);
@@ -470,12 +617,28 @@ export class RaceSimulationEngine {
       this.titleCarRig = null;
     }
 
+    this.gameMode = options.gameMode ?? 'gp';
+    this.aiDifficulty = options.aiDifficulty ?? 'pro';
+    this.cupRound = options.cupRound ?? 1;
+    this.cupTotalRounds = options.cupTotalRounds ?? 3;
+    this.knockoutTimer = 28;
+    this.threatBeepCooldown = 0;
+    this.ghostFrames = options.ghostFrames ?? null;
+    this.currentLapSamples = [];
+    this.bestLapSamples = null;
+    this.ghostSampleAccum = 0;
+
+    const effectiveRoster =
+      this.gameMode === 'time_trial'
+        ? options.roster.filter((lp) => lp.id === options.localPlayerId)
+        : options.roster;
+
     this.replayFrames = [];
     this.replayRacersMeta = [];
     this.replaySampleAccum = 0.05;
     this.lastFinishedReplay = null;
     this.replayRecorderFocusId = options.spectator
-      ? (options.roster[0]?.id ?? options.localPlayerId)
+      ? (effectiveRoster[0]?.id ?? options.localPlayerId)
       : options.localPlayerId;
     this.replayRecorderName = options.profile.playerName;
 
@@ -503,6 +666,7 @@ export class RaceSimulationEngine {
     this.playerRpmRatio = 0.14;
     this.playerGear = 1;
     this.playerSmoothedSteer = 0;
+    this.playerNoShieldStreak = 0;
     this.militaryMode = 'none';
     this.rocketCooldown = 0;
     this.moonGravity = false;
@@ -514,7 +678,7 @@ export class RaceSimulationEngine {
     if (this.playerJetRig) this.playerJetRig.root.visible = false;
     this.militaryBase.setParkedJetVisible(true);
 
-    // Reset track collectibles
+    // Reset track collectibles & scatter props
     for (const box of this.track.itemBoxes) {
       box.active = true;
       box.respawnTimer = 0;
@@ -526,8 +690,17 @@ export class RaceSimulationEngine {
       coin.respawnTimer = 0;
       coin.mesh.visible = true;
     }
+    for (const sp of this.track.scatterProps) {
+      sp.hit = false;
+      sp.respawnTimer = 0;
+      sp.position.copy(sp.basePos);
+      sp.vel.set(0, 0, 0);
+      sp.angVel.set(0, 0, 0);
+      sp.mesh.position.copy(sp.basePos);
+      sp.mesh.quaternion.copy(sp.baseQuat);
+    }
 
-    for (const lp of options.roster) {
+    for (const lp of effectiveRoster) {
       const isPlayer = !this.spectatorOnly && lp.id === this.playerId;
       const isBot = lp.isBot;
       const isRemoteHuman = !isPlayer && !isBot;
@@ -536,11 +709,18 @@ export class RaceSimulationEngine {
       const upgrades: UpgradeLevels = isPlayer ? options.profile.upgrades : lp.upgrades;
       const carModel: CarModelId = isPlayer ? options.profile.carModel : lp.carModel;
       const paintColor: string = isPlayer ? options.profile.paintColor : lp.paintColor;
+      const tuning: TuningConfig = isPlayer
+        ? { ...DEFAULT_TUNING, ...(options.profile.tuning ?? {}) }
+        : { ...DEFAULT_TUNING, ...(lp.tuning ?? {}) };
+      const customization: PlayerCustomization = isPlayer
+        ? { ...DEFAULT_CUSTOMIZATION, ...(options.profile.customization ?? {}) }
+        : { ...DEFAULT_CUSTOMIZATION, ...(lp.customization ?? {}) };
 
       const rig = buildCarRig({
         carModel,
         paintColor,
         upgrades,
+        customization,
         isSoftwareGl: this.isSoftwareGl,
         contactShadowMap: this.textures.contactShadowMap,
       });
@@ -552,16 +732,8 @@ export class RaceSimulationEngine {
 
       let body: CANNON.Body | null = null;
       if (simulatedLocally) {
-        const mass =
-          carModel === 'titan'
-            ? 180
-            : carModel === 'valkyrie'
-              ? 130
-              : carModel === 'interceptor'
-                ? 138
-                : 145;
         body = new CANNON.Body({
-          mass,
+          mass: getChassisMass(carModel),
           shape: new CANNON.Box(new CANNON.Vec3(1.05, 0.45, 2.2)),
           position: new CANNON.Vec3(grid.position.x, grid.position.y + 0.42, grid.position.z),
           quaternion: new CANNON.Quaternion(grid.quaternion.x, grid.quaternion.y, grid.quaternion.z, grid.quaternion.w),
@@ -582,8 +754,9 @@ export class RaceSimulationEngine {
         isRemoteHuman,
         carModel,
         paintColor,
+        customization,
         gridSlot: lp.gridSlot,
-        stats: computeCarStats(carModel, upgrades),
+        stats: computeCarStats(carModel, upgrades, tuning),
         rig,
         body,
         pos: grid.position.clone(),
@@ -601,14 +774,21 @@ export class RaceSimulationEngine {
         bestLapMs: null,
         finished: false,
         finishTimeMs: null,
+        eliminated: false,
         activePowerUp: null,
         nitroTimer: 0,
         shieldTimer: 0,
+        phaseWarpTimer: 0,
         spinTimer: 0,
         empSlowTimer: 0,
         boostPadCooldown: 0,
         oilCooldown: 0,
+        hazardCooldown: 0,
         driftCharge: 0,
+        driftChain: 0,
+        driftChainTimer: 0,
+        prevDriftTier: 0,
+        slipstreamRatio: 0,
         isDrifting: false,
         wasDrifting: false,
         grounded: true,
@@ -626,6 +806,23 @@ export class RaceSimulationEngine {
         currentScale: 1,
         hyperChaosTimer: 0,
       });
+    }
+
+    // Spawn Time Trial Holographic Ghost Car if prior best lap exists
+    if (this.gameMode === 'time_trial' && this.ghostFrames && this.ghostFrames.length >= 2) {
+      this.ghostRig = buildCarRig({
+        carModel: options.profile.carModel,
+        paintColor: '#38bdf8',
+        upgrades: options.profile.upgrades,
+        customization: options.profile.customization,
+        isSoftwareGl: this.isSoftwareGl,
+        contactShadowMap: this.textures.contactShadowMap,
+      });
+      this.ghostRig.setGhostMode(true);
+      const grid = this.track.getGridTransform(0);
+      this.ghostRig.root.position.copy(grid.position);
+      this.ghostRig.root.quaternion.copy(grid.quaternion);
+      this.scene.add(this.ghostRig.root);
     }
 
     // Bind collision event on player body for camera shake & bump audio
@@ -740,6 +937,7 @@ export class RaceSimulationEngine {
     this.playerRpmRatio = 0.14;
     this.playerGear = 1;
     this.playerSmoothedSteer = 0;
+    this.playerNoShieldStreak = 0;
     this.militaryMode = 'none';
     this.rocketCooldown = 0;
     this.moonGravity = false;
@@ -767,6 +965,7 @@ export class RaceSimulationEngine {
       carModel: options.profile.carModel,
       paintColor: options.profile.paintColor,
       upgrades: options.profile.upgrades,
+      customization: options.profile.customization,
       isSoftwareGl: this.isSoftwareGl,
       contactShadowMap: this.textures.contactShadowMap,
     });
@@ -775,14 +974,7 @@ export class RaceSimulationEngine {
     rig.root.quaternion.copy(grid.quaternion);
     this.scene.add(rig.root);
 
-    const mass =
-      options.profile.carModel === 'titan'
-        ? 180
-        : options.profile.carModel === 'valkyrie'
-          ? 130
-          : options.profile.carModel === 'interceptor'
-            ? 138
-            : 145;
+    const mass = getChassisMass(options.profile.carModel);
     const body = new CANNON.Body({
       mass,
       shape: new CANNON.Box(new CANNON.Vec3(1.05, 0.45, 2.2)),
@@ -803,8 +995,9 @@ export class RaceSimulationEngine {
       isRemoteHuman: false,
       carModel: options.profile.carModel,
       paintColor: options.profile.paintColor,
+      customization: { ...DEFAULT_CUSTOMIZATION, ...(options.profile.customization ?? {}) },
       gridSlot: 0,
-      stats: computeCarStats(options.profile.carModel, options.profile.upgrades),
+      stats: computeCarStats(options.profile.carModel, options.profile.upgrades, options.profile.tuning),
       rig,
       body,
       pos: grid.position.clone(),
@@ -822,14 +1015,21 @@ export class RaceSimulationEngine {
       bestLapMs: null,
       finished: false,
       finishTimeMs: null,
+      eliminated: false,
       activePowerUp: null,
       nitroTimer: 0,
       shieldTimer: 0,
+      phaseWarpTimer: 0,
       spinTimer: 0,
       empSlowTimer: 0,
       boostPadCooldown: 0,
       oilCooldown: 0,
+      hazardCooldown: 0,
       driftCharge: 0,
+      driftChain: 0,
+      driftChainTimer: 0,
+      prevDriftTier: 0,
+      slipstreamRatio: 0,
       isDrifting: false,
       wasDrifting: false,
       grounded: true,
@@ -882,10 +1082,12 @@ export class RaceSimulationEngine {
     }
 
     const upgrades: UpgradeLevels = { engine: 2, turbo: 2, handling: 2, armor: 2 };
+    const customization = { ...DEFAULT_CUSTOMIZATION, ...(state.customization ?? {}) };
     const rig = buildCarRig({
       carModel: state.carModel || 'viper',
       paintColor: state.paintColor || '#38bdf8',
       upgrades,
+      customization,
       isSoftwareGl: this.isSoftwareGl,
       contactShadowMap: this.textures.contactShadowMap,
     });
@@ -903,6 +1105,7 @@ export class RaceSimulationEngine {
       isRemoteHuman: true,
       carModel: state.carModel || 'viper',
       paintColor: state.paintColor || '#38bdf8',
+      customization,
       gridSlot: this.racers.length,
       stats: computeCarStats(state.carModel || 'viper', upgrades),
       rig,
@@ -922,14 +1125,21 @@ export class RaceSimulationEngine {
       bestLapMs: null,
       finished: false,
       finishTimeMs: null,
+      eliminated: false,
       activePowerUp: null,
       nitroTimer: 0,
       shieldTimer: 0,
+      phaseWarpTimer: 0,
       spinTimer: 0,
       empSlowTimer: 0,
       boostPadCooldown: 0,
       oilCooldown: 0,
+      hazardCooldown: 0,
       driftCharge: 0,
+      driftChain: 0,
+      driftChainTimer: 0,
+      prevDriftTier: 0,
+      slipstreamRatio: 0,
       isDrifting: false,
       wasDrifting: false,
       grounded: true,
@@ -1395,6 +1605,8 @@ export class RaceSimulationEngine {
     r.activePowerUp = state.activePowerUp;
     r.shieldTimer = state.shieldActive ? Math.max(r.shieldTimer, 0.5) : 0;
     r.nitroTimer = state.nitroActive ? Math.max(r.nitroTimer, 0.3) : 0;
+    r.phaseWarpTimer = state.phaseWarpActive ? Math.max(r.phaseWarpTimer, 0.3) : 0;
+    r.eliminated = Boolean(state.eliminated);
     r.spinTimer = state.spinning ? Math.max(r.spinTimer, 0.3) : 0;
     r.empSlowTimer = state.empSlowed ? Math.max(r.empSlowTimer, 0.3) : 0;
     r.finished = state.finished;
@@ -1442,6 +1654,36 @@ export class RaceSimulationEngine {
     }
   }
 
+  public handleRemoteCryoMine(payload: { mineId: string; ownerId: string; position: { x: number; y: number; z: number } }): void {
+    const pos = new THREE.Vector3(payload.position.x, payload.position.y, payload.position.z);
+    const mesh = this.effects.createCryoMineMesh();
+    mesh.position.copy(pos);
+    this.cryoMines.push({
+      id: payload.mineId,
+      ownerId: payload.ownerId,
+      mesh,
+      pos,
+      life: 16,
+      armDelay: 0.45,
+    });
+  }
+
+  public handleRemoteIonStrike(payload: { strikeId: string; ownerId: string; targetId: string | null; position: { x: number; y: number; z: number } }): void {
+    const pos = new THREE.Vector3(payload.position.x, payload.position.y, payload.position.z);
+    const beamMesh = this.effects.createIonBeamMesh();
+    beamMesh.position.copy(pos);
+    this.ionStrikes.push({
+      id: payload.strikeId,
+      ownerId: payload.ownerId,
+      targetId: payload.targetId,
+      pos,
+      beamMesh,
+      timer: 1.35,
+      maxTimer: 1.35,
+      detonated: false,
+    });
+  }
+
   public handleRemoteItemConsumed(boxId: string, respawnAtMs: number): void {
     const box = this.track.itemBoxes.find((b) => b.id === boxId);
     if (!box) return;
@@ -1451,7 +1693,7 @@ export class RaceSimulationEngine {
     box.mesh.visible = false;
   }
 
-  public handleRemotePlayerHit(targetId: string, attackerId: string, sourceType: 'missile' | 'emp'): void {
+  public handleRemotePlayerHit(targetId: string, attackerId: string, sourceType: 'missile' | 'emp' | 'cryo' | 'ion'): void {
     const target = this.racers.find((r) => r.id === targetId);
     if (!target) return;
     if (target.isPlayer) {
@@ -1653,16 +1895,8 @@ export class RaceSimulationEngine {
     this.isHost = true;
     for (const r of this.racers) {
       if (r.isBot && !r.body) {
-        const mass =
-          r.carModel === 'titan'
-            ? 180
-            : r.carModel === 'valkyrie'
-              ? 130
-              : r.carModel === 'interceptor'
-                ? 138
-                : 145;
         const body = new CANNON.Body({
-          mass,
+          mass: getChassisMass(r.carModel),
           shape: new CANNON.Box(new CANNON.Vec3(1.05, 0.45, 2.2)),
           position: new CANNON.Vec3(r.pos.x, r.pos.y + 0.42, r.pos.z),
           quaternion: new CANNON.Quaternion(r.quat.x, r.quat.y, r.quat.z, r.quat.w),
@@ -1716,6 +1950,20 @@ export class RaceSimulationEngine {
         } else {
           this.stepRace(dt);
         }
+      }
+
+      if (this.winterSnowEnabled && this.snowPoints && this.snowPositions) {
+        this.snowPoints.position.set(this.camera.position.x, 0, this.camera.position.z);
+        const pos = this.snowPositions;
+        const n = pos.length / 3;
+        for (let i = 0; i < n; i++) {
+          pos[i * 3] += Math.sin(this.elapsed * 0.9 + i) * dt * 2.2;
+          pos[i * 3 + 1] -= (7.5 + (i % 5) * 1.1) * dt;
+          if (pos[i * 3 + 1] < -2) {
+            pos[i * 3 + 1] = 48 + Math.random() * 8;
+          }
+        }
+        (this.snowPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
       }
 
       this.renderer.render(this.scene, this.camera);
@@ -1795,6 +2043,7 @@ export class RaceSimulationEngine {
 
     // 1. Apply racer steering/propulsion BEFORE physics integration
     for (const r of this.racers) {
+      if (r.eliminated) continue;
       if (r.isPlayer && this.militaryMode === 'jet') {
         this.stepJetFlight(r, dt);
         continue;
@@ -1842,6 +2091,7 @@ export class RaceSimulationEngine {
     if (raceActive) {
       this.enforceCarSeparation();
       for (const r of this.racers) {
+        if (r.eliminated) continue;
         if (r.isPlayer && this.militaryMode === 'jet') continue;
         if (r.body && (r.isPlayer || (r.isBot && this.isHost))) {
           this.enforceMapContainment(r);
@@ -1851,6 +2101,11 @@ export class RaceSimulationEngine {
 
     // 4. Sync render transforms & visuals
     for (const r of this.racers) {
+      if (r.eliminated) {
+        r.rig.root.visible = false;
+        if (r.remoteJetRig) r.remoteJetRig.root.visible = false;
+        continue;
+      }
       if (r.isPlayer && this.militaryMode === 'jet') {
         r.rig.root.visible = false;
         continue;
@@ -1910,10 +2165,11 @@ export class RaceSimulationEngine {
         pitch,
         roll,
         bounceY: r.suspensionBounce,
-        nitroActive: r.nitroTimer > 0,
+        nitroActive: r.nitroTimer > 0 || r.phaseWarpTimer > 0,
         shieldActive: r.shieldTimer > 0,
         braking: isBraking,
         spinning: r.spinTimer > 0,
+        phaseWarpActive: r.phaseWarpTimer > 0,
       });
 
       // Drift sparks & tire skid marks
@@ -1935,8 +2191,107 @@ export class RaceSimulationEngine {
       }
     }
 
-    // Update missiles
+    // Update missiles, cryo mines, ion strikes, and Time Trial Ghost
     this.stepMissiles(dt);
+    this.stepCryoMines(dt);
+    this.stepIonStrikes(dt);
+
+    if (this.threatBeepCooldown > 0) this.threatBeepCooldown = Math.max(0, this.threatBeepCooldown - dt);
+
+    // Knockout mode periodic elimination check (host / local authoritative)
+    if (raceActive && this.gameMode === 'knockout' && !this.isTrackWait) {
+      const activeRacers = this.racers.filter((r) => !r.eliminated);
+      if (activeRacers.length > 1) {
+        this.knockoutTimer -= dt;
+        if (this.knockoutTimer <= 0) {
+          const candidates = activeRacers.filter((r) => !r.finished);
+          if (candidates.length > 1) {
+            candidates.sort((a, b) => a.totalProgress - b.totalProgress);
+            const victim = candidates[0];
+            victim.eliminated = true;
+            this.effects.spawnBurst(victim.pos, 26, 0xff2e55, 14, 0.6, 1.3);
+            soundFX.playExplosion();
+            this.showBanner(`KNOCKOUT: ${victim.name} ELIMINATED!`, 'warning', 2.0);
+            if (victim.isPlayer) {
+              this.isSpectating = true;
+              const nextAlive = activeRacers.find((x) => x.id !== victim.id);
+              if (nextAlive) this.spectateTargetId = nextAlive.id;
+            }
+            const remaining = this.racers.filter((r) => !r.eliminated);
+            if (remaining.length <= 1) {
+              const survivor = remaining[0];
+              if (survivor) {
+                survivor.finished = true;
+                survivor.finishTimeMs = Math.max(0, nowMs - this.raceStartTimeMs);
+                this.finishRace(this.getPlayerRacer() ?? survivor);
+                return;
+              }
+            }
+          }
+          this.knockoutTimer = 18;
+        }
+      }
+    }
+
+    // Time Trial Ghost Sampling & Playback
+    const ttPlayer = this.getPlayerRacer();
+    if (raceActive && this.gameMode === 'time_trial' && ttPlayer && !ttPlayer.finished) {
+      const lapMs = Math.max(0, nowMs - ttPlayer.lapStartTimeMs);
+      this.ghostSampleAccum += dt;
+      if (this.ghostSampleAccum >= 0.05 && this.currentLapSamples.length < 4000) {
+        this.ghostSampleAccum = 0;
+        this.currentLapSamples.push({
+          t: Math.round(lapMs),
+          p: [
+            Math.round(ttPlayer.pos.x * 100) / 100,
+            Math.round(ttPlayer.pos.y * 100) / 100,
+            Math.round(ttPlayer.pos.z * 100) / 100,
+          ],
+          q: [
+            Math.round(ttPlayer.quat.x * 1000) / 1000,
+            Math.round(ttPlayer.quat.y * 1000) / 1000,
+            Math.round(ttPlayer.quat.z * 1000) / 1000,
+            Math.round(ttPlayer.quat.w * 1000) / 1000,
+          ],
+        });
+      }
+      if (this.ghostRig && this.ghostFrames && this.ghostFrames.length >= 2) {
+        const gf = this.ghostFrames;
+        const maxT = gf[gf.length - 1].t;
+        const t = Math.min(maxT, lapMs);
+        let lo = 0;
+        let hi = gf.length - 1;
+        while (lo < hi - 1) {
+          const mid = (lo + hi) >> 1;
+          if (gf[mid].t <= t) lo = mid;
+          else hi = mid;
+        }
+        const a = gf[lo];
+        const b = gf[hi];
+        const span = Math.max(1, b.t - a.t);
+        const alpha = b === a ? 0 : THREE.MathUtils.clamp((t - a.t) / span, 0, 1);
+        this.ghostRig.root.position.set(
+          THREE.MathUtils.lerp(a.p[0], b.p[0], alpha),
+          THREE.MathUtils.lerp(a.p[1], b.p[1], alpha),
+          THREE.MathUtils.lerp(a.p[2], b.p[2], alpha),
+        );
+        _q1.set(a.q[0], a.q[1], a.q[2], a.q[3]);
+        _q2.set(b.q[0], b.q[1], b.q[2], b.q[3]);
+        this.ghostRig.root.quaternion.copy(_q1).slerp(_q2, alpha);
+        this.ghostRig.updateVisuals({
+          dt,
+          speed: 55,
+          steerAngle: 0,
+          pitch: 0,
+          roll: 0,
+          bounceY: 0,
+          nitroActive: false,
+          shieldActive: false,
+          braking: false,
+          spinning: false,
+        });
+      }
+    }
 
     // Update particles & rings
     this.effects.update(dt);
@@ -1957,7 +2312,9 @@ export class RaceSimulationEngine {
     // Update Player / Spectator Camera & Dynamic RPM-Driven Engine Audio
     const player = this.getPlayerRacer();
     let spectateTarget = this.isSpectating
-      ? this.racers.find((r) => r.id === this.spectateTargetId) ?? this.racers[0]
+      ? this.racers.find((r) => r.id === this.spectateTargetId && !r.eliminated) ??
+        this.racers.find((r) => !r.eliminated) ??
+        this.racers[0]
       : undefined;
     if (spectateTarget) {
       this.spectateTargetId = spectateTarget.id;
@@ -1998,10 +2355,10 @@ export class RaceSimulationEngine {
     if (this.mode === 'racing' && !this.isTrackWait) {
       if (!this.spectatorOnly && player && player.finished) {
         this.finishRace(player);
-      } else if (this.spectatorOnly) {
+      } else if (this.spectatorOnly || (this.gameMode === 'knockout' && player?.eliminated)) {
         const finishedLeader = this.racers.find((r) => r.finished);
         if (finishedLeader) {
-          this.finishRace(finishedLeader);
+          this.finishRace(player ?? finishedLeader);
         }
       }
     }
@@ -2029,15 +2386,21 @@ export class RaceSimulationEngine {
     // Timers
     if (r.nitroTimer > 0) r.nitroTimer = Math.max(0, r.nitroTimer - dt);
     if (r.shieldTimer > 0) r.shieldTimer = Math.max(0, r.shieldTimer - dt);
+    if (r.phaseWarpTimer > 0) r.phaseWarpTimer = Math.max(0, r.phaseWarpTimer - dt);
     if (r.spinTimer > 0) r.spinTimer = Math.max(0, r.spinTimer - dt);
     if (r.empSlowTimer > 0) r.empSlowTimer = Math.max(0, r.empSlowTimer - dt);
     if (r.boostPadCooldown > 0) r.boostPadCooldown = Math.max(0, r.boostPadCooldown - dt);
     if (r.oilCooldown > 0) r.oilCooldown = Math.max(0, r.oilCooldown - dt);
+    if (r.hazardCooldown > 0) r.hazardCooldown = Math.max(0, r.hazardCooldown - dt);
     if (r.reverseTimer > 0) r.reverseTimer = Math.max(0, r.reverseTimer - dt);
     if (r.freezeTimer > 0) r.freezeTimer = Math.max(0, r.freezeTimer - dt);
     if (r.hyperChaosTimer > 0) r.hyperChaosTimer = Math.max(0, r.hyperChaosTimer - dt);
+    if (r.driftChainTimer > 0) {
+      r.driftChainTimer = Math.max(0, r.driftChainTimer - dt);
+      if (r.driftChainTimer <= 0) r.driftChain = 0;
+    }
 
-    // Determine controls (player or AI bot / spectator autopilot)
+    // Determine controls (player or Smarter AI bot / spectator autopilot)
     let throttle = 0;
     let steerInput = 0;
     let wantDrift = false;
@@ -2058,10 +2421,52 @@ export class RaceSimulationEngine {
         this.input.useItemPressed = false;
       }
     } else {
-      // AI Bot navigation (also drives player car smoothly after crossing finish line)
-      const lookIdx = (r.nearestIdx + 12) % TRACK_SAMPLES;
+      // Smarter AI Navigation with Difficulty Tiers + Hazard/Item Awareness
+      const lookStep = this.aiDifficulty === 'ace' ? 16 : this.aiDifficulty === 'pro' ? 13 : 10;
+      const lookIdx = (r.nearestIdx + lookStep) % TRACK_SAMPLES;
+      const farIdx = (r.nearestIdx + lookStep + 12) % TRACK_SAMPLES;
+      const curSample = this.track.samples[r.nearestIdx % TRACK_SAMPLES];
       const targetSample = this.track.samples[lookIdx];
-      _v1.copy(targetSample.point).addScaledVector(targetSample.right, r.botLaneOffset);
+      const farSample = this.track.samples[farIdx];
+
+      let desiredLane = r.botLaneOffset;
+      // Nudge toward active Boost Pads or Lucky Blocks ahead
+      if (!r.activePowerUp) {
+        for (const box of this.track.itemBoxes) {
+          if (!box.active) continue;
+          const dist = r.pos.distanceTo(box.position);
+          if (dist < 28) {
+            _v2.subVectors(box.position, curSample.point);
+            desiredLane = THREE.MathUtils.clamp(_v2.dot(curSample.right), -7.5, 7.5);
+            break;
+          }
+        }
+      }
+      if (this.aiDifficulty !== 'rookie') {
+        // Avoid nearby active steam vents, cryo mines, oil slicks, and moving gates
+        for (const vent of this.track.steamVents) {
+          if (!vent.active && !vent.warningActive) continue;
+          if (r.pos.distanceTo(vent.position) < 22) {
+            _v2.subVectors(vent.position, targetSample.point);
+            const vLat = _v2.dot(targetSample.right);
+            desiredLane = vLat >= 0 ? -5.5 : 5.5;
+          }
+        }
+        for (const mine of this.cryoMines) {
+          if (mine.ownerId !== r.id && r.pos.distanceTo(mine.pos) < 20) {
+            _v2.subVectors(mine.pos, targetSample.point);
+            const mLat = _v2.dot(targetSample.right);
+            desiredLane = mLat >= 0 ? -5.8 : 5.8;
+          }
+        }
+        for (const gate of this.track.movingGates) {
+          if (r.pos.distanceTo(gate.worldPos) < 24) {
+            desiredLane = gate.currentOffset >= 0 ? -6.2 : 6.2;
+          }
+        }
+      }
+
+      _v1.copy(targetSample.point).addScaledVector(targetSample.right, desiredLane);
       _v2.subVectors(_v1, r.pos);
       _forward.set(0, 0, -1).applyQuaternion(r.quat);
       _right.set(1, 0, 0).applyQuaternion(r.quat);
@@ -2069,16 +2474,34 @@ export class RaceSimulationEngine {
       const rightDot = _v2.dot(_right);
       const fwdDot = _v2.dot(_forward);
       const angleErr = Math.atan2(rightDot, fwdDot);
+      const upcomingCurve = 1 - Math.max(-1, curSample.tangent.dot(farSample.tangent));
 
-      steerInput = THREE.MathUtils.clamp(-angleErr * 2.2, -1, 1);
-      throttle = Math.abs(angleErr) > 0.65 && r.speed > 38 ? 0.25 : 0.94;
-      wantDrift = Math.abs(angleErr) > 0.55 && Math.abs(angleErr) < 1.8 && r.speed > 34;
+      const diffSpeedScale =
+        this.aiDifficulty === 'ace' ? 1.03 : this.aiDifficulty === 'pro' ? 0.95 : 0.84;
+
+      steerInput = THREE.MathUtils.clamp(-angleErr * (this.aiDifficulty === 'ace' ? 2.5 : 2.15), -1, 1);
+      const cornerSlowdown = (Math.abs(angleErr) > 0.62 || upcomingCurve > 0.48) && r.speed > 36;
+      throttle = (cornerSlowdown ? 0.42 : 0.98) * diffSpeedScale;
+      wantDrift = Math.abs(angleErr) > 0.5 && Math.abs(angleErr) < 1.8 && r.speed > 33 && this.aiDifficulty !== 'rookie';
 
       if (r.activePowerUp && !r.finished) {
         r.botItemDelay -= dt;
         if (r.botItemDelay <= 0) {
-          wantUseItem = true;
-          r.botItemDelay = 2.0 + Math.random() * 2.0;
+          const item = r.activePowerUp;
+          if (item === 'emp') {
+            wantUseItem = this.racers.some((o) => o.id !== r.id && !o.eliminated && o.pos.distanceTo(r.pos) < 15.5);
+          } else if (item === 'cryo_mine') {
+            wantUseItem = this.racers.some(
+              (o) => o.id !== r.id && !o.eliminated && o.totalProgress < r.totalProgress && o.pos.distanceTo(r.pos) < 24,
+            );
+          } else if (item === 'nitro' || item === 'phase_warp') {
+            wantUseItem = Math.abs(angleErr) < 0.35;
+          } else {
+            wantUseItem = true;
+          }
+          if (wantUseItem) {
+            r.botItemDelay = this.aiDifficulty === 'ace' ? 1.1 + Math.random() * 1.2 : 2.0 + Math.random() * 1.8;
+          }
         }
       }
     }
@@ -2174,7 +2597,6 @@ export class RaceSimulationEngine {
         body.velocity.y = Math.max(body.velocity.y, slopeTangentVy);
       }
     } else if (r.grounded && rampLiftSlope === 0) {
-      // Gently hug slopes & crests when grounded without detaching
       body.velocity.y = THREE.MathUtils.lerp(body.velocity.y, slopeTangentVy - 1.8, Math.min(1, 14 * dt));
     }
 
@@ -2189,6 +2611,26 @@ export class RaceSimulationEngine {
     const lateralSpeed = _v3.dot(_right);
     r.speed = forwardSpeed;
 
+    // Slipstream Drafting Detection (1.5m .. 26m cleanly behind another racer)
+    let draftingNow = false;
+    if (!inBase && forwardSpeed > 22 && !r.isDrifting) {
+      for (const other of this.racers) {
+        if (other.id === r.id || other.eliminated) continue;
+        _v2.subVectors(other.pos, r.pos);
+        const dist = _v2.length();
+        if (dist > 2.2 && dist < 26) {
+          _v2.divideScalar(dist);
+          if (_v2.dot(_forward) > 0.88) {
+            draftingNow = true;
+            break;
+          }
+        }
+      }
+    }
+    r.slipstreamRatio = draftingNow
+      ? Math.min(1, r.slipstreamRatio + dt * 0.72)
+      : Math.max(0, r.slipstreamRatio - dt * 1.45);
+
     // Align chassis up-axis smoothly with track surface normal when grounded
     if (r.grounded) {
       _q2.setFromUnitVectors(_up, surfaceUp);
@@ -2196,7 +2638,18 @@ export class RaceSimulationEngine {
       body.quaternion.set(_q1.x, _q1.y, _q1.z, _q1.w);
     }
 
-    // Steering & Drift mechanics (minimum steering floor allows turning even from 0 KM/H)
+    // Ice patch traction check
+    let onIcePatch = false;
+    if (!inBase) {
+      for (const patch of this.track.icePatches) {
+        if (r.pos.distanceToSquared(patch.position) < patch.radius * patch.radius) {
+          onIcePatch = true;
+          break;
+        }
+      }
+    }
+
+    // Steering & 3-Tier Drift Boost Chaining
     const activeDrive = Math.abs(forwardSpeed) > 0.8 || Math.abs(throttle) > 0.08 || Math.abs(steerInput) > 0.08;
     const baseSpeedFactor = THREE.MathUtils.clamp(Math.abs(forwardSpeed) / 9, 0, 1);
     const speedFactor = activeDrive ? Math.max(0.58, baseSpeedFactor) : baseSpeedFactor;
@@ -2204,25 +2657,46 @@ export class RaceSimulationEngine {
     r.isDrifting = wantDrift && r.grounded && Math.abs(forwardSpeed) > 12 && Math.abs(steerInput) > 0.1;
 
     if (r.isDrifting) {
-      r.driftCharge = Math.min(1.15, r.driftCharge + dt * r.stats.driftChargeRate);
+      const iceBonus = onIcePatch ? 1.35 : 1.0;
+      r.driftCharge = Math.min(1.15, r.driftCharge + dt * r.stats.driftChargeRate * iceBonus);
+      const curTier: 0 | 1 | 2 | 3 =
+        r.driftCharge >= 1 ? 3 : r.driftCharge >= 0.7 ? 2 : r.driftCharge >= 0.35 ? 1 : 0;
+      if (r.isPlayer && curTier > r.prevDriftTier && curTier >= 1) {
+        soundFX.playDriftTierChime(curTier as 1 | 2 | 3);
+      }
+      r.prevDriftTier = curTier;
     } else {
       if (r.wasDrifting && r.driftCharge >= 0.35) {
-        const tierBoost = r.driftCharge >= 1 ? 24 : r.driftCharge >= 0.7 ? 16 : 10;
+        r.driftChain = r.driftChainTimer > 0 ? Math.min(3, r.driftChain + 1) : 1;
+        r.driftChainTimer = 2.6;
+        const chainMult = 1 + (r.driftChain - 1) * 0.2;
+        const baseImpulse = r.driftCharge >= 1 ? 24 : r.driftCharge >= 0.7 ? 16 : 10;
+        const tierBoost = baseImpulse * chainMult;
         body.velocity.x += _forward.x * tierBoost;
         body.velocity.z += _forward.z * tierBoost;
-        r.nitroTimer = Math.max(r.nitroTimer, r.driftCharge >= 1 ? 1.1 : 0.65);
+        r.nitroTimer = Math.max(r.nitroTimer, (r.driftCharge >= 1 ? 1.15 : 0.68) * chainMult);
         if (r.isPlayer) {
           this.driftBoosts++;
           soundFX.playNitroBoost();
-          this.showBanner('DRIFT BOOST!', 'boost', 1.0);
+          if (r.driftChain >= 2) {
+            const bonusCr = r.driftChain * 12;
+            this.raceCoinsEarned += bonusCr;
+            this.addPopup(`CHAIN x${r.driftChain} +${bonusCr} CR`, '#d946ef', r.pos);
+          }
+          this.showBanner(
+            r.driftChain >= 2 ? `DRIFT CHAIN x${r.driftChain}!` : 'DRIFT BOOST!',
+            'boost',
+            1.05,
+          );
         }
       }
       r.driftCharge = 0;
+      r.prevDriftTier = 0;
     }
     r.wasDrifting = r.isDrifting;
 
     r.steerAngle = THREE.MathUtils.damp(r.steerAngle, steerInput * 0.68, 14, dt);
-    const turnMultiplier = r.isDrifting ? 1.32 : 1.12;
+    const turnMultiplier = r.isDrifting ? 1.32 : onIcePatch ? 1.18 : 1.12;
     const highSpeedSens = r.isPlayer
       ? THREE.MathUtils.lerp(1.0, 0.90, THREE.MathUtils.clamp(Math.abs(forwardSpeed) / r.stats.maxSpeed, 0, 1))
       : 1.0;
@@ -2234,12 +2708,15 @@ export class RaceSimulationEngine {
       body.quaternion.set(_q1.x, _q1.y, _q1.z, _q1.w);
     }
 
-    // Acceleration & Top Speed
+    // Acceleration & Top Speed (with Phase Warp + Slipstream + Difficulty)
     const empPenalty = r.empSlowTimer > 0 ? 0.56 : 1.0;
     const hyperMult = r.hyperChaosTimer > 0 ? 1.65 : 1.0;
+    const phaseMult = r.phaseWarpTimer > 0 ? 1.28 : 1.0;
     const nitroMult = r.nitroTimer > 0 ? 1.36 : 1.0;
-    const effectiveMaxSpeed = r.stats.maxSpeed * empPenalty * nitroMult * hyperMult;
-    const effectiveAccel = r.stats.accel * (r.nitroTimer > 0 ? 1.65 : 1.0) * hyperMult * empPenalty;
+    const slipMult = 1 + r.slipstreamRatio * 0.14;
+    const effectiveMaxSpeed = r.stats.maxSpeed * empPenalty * nitroMult * hyperMult * phaseMult * slipMult;
+    const effectiveAccel =
+      r.stats.accel * (r.nitroTimer > 0 ? 1.65 : 1.0) * hyperMult * empPenalty * (1 + r.slipstreamRatio * 0.22);
 
     if (r.grounded && throttle !== 0) {
       const accelPush = throttle > 0 ? effectiveAccel : effectiveAccel * 0.72;
@@ -2260,9 +2737,10 @@ export class RaceSimulationEngine {
       }
     }
 
-    // Lateral tire grip damping + subtle forward cornering grip transfer for effortless turns
+    // Lateral tire grip damping (ice patch reduces lateral grip smoothly)
     if (r.grounded) {
-      const grip = r.isDrifting ? 3.1 : r.stats.lateralGrip;
+      const baseGrip = r.isDrifting ? 3.1 : r.stats.lateralGrip;
+      const grip = onIcePatch ? Math.max(1.8, baseGrip * 0.38) : baseGrip;
       const latKill = lateralSpeed * Math.min(1, grip * dt);
       body.velocity.x -= _right.x * latKill;
       body.velocity.z -= _right.z * latKill;
@@ -2273,7 +2751,6 @@ export class RaceSimulationEngine {
         body.velocity.z += _forward.z * cornerCarry;
       }
 
-      // Natural coasting drag when off throttle
       if (throttle === 0) {
         const drag = Math.exp(-1.1 * dt);
         body.velocity.x *= drag;
@@ -2431,7 +2908,7 @@ export class RaceSimulationEngine {
     }
 
     // Oil Slicks (with per-racer cooldown so car never gets stuck in an infinite spin-out loop)
-    if (r.spinTimer <= 0 && r.oilCooldown <= 0) {
+    if (r.spinTimer <= 0 && r.oilCooldown <= 0 && r.phaseWarpTimer <= 0) {
       for (const oil of this.track.oilSlicks) {
         if (_v1.distanceToSquared(oil.position) < oil.radius * oil.radius) {
           r.oilCooldown = 2.6;
@@ -2456,7 +2933,81 @@ export class RaceSimulationEngine {
       }
     }
 
-    // Mystery Item Boxes (3s respawn)
+    // Dynamic Circuit Hazards: Timed Steam/Thermal Vents, Sweeping Barrier Gates, Scatterable Cones
+    if (r.hazardCooldown <= 0 && r.phaseWarpTimer <= 0) {
+      for (const vent of this.track.steamVents) {
+        if (!vent.active) continue;
+        if (_v1.distanceToSquared(vent.position) < vent.radius * vent.radius) {
+          r.hazardCooldown = 1.6;
+          if (r.shieldTimer > 0) {
+            r.shieldTimer = 0;
+            if (r.isPlayer) {
+              soundFX.playShieldActivate();
+              this.addPopup('SHIELD DEFLECTED VENT!', '#00f0ff', _v1);
+            }
+          } else {
+            body.velocity.y += 14.5;
+            body.velocity.x *= 0.65;
+            body.velocity.z *= 0.65;
+            r.spinTimer = Math.max(r.spinTimer, r.stats.stunDuration * 0.72);
+            if (r.isPlayer) {
+              soundFX.playExplosion();
+              this.cameraShake = Math.max(this.cameraShake, 0.52);
+              this.showBanner('THERMAL VENT ERUPTION!', 'warning', 1.25);
+            }
+          }
+          break;
+        }
+      }
+
+      if (r.hazardCooldown <= 0) {
+        for (const gate of this.track.movingGates) {
+          if (_v1.distanceToSquared(gate.worldPos) < gate.radius * gate.radius) {
+            r.hazardCooldown = 0.9;
+            if (r.shieldTimer > 0) {
+              r.shieldTimer = 0;
+              if (r.isPlayer) {
+                soundFX.playShieldActivate();
+                this.addPopup('SHIELD SMASHED GATE!', '#00f0ff', _v1);
+              }
+            } else {
+              _v2.subVectors(_v1, gate.worldPos);
+              _v2.y = 0;
+              if (_v2.lengthSq() > 0.001) _v2.normalize();
+              else _v2.set(0, 0, -1);
+              body.velocity.x = body.velocity.x * 0.45 + _v2.x * 16;
+              body.velocity.z = body.velocity.z * 0.45 + _v2.z * 16;
+              this.effects.spawnBurst(gate.worldPos, 14, 0xffaa00, 10, 0.4, 0.9);
+              if (r.isPlayer) {
+                soundFX.playExplosion();
+                this.cameraShake = Math.max(this.cameraShake, 0.5);
+                this.showBanner('BARRIER IMPACT!', 'warning', 1.0);
+              }
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    // Scatterable Trackside Cones / Barrels
+    for (const sp of this.track.scatterProps) {
+      if (sp.hit) continue;
+      if (_v1.distanceToSquared(sp.position) < 2.2 * 2.2) {
+        sp.hit = true;
+        sp.respawnTimer = 8.5;
+        sp.vel.set(
+          body.velocity.x * 0.75 + (Math.random() - 0.5) * 10,
+          7 + Math.random() * 6,
+          body.velocity.z * 0.75 + (Math.random() - 0.5) * 10,
+        );
+        sp.angVel.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+        this.effects.spawnBurst(sp.position, 6, 0xf97316, 6, 0.3, 0.65);
+        if (r.isPlayer) soundFX.playCoinPickup();
+      }
+    }
+
+    // Mystery Lucky Blocks (3s respawn)
     for (const box of this.track.itemBoxes) {
       if (!box.active) continue;
       if (_v1.distanceToSquared(box.position) < 3.4 * 3.4) {
@@ -2471,11 +3022,22 @@ export class RaceSimulationEngine {
         }
 
         if (!r.activePowerUp) {
-          const picked = POWERUP_POOL[Math.floor(Math.random() * POWERUP_POOL.length)];
+          const sorted = [...this.racers].sort((a, b) => b.totalProgress - a.totalProgress);
+          const curPos = Math.max(1, sorted.findIndex((x) => x.id === r.id) + 1);
+          let picked: PowerUpType;
+          if (r.isPlayer && this.playerNoShieldStreak >= 3) {
+            picked = 'shield';
+          } else {
+            picked = rollWeightedPowerUp(curPos, this.racers.length, this.aiDifficulty);
+          }
+          if (r.isPlayer) {
+            this.playerNoShieldStreak = picked === 'shield' ? 0 : this.playerNoShieldStreak + 1;
+          }
           r.activePowerUp = picked;
           if (r.isPlayer) {
             soundFX.playPowerUpChime();
-            this.addPopup(picked.toUpperCase() + '!', '#ffd166', _v1);
+            const label = picked.replace('_', ' ').toUpperCase() + '!';
+            this.addPopup(label, picked === 'shield' ? '#38bdf8' : '#ffd166', _v1);
           }
         }
         break;
@@ -2524,6 +3086,81 @@ export class RaceSimulationEngine {
         soundFX.playShieldActivate();
         this.showBanner('ENERGY SHIELD ONLINE', 'info', 1.2);
       }
+    } else if (item === 'phase_warp') {
+      r.phaseWarpTimer = 2.5;
+      r.nitroTimer = Math.max(r.nitroTimer, 2.5);
+      if (r.body) {
+        _forward.set(0, 0, -1).applyQuaternion(r.quat);
+        r.body.velocity.x += _forward.x * 24;
+        r.body.velocity.z += _forward.z * 24;
+      }
+      this.effects.spawnBurst(r.pos, 22, 0x38bdf8, 12, 0.5, 1.0);
+      if (r.isPlayer) {
+        soundFX.playTeleportWhoosh();
+        this.cameraShake = Math.max(this.cameraShake, 0.32);
+        this.showBanner('PHASE WARP · GHOST OVERDRIVE!', 'boost', 1.5);
+      }
+    } else if (item === 'cryo_mine') {
+      _forward.set(0, 0, -1).applyQuaternion(r.quat).normalize();
+      const minePos = r.pos.clone().addScaledVector(_forward, -3.2);
+      const mineId = `cryo-${r.id}-${Date.now()}`;
+      const mesh = this.effects.createCryoMineMesh();
+      mesh.position.copy(minePos);
+      this.cryoMines.push({
+        id: mineId,
+        ownerId: r.id,
+        mesh,
+        pos: minePos,
+        life: 16,
+        armDelay: 0.55,
+      });
+      if (r.isPlayer) {
+        soundFX.playPowerUpChime();
+        this.showBanner('CRYO SPIKE MINE DEPLOYED!', 'combat', 1.15);
+      }
+      if (this.socket && !this.isTrackWait) {
+        this.socket.emit('race:cryo_mine', {
+          mineId,
+          ownerId: r.id,
+          position: { x: minePos.x, y: minePos.y, z: minePos.z },
+        });
+      }
+    } else if (item === 'ion_strike') {
+      let target: RacerEntity | null = null;
+      let bestScore = -Infinity;
+      for (const other of this.racers) {
+        if (other.id === r.id || other.finished || other.eliminated) continue;
+        if (other.totalProgress > bestScore) {
+          bestScore = other.totalProgress;
+          target = other;
+        }
+      }
+      const strikePos = (target ? target.pos : r.pos).clone();
+      const strikeId = `ion-${r.id}-${Date.now()}`;
+      const beamMesh = this.effects.createIonBeamMesh();
+      beamMesh.position.copy(strikePos);
+      this.ionStrikes.push({
+        id: strikeId,
+        ownerId: r.id,
+        targetId: target?.id ?? null,
+        pos: strikePos,
+        beamMesh,
+        timer: 1.35,
+        maxTimer: 1.35,
+        detonated: false,
+      });
+      if (r.isPlayer) {
+        soundFX.playMissileLaunch();
+        this.showBanner(target ? `ION SKY-STRIKE: ${target.name}` : 'ION SKY-STRIKE LOCKED!', 'combat', 1.3);
+      }
+      if (this.socket && !this.isTrackWait) {
+        this.socket.emit('race:ion_strike', {
+          strikeId,
+          ownerId: r.id,
+          targetId: target?.id ?? null,
+          position: { x: strikePos.x, y: strikePos.y, z: strikePos.z },
+        });
+      }
     } else if (item === 'emp') {
       this.effects.spawnEmpRing(r.pos);
       if (r.isPlayer) soundFX.playEmpPulse();
@@ -2534,7 +3171,7 @@ export class RaceSimulationEngine {
         });
       }
       for (const other of this.racers) {
-        if (other.id === r.id) continue;
+        if (other.id === r.id || other.eliminated) continue;
         if (other.pos.distanceTo(r.pos) < 17) {
           if (r.isPlayer) {
             this.combatHits++;
@@ -2553,7 +3190,7 @@ export class RaceSimulationEngine {
       let target: RacerEntity | null = null;
       let bestScore = Infinity;
       for (const other of this.racers) {
-        if (other.id === r.id || other.finished) continue;
+        if (other.id === r.id || other.finished || other.eliminated) continue;
         const deltaProg = other.totalProgress - r.totalProgress;
         const score = deltaProg >= -0.02 ? deltaProg : deltaProg + 4;
         if (score < bestScore) {
@@ -2606,7 +3243,7 @@ export class RaceSimulationEngine {
       // Homing guidance toward target (zero GC, preserves high rocket speeds)
       const missileSpeed = Math.max(92, m.vel.length());
       if (m.targetId) {
-        const target = this.racers.find((r) => r.id === m.targetId);
+        const target = this.racers.find((r) => r.id === m.targetId && !r.eliminated);
         if (target) {
           _v1.subVectors(target.pos, m.pos);
           _v1.y += 0.7;
@@ -2631,7 +3268,7 @@ export class RaceSimulationEngine {
       let impacted = false;
       const hitRadiusSq = missileSpeed > 105 ? 4.4 * 4.4 : 3.4 * 3.4;
       for (const r of this.racers) {
-        if (r.id === m.ownerId) continue;
+        if (r.id === m.ownerId || r.eliminated || r.phaseWarpTimer > 0) continue;
         if (r.pos.distanceToSquared(m.pos) < hitRadiusSq) {
           impacted = true;
           this.effects.spawnBurst(m.pos, 28, 0xff4d29, 15, 0.62, 1.35);
@@ -2672,8 +3309,103 @@ export class RaceSimulationEngine {
     }
   }
 
-  private applyHitToRacer(target: RacerEntity, source: 'missile' | 'emp', attackerId: string): void {
+  private stepCryoMines(dt: number): void {
+    for (let i = this.cryoMines.length - 1; i >= 0; i--) {
+      const m = this.cryoMines[i];
+      m.life -= dt;
+      if (m.armDelay > 0) m.armDelay = Math.max(0, m.armDelay - dt);
+      m.mesh.rotation.y += dt * 3.2;
+
+      let triggered = false;
+      if (m.armDelay <= 0) {
+        for (const r of this.racers) {
+          if (r.id === m.ownerId || r.eliminated || r.phaseWarpTimer > 0) continue;
+          if (r.pos.distanceToSquared(m.pos) < 3.2 * 3.2) {
+            triggered = true;
+            this.effects.spawnBurst(m.pos, 22, 0x38bdf8, 12, 0.55, 1.2);
+            soundFX.playCryoShatter();
+            if (m.ownerId === this.playerId) {
+              this.combatHits++;
+              this.raceCoinsEarned += 40;
+              this.addPopup('CRYO TRAP +40', '#38bdf8', r.pos);
+            }
+            if (r.body) {
+              this.applyHitToRacer(r, 'cryo', m.ownerId);
+            } else if (this.socket && !this.isTrackWait) {
+              this.socket.emit('race:hit_player', {
+                targetId: r.id,
+                attackerId: m.ownerId,
+                sourceType: 'cryo',
+              });
+            }
+            break;
+          }
+        }
+      }
+
+      if (triggered || m.life <= 0) {
+        this.effects.removeActorMesh(m.mesh);
+        this.cryoMines.splice(i, 1);
+      }
+    }
+  }
+
+  private stepIonStrikes(dt: number): void {
+    for (let i = this.ionStrikes.length - 1; i >= 0; i--) {
+      const s = this.ionStrikes[i];
+      s.timer -= dt;
+      if (s.targetId) {
+        const target = this.racers.find((r) => r.id === s.targetId && !r.eliminated);
+        if (target) {
+          s.pos.lerp(target.pos, 1 - Math.exp(-8 * dt));
+        }
+      }
+      s.beamMesh.position.copy(s.pos);
+      const pulse = 0.75 + Math.sin(this.elapsed * 22) * 0.25;
+      s.beamMesh.scale.set(pulse, 1, pulse);
+
+      if (s.timer <= 0 && !s.detonated) {
+        s.detonated = true;
+        this.effects.spawnBurst(s.pos, 32, 0xe879f9, 16, 0.65, 1.45);
+        this.effects.spawnEmpRing(s.pos);
+        soundFX.playIonStrike();
+        for (const r of this.racers) {
+          if (r.id === s.ownerId || r.eliminated || r.phaseWarpTimer > 0) continue;
+          if (r.pos.distanceTo(s.pos) < 8.5) {
+            if (s.ownerId === this.playerId) {
+              this.combatHits++;
+              this.raceCoinsEarned += 55;
+              this.addPopup('ION STRIKE +55', '#e879f9', r.pos);
+            }
+            if (r.body) {
+              this.applyHitToRacer(r, 'ion', s.ownerId);
+            } else if (this.socket && !this.isTrackWait) {
+              this.socket.emit('race:hit_player', {
+                targetId: r.id,
+                attackerId: s.ownerId,
+                sourceType: 'ion',
+              });
+            }
+          }
+        }
+        this.effects.removeActorMesh(s.beamMesh);
+        this.ionStrikes.splice(i, 1);
+      }
+    }
+  }
+
+  private applyHitToRacer(
+    target: RacerEntity,
+    source: 'missile' | 'emp' | 'cryo' | 'ion',
+    attackerId: string,
+  ): void {
     void attackerId;
+    if (target.phaseWarpTimer > 0) {
+      if (target.isPlayer) {
+        this.addPopup('PHASED!', '#38bdf8', target.pos);
+      }
+      return;
+    }
     if (target.shieldTimer > 0) {
       target.shieldTimer = 0;
       this.effects.spawnBurst(target.pos, 16, 0x00f0ff, 10, 0.45, 0.9);
@@ -2684,18 +3416,26 @@ export class RaceSimulationEngine {
       return;
     }
 
-    if (source === 'missile') {
+    if (source === 'missile' || source === 'ion') {
       target.spinTimer = target.stats.stunDuration;
       if (target.body) {
         target.body.velocity.x *= 0.35;
         target.body.velocity.z *= 0.35;
-        target.body.velocity.y += 7.5;
+        target.body.velocity.y += source === 'ion' ? 9.5 : 7.5;
       }
       if (target.isPlayer) {
         soundFX.playExplosion();
         this.hitstopTimer = 0.05;
         this.cameraShake = Math.max(this.cameraShake, 0.72);
-        this.showBanner('MISSILE IMPACT!', 'warning', 1.4);
+        this.showBanner(source === 'ion' ? 'ION STRIKE HIT!' : 'MISSILE IMPACT!', 'warning', 1.4);
+      }
+    } else if (source === 'cryo') {
+      target.freezeTimer = Math.max(target.freezeTimer, 1.85);
+      target.empSlowTimer = Math.max(target.empSlowTimer, 2.5);
+      if (target.isPlayer) {
+        soundFX.playCryoShatter();
+        this.cameraShake = Math.max(this.cameraShake, 0.45);
+        this.showBanner('CRYO FROZEN!', 'warning', 1.3);
       }
     } else if (source === 'emp') {
       target.empSlowTimer = 2.6;
@@ -2720,6 +3460,25 @@ export class RaceSimulationEngine {
           r.checkpoint = cp;
           if (r.bestLapMs === null || lapDuration < r.bestLapMs) {
             r.bestLapMs = lapDuration;
+            if (r.isPlayer && this.gameMode === 'time_trial' && this.currentLapSamples.length >= 2) {
+              this.bestLapSamples = [...this.currentLapSamples];
+              this.ghostFrames = this.bestLapSamples;
+              if (!this.ghostRig) {
+                this.ghostRig = buildCarRig({
+                  carModel: r.carModel,
+                  paintColor: '#38bdf8',
+                  upgrades: { engine: 2, turbo: 2, handling: 2, armor: 2 },
+                  customization: r.customization,
+                  isSoftwareGl: this.isSoftwareGl,
+                  contactShadowMap: this.textures.contactShadowMap,
+                });
+                this.ghostRig.setGhostMode(true);
+                this.scene.add(this.ghostRig.root);
+              }
+            }
+          }
+          if (r.isPlayer && this.gameMode === 'time_trial') {
+            this.currentLapSamples = [];
           }
           r.lapStartTimeMs = nowMs;
           if (r.isPlayer) this.lapsCompleted++;
@@ -3015,10 +3774,10 @@ export class RaceSimulationEngine {
     const minDistSq = minDist * minDist;
     for (let i = 0; i < this.racers.length; i++) {
       const a = this.racers[i];
-      if (!a.body || (a.isPlayer && this.militaryMode === 'jet')) continue;
+      if (!a.body || a.eliminated || a.phaseWarpTimer > 0 || (a.isPlayer && this.militaryMode === 'jet')) continue;
       for (let j = i + 1; j < this.racers.length; j++) {
         const b = this.racers[j];
-        if ((b.isPlayer && this.militaryMode === 'jet') || b.vehicleMode === 'jet') continue;
+        if (b.eliminated || b.phaseWarpTimer > 0 || (b.isPlayer && this.militaryMode === 'jet') || b.vehicleMode === 'jet') continue;
         const bx = b.body ? b.body.position.x : b.pos.x;
         const by = b.body ? b.body.position.y : b.pos.y + 0.42;
         const bz = b.body ? b.body.position.z : b.pos.z;
@@ -3051,8 +3810,9 @@ export class RaceSimulationEngine {
     soundFX.stopEngineLoop();
     soundFX.playPowerUpChime();
 
-    // Sort racers by finished time first, then totalProgress
+    // Sort racers by finished time first, non-eliminated before eliminated, then totalProgress
     const sorted = [...this.racers].sort((a, b) => {
+      if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
       if (a.finished && b.finished) return (a.finishTimeMs ?? 0) - (b.finishTimeMs ?? 0);
       if (a.finished) return -1;
       if (b.finished) return 1;
@@ -3061,7 +3821,7 @@ export class RaceSimulationEngine {
 
     const standings: PodiumEntry[] = sorted.map((r, idx) => {
       const place = idx + 1;
-      const baseReward = PODIUM_REWARDS[Math.min(3, idx)] ?? 100;
+      const baseReward = PODIUM_REWARDS[idx] ?? 50;
       const totalReward = r.isPlayer ? baseReward + this.raceCoinsEarned : baseReward;
       return {
         id: r.id,
@@ -3104,7 +3864,7 @@ export class RaceSimulationEngine {
         : null;
 
     const missionStats: RaceMissionStats = {
-      place: playerStanding?.place ?? 4,
+      place: playerStanding?.place ?? Math.max(1, this.racers.length),
       coinsCollected: this.raceCoinsEarned,
       powerUpsUsed: this.powerUpsUsed,
       combatHits: this.combatHits,
@@ -3127,6 +3887,7 @@ export class RaceSimulationEngine {
       isBot: r.isBot,
       carModel: r.carModel,
       paintColor: r.paintColor,
+      customization: r.customization,
       gridSlot: r.gridSlot,
       pos: { x: r.pos.x, y: r.pos.y, z: r.pos.z },
       quat: { x: r.quat.x, y: r.quat.y, z: r.quat.z, w: r.quat.w },
@@ -3141,8 +3902,10 @@ export class RaceSimulationEngine {
       activePowerUp: r.activePowerUp,
       shieldActive: r.shieldTimer > 0,
       nitroActive: r.nitroTimer > 0,
+      phaseWarpActive: r.phaseWarpTimer > 0,
       spinning: r.spinTimer > 0,
       empSlowed: r.empSlowTimer > 0,
+      eliminated: r.eliminated,
       finished: r.finished,
       finishTimeMs: r.finishTimeMs,
       bestLapMs: r.bestLapMs,
@@ -3278,6 +4041,29 @@ export class RaceSimulationEngine {
     const driftTier: 0 | 1 | 2 | 3 =
       player.driftCharge >= 1 ? 3 : player.driftCharge >= 0.7 ? 2 : player.driftCharge >= 0.35 ? 1 : 0;
 
+    // Incoming Threat Detection + Beep cue
+    let incomingThreat: 'missile' | 'ion_strike' | null = null;
+    if (this.ionStrikes.some((st) => st.targetId === player.id || st.pos.distanceTo(player.pos) < 12)) {
+      incomingThreat = 'ion_strike';
+    } else if (this.missiles.some((m) => m.targetId === player.id && m.pos.distanceTo(player.pos) < 95)) {
+      incomingThreat = 'missile';
+    }
+    if (incomingThreat && this.threatBeepCooldown <= 0 && !this.isSpectating) {
+      this.threatBeepCooldown = 0.72;
+      soundFX.playThreatBeep();
+    }
+
+    // Time Trial Ghost Delta calculation
+    let ghostDeltaMs: number | null = null;
+    if (this.gameMode === 'time_trial' && this.ghostRig && this.ghostFrames && this.ghostFrames.length >= 2) {
+      const ghostSample = this.track.findNearestSample(this.ghostRig.root.position);
+      let progDiff = player.nearestIdx / TRACK_SAMPLES - ghostSample.index / TRACK_SAMPLES;
+      if (progDiff > 0.5) progDiff -= 1;
+      if (progDiff < -0.5) progDiff += 1;
+      const estLapMs = this.ghostFrames[this.ghostFrames.length - 1].t || 42000;
+      ghostDeltaMs = Math.round(-progDiff * estLapMs);
+    }
+
     this.callbacks.onHudUpdate({
       speedKmh,
       rpmRatio,
@@ -3295,6 +4081,19 @@ export class RaceSimulationEngine {
       nitroTimer: player.nitroTimer,
       driftCharge: Math.min(1, player.driftCharge),
       driftTier,
+      driftChain: player.driftChain,
+      driftChainWindow: player.driftChainTimer,
+      slipstreamRatio: player.slipstreamRatio,
+      incomingThreat,
+      gameMode: this.gameMode,
+      knockoutNextElimSec:
+        this.gameMode === 'knockout' && !this.isTrackWait
+          ? Math.max(0, Math.ceil(this.knockoutTimer))
+          : null,
+      isEliminated: player.eliminated,
+      ghostDeltaMs,
+      cupRound: this.gameMode === 'cup' ? this.cupRound : undefined,
+      cupTotalRounds: this.gameMode === 'cup' ? this.cupTotalRounds : undefined,
       isDrifting: player.isDrifting,
       countdownText,
       wrongWay,
@@ -3849,10 +4648,24 @@ export class RaceSimulationEngine {
     }
     this.racers = [];
 
+    if (this.ghostRig) {
+      this.scene.remove(this.ghostRig.root);
+      this.ghostRig.dispose();
+      this.ghostRig = null;
+    }
+
     for (const m of this.missiles) {
       this.effects.removeMissileMesh(m.mesh);
     }
     this.missiles = [];
+    for (const c of this.cryoMines) {
+      this.effects.removeActorMesh(c.mesh);
+    }
+    this.cryoMines = [];
+    for (const s of this.ionStrikes) {
+      this.effects.removeActorMesh(s.beamMesh);
+    }
+    this.ionStrikes = [];
     this.popups = [];
   }
 
@@ -3875,6 +4688,13 @@ export class RaceSimulationEngine {
 
     this.clearReplayEntities();
     this.clearRaceEntities();
+    if (this.snowPoints) {
+      this.scene.remove(this.snowPoints);
+      this.snowPoints.geometry.dispose();
+      (this.snowPoints.material as THREE.Material).dispose();
+      this.snowPoints = null;
+      this.snowPositions = null;
+    }
     if (this.titleCarRig) {
       this.scene.remove(this.titleCarRig.root);
       this.titleCarRig.dispose();

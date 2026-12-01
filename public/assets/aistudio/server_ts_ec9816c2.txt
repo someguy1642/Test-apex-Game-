@@ -1,0 +1,1695 @@
+import express from 'express';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Server } from 'socket.io';
+import type {
+  ArenaParticipant,
+  ArenaPhase,
+  ArenaStatePayload,
+  ChatMessage,
+  LobbyPlayer,
+  LobbyRoomState,
+  OnlinePlayerInfo,
+  OnlineScreenState,
+  PodiumEntry,
+  PublicOnlinePlayer,
+  RacerNetState,
+  TrackMapId,
+  UpgradeLevels,
+  CarModelId,
+  TrollActionType,
+  TrollEventPayload,
+  Vec3Tuple,
+} from './src/shared/types.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+interface RoomData {
+  roomId: string;
+  status: 'waiting' | 'racing' | 'finished';
+  hostId: string | null;
+  mapId: TrackMapId;
+  players: Map<string, LobbyPlayer>;
+  racers: Map<string, RacerNetState>;
+  activeRoster: LobbyPlayer[];
+  itemCooldowns: Map<string, number>;
+  messages: ChatMessage[];
+  raceStartTime: number;
+  podium: PodiumEntry[];
+}
+
+function isAdminName(name: string | undefined): boolean {
+  return (name ?? '').trim().toLowerCase() === 'king347';
+}
+
+const VALID_TRACK_MAPS = new Set<TrackMapId>(['canyon', 'glacier', 'forest', 'coast']);
+const MAX_ROOM_PLAYERS = 7;
+const JOIN_WINDOW_DURATION_MS = 45_000;
+const RACE_POST_FINISH_GRACE_MS = 20_000;
+const MAX_RACE_DURATION_MS = 360_000;
+
+interface ArenaInternalState {
+  phase: ArenaPhase;
+  activeRoomId: string | null;
+  mapId: TrackMapId;
+  mapVotes: Map<string, TrackMapId>;
+  activeHumanIds: Set<string>;
+  finishedHumanIds: Set<string>;
+  spectatorIds: Set<string>;
+  raceStartedAt: number | null;
+  joinWindowEndsAt: number | null;
+  nextRaceRoster: Map<string, ArenaParticipant>;
+  joinTimer: ReturnType<typeof setTimeout> | null;
+  finishGraceTimer: ReturnType<typeof setTimeout> | null;
+  safetyCapTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const arena: ArenaInternalState = {
+  phase: 'idle',
+  activeRoomId: null,
+  mapId: 'canyon',
+  mapVotes: new Map(),
+  activeHumanIds: new Set(),
+  finishedHumanIds: new Set(),
+  spectatorIds: new Set(),
+  raceStartedAt: null,
+  joinWindowEndsAt: null,
+  nextRaceRoster: new Map(),
+  joinTimer: null,
+  finishGraceTimer: null,
+  safetyCapTimer: null,
+};
+
+function sanitizeMapId(raw: unknown): TrackMapId {
+  if (typeof raw === 'string' && VALID_TRACK_MAPS.has(raw as TrackMapId)) {
+    return raw as TrackMapId;
+  }
+  return 'canyon';
+}
+
+const ALL_MAP_IDS: TrackMapId[] = ['canyon', 'glacier', 'forest', 'coast'];
+
+function computeMapVoteSummary(): {
+  mapVotes: Record<TrackMapId, number>;
+  playerMapVotes: Record<string, TrackMapId>;
+  totalMapVotes: number;
+} {
+  const counts: Record<TrackMapId, number> = {
+    canyon: 0,
+    glacier: 0,
+    forest: 0,
+    coast: 0,
+  };
+  const playerMapVotes: Record<string, TrackMapId> = {};
+  let total = 0;
+  for (const [sockId, vote] of arena.mapVotes.entries()) {
+    counts[vote] += 1;
+    playerMapVotes[sockId] = vote;
+    total += 1;
+  }
+  return { mapVotes: counts, playerMapVotes, totalMapVotes: total };
+}
+
+function resolveLeadingVotedMap(randomOnTie = false): TrackMapId {
+  const { mapVotes, totalMapVotes } = computeMapVoteSummary();
+  if (totalMapVotes === 0) {
+    return arena.mapId;
+  }
+  let maxVotes = 0;
+  for (const id of ALL_MAP_IDS) {
+    if (mapVotes[id] > maxVotes) maxVotes = mapVotes[id];
+  }
+  const topMaps = ALL_MAP_IDS.filter((id) => mapVotes[id] === maxVotes);
+  if (topMaps.length === 1) {
+    return topMaps[0];
+  }
+  if (randomOnTie) {
+    return topMaps[Math.floor(Math.random() * topMaps.length)];
+  }
+  return topMaps.includes(arena.mapId) ? arena.mapId : topMaps[0];
+}
+
+const rooms = new Map<string, RoomData>();
+const onlinePlayers = new Map<string, OnlinePlayerInfo>();
+const socketRoomMap = new Map<string, string>();
+const bannedUids = new Set<string>();
+const mutedSockets = new Set<string>();
+const mutedUids = new Set<string>();
+const TRACK_WAIT_ROOM = '__track_wait__';
+const trackWaiters = new Map<string, RacerNetState>();
+const MAX_ROOM_MESSAGES = 50;
+
+const VALID_SCREENS = new Set<OnlineScreenState>(['auth', 'title', 'garage', 'track_wait', 'playing', 'paused', 'podium']);
+const ALLOWED_ADMIN_TROLL_ACTIONS = new Set<TrollActionType>([
+  'freeze',
+  'yeet',
+  'reverse',
+  'tiny',
+  'giant',
+  'emp_storm',
+]);
+
+function isMutedPlayer(socketId: string, uid: string | null): boolean {
+  return mutedSockets.has(socketId) || (uid !== null && mutedUids.has(uid));
+}
+
+function getOnlineSnapshot(): OnlinePlayerInfo[] {
+  const list: OnlinePlayerInfo[] = [];
+  for (const p of onlinePlayers.values()) {
+    const rid = socketRoomMap.get(p.socketId) ?? p.roomId;
+    const room = rid ? rooms.get(rid) : undefined;
+    const roomPlayer = room?.players.get(p.socketId);
+    list.push({
+      ...p,
+      roomId: room ? room.roomId : null,
+      roomStatus: room ? room.status : null,
+      isHost: Boolean(roomPlayer?.isHost),
+      isMuted: isMutedPlayer(p.socketId, p.uid),
+    });
+  }
+  return list.sort((a, b) => {
+    if (a.isAdmin !== b.isAdmin) return a.isAdmin ? -1 : 1;
+    if ((a.screen === 'playing') !== (b.screen === 'playing')) return a.screen === 'playing' ? -1 : 1;
+    return a.connectedAt - b.connectedAt;
+  });
+}
+
+function toPublicSnapshot(snapshot: OnlinePlayerInfo[]): PublicOnlinePlayer[] {
+  return snapshot.map((p) => ({
+    socketId: p.socketId,
+    playerName: p.playerName,
+    roomId: p.roomId,
+    roomStatus: p.roomStatus,
+    screen: p.screen,
+    carModel: p.carModel,
+    paintColor: p.paintColor,
+    wins: p.wins,
+    isHost: p.isHost,
+    isAdmin: p.isAdmin,
+    connectedAt: p.connectedAt,
+  }));
+}
+
+let directoryBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushDirectoryBroadcast(io: Server): void {
+  if (directoryBroadcastTimer !== null) {
+    clearTimeout(directoryBroadcastTimer);
+    directoryBroadcastTimer = null;
+  }
+  const snapshot = getOnlineSnapshot();
+  const publicPlayers = toPublicSnapshot(snapshot);
+  io.emit('presence:directory', { players: publicPlayers });
+
+  const adminPayload = {
+    players: snapshot,
+    bannedCount: bannedUids.size,
+  };
+  for (const [sockId, info] of onlinePlayers.entries()) {
+    if (info.isAdmin) {
+      io.to(sockId).emit('admin:players_list', adminPayload);
+    }
+  }
+}
+
+function broadcastAdminDirectory(io: Server, immediate = false): void {
+  if (immediate) {
+    flushDirectoryBroadcast(io);
+    return;
+  }
+  if (directoryBroadcastTimer !== null) return;
+  directoryBroadcastTimer = setTimeout(() => {
+    flushDirectoryBroadcast(io);
+  }, 60);
+}
+
+const BOT_NAMES = ['KAIRO-X', 'NOVA-7', 'VALKYRIE', 'APEX-BOT', 'PHANTOM-Z', 'VOLT-9', 'TITAN-V'];
+const BOT_COLORS = ['#ff3b5c', '#00e5ff', '#ffb800', '#a855f7', '#10b981', '#facc15', '#38bdf8'];
+const BOT_MODELS: CarModelId[] = ['interceptor', 'phantom', 'volt', 'valkyrie', 'titan'];
+
+function pushRoomMessage(room: RoomData, msg: ChatMessage): void {
+  room.messages.push(msg);
+  if (room.messages.length > MAX_ROOM_MESSAGES) {
+    room.messages.splice(0, room.messages.length - MAX_ROOM_MESSAGES);
+  }
+}
+
+function makeMessageId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function getOrCreateRoom(roomId: string): RoomData {
+  const cleanId = (roomId || 'APEX-1').toUpperCase().slice(0, 16);
+  let room = rooms.get(cleanId);
+  if (!room) {
+    room = {
+      roomId: cleanId,
+      status: 'waiting',
+      hostId: null,
+      mapId: arena.mapId,
+      players: new Map(),
+      racers: new Map(),
+      activeRoster: [],
+      itemCooldowns: new Map(),
+      messages: [],
+      raceStartTime: 0,
+      podium: [],
+    };
+    rooms.set(cleanId, room);
+  }
+  return room;
+}
+
+function serializeLobby(room: RoomData): LobbyRoomState {
+  return {
+    roomId: room.roomId,
+    status: room.status,
+    hostId: room.hostId,
+    mapId: room.mapId,
+    players: Array.from(room.players.values()).sort((a, b) => a.gridSlot - b.gridSlot),
+  };
+}
+
+function serializeArenaState(): ArenaStatePayload {
+  const activeRoom = arena.activeRoomId ? rooms.get(arena.activeRoomId) : undefined;
+  const { mapVotes, playerMapVotes, totalMapVotes } = computeMapVoteSummary();
+  return {
+    phase: arena.phase,
+    activeRoomId: arena.activeRoomId,
+    mapId: arena.mapId,
+    activeRacersCount: activeRoom?.activeRoster.length ?? 0,
+    activeHumanIds: Array.from(arena.activeHumanIds),
+    raceStartedAt: arena.raceStartedAt,
+    joinWindowEndsAt: arena.joinWindowEndsAt,
+    joinWindowDurationMs: JOIN_WINDOW_DURATION_MS,
+    serverNow: Date.now(),
+    nextRaceRoster: Array.from(arena.nextRaceRoster.values()),
+    mapVotes,
+    playerMapVotes,
+    totalMapVotes,
+  };
+}
+
+function clearArenaTimers(): void {
+  if (arena.joinTimer !== null) {
+    clearTimeout(arena.joinTimer);
+    arena.joinTimer = null;
+  }
+  if (arena.finishGraceTimer !== null) {
+    clearTimeout(arena.finishGraceTimer);
+    arena.finishGraceTimer = null;
+  }
+  if (arena.safetyCapTimer !== null) {
+    clearTimeout(arena.safetyCapTimer);
+    arena.safetyCapTimer = null;
+  }
+}
+
+function broadcastArenaState(io: Server): void {
+  io.emit('arena:state', serializeArenaState());
+}
+
+function reassignGridSlots(room: RoomData): void {
+  let slot = 0;
+  for (const player of room.players.values()) {
+    player.gridSlot = slot++;
+  }
+}
+
+function leaveTrackWait(io: Server, targetSocketId: string): void {
+  const targetSocket = io.sockets.sockets.get(targetSocketId);
+  targetSocket?.leave(TRACK_WAIT_ROOM);
+  if (trackWaiters.delete(targetSocketId)) {
+    io.to(TRACK_WAIT_ROOM).emit('wait:player_left', { id: targetSocketId });
+  }
+}
+
+function removeSocketFromCurrentRoom(
+  io: Server,
+  targetSocketId: string,
+  systemNotice?: (departingName: string, room: RoomData) => string | null,
+): { roomId: string; departingName: string } | null {
+  const roomId = socketRoomMap.get(targetSocketId);
+  if (!roomId) return null;
+  socketRoomMap.delete(targetSocketId);
+
+  const targetSocket = io.sockets.sockets.get(targetSocketId);
+  targetSocket?.leave(roomId);
+
+  const onlineEntry = onlinePlayers.get(targetSocketId);
+  if (onlineEntry) {
+    onlineEntry.roomId = null;
+    onlineEntry.roomStatus = null;
+    onlineEntry.isHost = false;
+  }
+
+  const room = rooms.get(roomId);
+  if (!room) return null;
+  const departing = room.players.get(targetSocketId);
+  room.players.delete(targetSocketId);
+  room.racers.delete(targetSocketId);
+
+  const wasHost = room.hostId === targetSocketId;
+  if (wasHost) {
+    const nextHost = room.players.keys().next().value ?? null;
+    room.hostId = nextHost;
+    if (nextHost) {
+      const hp = room.players.get(nextHost);
+      if (hp) hp.isHost = true;
+    }
+  }
+
+  if (room.players.size === 0) {
+    rooms.delete(roomId);
+  } else {
+    reassignGridSlots(room);
+    io.to(roomId).emit('lobby:state', serializeLobby(room));
+    io.to(roomId).emit('race:player_left', { id: targetSocketId });
+    if (departing && systemNotice) {
+      const text = systemNotice(departing.name, room);
+      if (text) {
+        const msg: ChatMessage = {
+          id: makeMessageId(),
+          roomId: room.roomId,
+          senderId: 'system',
+          senderName: 'System',
+          senderColor: '#94a3b8',
+          text,
+          timestamp: Date.now(),
+          isSystem: true,
+        };
+        pushRoomMessage(room, msg);
+        io.to(roomId).emit('chat:message', msg);
+      }
+    }
+    if (wasHost && room.hostId) {
+      io.to(roomId).emit('race:host_changed', { hostId: room.hostId });
+    }
+  }
+
+  return { roomId, departingName: departing?.name ?? 'RACER' };
+}
+
+function openJoinWindow(io: Server, reasonText?: string): void {
+  if (arena.phase === 'joining') {
+    broadcastArenaState(io);
+    return;
+  }
+  clearArenaTimers();
+
+  if (arena.activeRoomId) {
+    const oldRoom = rooms.get(arena.activeRoomId);
+    if (oldRoom) {
+      oldRoom.status = 'finished';
+      io.to(oldRoom.roomId).emit('lobby:state', serializeLobby(oldRoom));
+      for (const pid of oldRoom.players.keys()) {
+        const pInfo = onlinePlayers.get(pid);
+        if (pInfo) pInfo.roomStatus = 'finished';
+      }
+    }
+  }
+
+  arena.phase = 'joining';
+  arena.activeHumanIds.clear();
+  arena.finishedHumanIds.clear();
+  arena.spectatorIds.clear();
+  arena.raceStartedAt = null;
+  arena.joinWindowEndsAt = Date.now() + JOIN_WINDOW_DURATION_MS;
+  arena.nextRaceRoster.clear();
+  arena.mapVotes.clear();
+
+  arena.joinTimer = setTimeout(() => {
+    finalizeJoinWindow(io);
+  }, JOIN_WINDOW_DURATION_MS);
+
+  broadcastArenaState(io);
+  broadcastAdminDirectory(io);
+  io.emit('arena:notice', {
+    text: reasonText || 'Race finished! Vote for the next map & join within 45 seconds.',
+    tone: 'info',
+  });
+}
+
+function startGlobalRoomRace(
+  io: Server,
+  room: RoomData,
+  spectatorIds: string[] = [],
+  mapIdOverride?: TrackMapId,
+): boolean {
+  if (arena.phase === 'racing') {
+    return false;
+  }
+
+  clearArenaTimers();
+  const chosenMap = mapIdOverride ? sanitizeMapId(mapIdOverride) : resolveLeadingVotedMap(true);
+  arena.mapId = chosenMap;
+  room.mapId = chosenMap;
+  arena.mapVotes.clear();
+
+  const spectatorSet = new Set(spectatorIds);
+  room.status = 'racing';
+  room.racers.clear();
+  room.itemCooldowns.clear();
+  room.podium = [];
+  const countdownMs = 3400;
+  room.raceStartTime = Date.now() + countdownMs;
+
+  const humanList = Array.from(room.players.values())
+    .filter((p) => !spectatorSet.has(p.id))
+    .slice(0, MAX_ROOM_PLAYERS);
+  const roster: LobbyPlayer[] = humanList.map((p, idx) => ({ ...p, gridSlot: idx }));
+
+  let botIndex = 0;
+  while (roster.length < MAX_ROOM_PLAYERS) {
+    const slot = roster.length;
+    roster.push({
+      id: `bot-${slot}`,
+      name: BOT_NAMES[botIndex % BOT_NAMES.length],
+      isBot: true,
+      isHost: false,
+      gridSlot: slot,
+      carModel: BOT_MODELS[botIndex % BOT_MODELS.length],
+      paintColor: BOT_COLORS[(botIndex + 1) % BOT_COLORS.length],
+      upgrades: {
+        engine: 1 + (botIndex % 3),
+        turbo: 1 + ((botIndex + 1) % 3),
+        handling: 2,
+        armor: 1 + (botIndex % 2),
+      },
+    });
+    botIndex++;
+  }
+
+  room.activeRoster = roster;
+
+  arena.phase = 'racing';
+  arena.activeRoomId = room.roomId;
+  arena.activeHumanIds = new Set(humanList.map((p) => p.id));
+  arena.finishedHumanIds.clear();
+  arena.spectatorIds = new Set(spectatorIds);
+  arena.raceStartedAt = Date.now();
+  arena.joinWindowEndsAt = null;
+  arena.nextRaceRoster.clear();
+
+  for (const pid of room.players.keys()) {
+    leaveTrackWait(io, pid);
+    const pInfo = onlinePlayers.get(pid);
+    if (pInfo) pInfo.roomStatus = 'racing';
+  }
+
+  arena.safetyCapTimer = setTimeout(() => {
+    if (arena.phase === 'racing') {
+      if (arena.activeRoomId) {
+        io.to(arena.activeRoomId).emit('race:force_ended', { byName: 'Race Control' });
+      }
+      openJoinWindow(io, 'Time limit reached! 45-second join window is open for the next race.');
+    }
+  }, MAX_RACE_DURATION_MS);
+
+  io.to(room.roomId).emit('race:started', {
+    roomId: room.roomId,
+    hostId: room.hostId,
+    mapId: chosenMap,
+    startTime: room.raceStartTime,
+    countdownMs,
+    racers: roster,
+    spectatorIds,
+  });
+  io.to(room.roomId).emit('lobby:state', serializeLobby(room));
+  broadcastArenaState(io);
+  broadcastAdminDirectory(io);
+  return true;
+}
+
+function finalizeJoinWindow(io: Server): void {
+  arena.joinTimer = null;
+  arena.joinWindowEndsAt = null;
+
+  const winningMap = resolveLeadingVotedMap(true);
+  arena.mapId = winningMap;
+  arena.mapVotes.clear();
+
+  const enrolled = Array.from(arena.nextRaceRoster.values()).filter((p) =>
+    io.sockets.sockets.has(p.socketId),
+  );
+  arena.nextRaceRoster.clear();
+
+  if (enrolled.length === 0) {
+    if (arena.activeRoomId) {
+      const oldRoom = rooms.get(arena.activeRoomId);
+      if (oldRoom && oldRoom.status !== 'waiting') {
+        oldRoom.status = 'waiting';
+        io.to(oldRoom.roomId).emit('lobby:state', serializeLobby(oldRoom));
+      }
+    }
+    arena.phase = 'idle';
+    arena.activeRoomId = null;
+    arena.raceStartedAt = null;
+    broadcastArenaState(io);
+    broadcastAdminDirectory(io);
+    return;
+  }
+
+  const targetRoomId = arena.activeRoomId && rooms.has(arena.activeRoomId) ? arena.activeRoomId : 'APEX-1';
+  const targetRoom = getOrCreateRoom(targetRoomId);
+  targetRoom.mapId = winningMap;
+
+  // Move any enrolled sockets from other rooms into the shared race room so they race together
+  for (const participant of enrolled.slice(0, MAX_ROOM_PLAYERS)) {
+    const existingRoomId = socketRoomMap.get(participant.socketId);
+    if (existingRoomId && existingRoomId !== targetRoom.roomId) {
+      removeSocketFromCurrentRoom(io, participant.socketId);
+    }
+    const targetSocket = io.sockets.sockets.get(participant.socketId);
+    if (!targetSocket) continue;
+    socketRoomMap.set(participant.socketId, targetRoom.roomId);
+    targetSocket.join(targetRoom.roomId);
+
+    const existingPlayer = targetRoom.players.get(participant.socketId);
+    const isHost = targetRoom.hostId === participant.socketId || targetRoom.players.size === 0;
+    if (isHost) targetRoom.hostId = participant.socketId;
+
+    const lobbyPlayer: LobbyPlayer = {
+      id: participant.socketId,
+      name: participant.playerName,
+      isBot: false,
+      isHost,
+      isAdmin: participant.isAdmin ?? existingPlayer?.isAdmin,
+      gridSlot: targetRoom.players.size,
+      carModel: participant.carModel,
+      paintColor: participant.paintColor,
+      upgrades: participant.upgrades,
+    };
+    targetRoom.players.set(participant.socketId, lobbyPlayer);
+    const onlineEntry = onlinePlayers.get(participant.socketId);
+    if (onlineEntry) {
+      onlineEntry.roomId = targetRoom.roomId;
+      onlineEntry.roomStatus = targetRoom.status;
+      onlineEntry.isHost = isHost;
+    }
+  }
+
+  // Keep any enrolled players first on the grid
+  const enrolledIds = enrolled.slice(0, MAX_ROOM_PLAYERS).map((e) => e.socketId);
+  const spectatorIds = Array.from(targetRoom.players.keys()).filter((pid) => !enrolledIds.includes(pid));
+  reassignGridSlots(targetRoom);
+
+  arena.phase = 'idle';
+  startGlobalRoomRace(io, targetRoom, spectatorIds, winningMap);
+}
+
+function handleActiveRacePlayerDeparture(io: Server, departedSocketId: string): void {
+  const removedVote = arena.mapVotes.delete(departedSocketId);
+  arena.nextRaceRoster.delete(departedSocketId);
+  const hadActive = arena.activeHumanIds.delete(departedSocketId);
+  arena.finishedHumanIds.delete(departedSocketId);
+  const hadSpectator = arena.spectatorIds.delete(departedSocketId);
+
+  if (arena.phase !== 'racing') {
+    if (removedVote) {
+      arena.mapId = resolveLeadingVotedMap(false);
+    }
+    if (arena.phase === 'joining' || removedVote) {
+      broadcastArenaState(io);
+    }
+    return;
+  }
+
+  if (!hadActive && !hadSpectator) return;
+
+  if (arena.activeHumanIds.size === 0 && arena.spectatorIds.size === 0) {
+    openJoinWindow(io, 'Active race ended! 45-second join window is open for the next race.');
+    return;
+  }
+
+  if (arena.activeHumanIds.size > 0 && arena.finishedHumanIds.size >= arena.activeHumanIds.size) {
+    openJoinWindow(io);
+    return;
+  }
+
+  broadcastArenaState(io);
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use((req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+  app.use(express.json());
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, rooms: rooms.size });
+  });
+
+  app.get('/api/rooms', (_req, res) => {
+    const list = Array.from(rooms.values()).map((r) => ({
+      roomId: r.roomId,
+      status: r.status,
+      playerCount: r.players.size,
+    }));
+    res.json({ rooms: list });
+  });
+
+  app.get('/api/network-info', (_req, res) => {
+    const lanIps: string[] = [];
+    const nets = os.networkInterfaces();
+    for (const addrs of Object.values(nets)) {
+      for (const addr of addrs ?? []) {
+        if (addr.family === 'IPv4' && !addr.internal && !addr.address.startsWith('169.254.')) {
+          lanIps.push(addr.address);
+        }
+      }
+    }
+    res.json({ port: PORT, lanIps });
+  });
+
+  app.get('/api/connection-status', (_req, res) => {
+    res.json({
+      allowed: true,
+      byName: null,
+    });
+  });
+
+  const httpServer = http.createServer(app);
+  const io = new Server(httpServer, {
+    cors: { origin: '*', methods: ['GET', 'POST'] },
+    transports: ['websocket', 'polling'],
+    allowUpgrades: true,
+    pingTimeout: 25000,
+    pingInterval: 10000,
+  });
+
+  io.on('connection', (socket) => {
+    let lastChatAt = 0;
+
+    onlinePlayers.set(socket.id, {
+      socketId: socket.id,
+      uid: null,
+      email: null,
+      playerName: 'CONNECTING',
+      roomId: null,
+      roomStatus: null,
+      screen: 'auth',
+      carModel: 'viper',
+      paintColor: '#ff3b5c',
+      coins: 0,
+      wins: 0,
+      isHost: false,
+      isAdmin: false,
+      isMuted: mutedSockets.has(socket.id),
+      connectedAt: Date.now(),
+    });
+    socket.emit('arena:state', serializeArenaState());
+    broadcastAdminDirectory(io, true);
+
+    socket.on('presence:request_directory', () => {
+      const snapshot = getOnlineSnapshot();
+      socket.emit('presence:directory', { players: toPublicSnapshot(snapshot) });
+    });
+
+    const isSenderAdmin = (): boolean => {
+      if (onlinePlayers.get(socket.id)?.isAdmin) return true;
+      const rid = socketRoomMap.get(socket.id);
+      if (!rid) return false;
+      return Boolean(rooms.get(rid)?.players.get(socket.id)?.isAdmin);
+    };
+
+    const getSenderName = (): string => {
+      const rid = socketRoomMap.get(socket.id);
+      const roomPlayer = rid ? rooms.get(rid)?.players.get(socket.id) : undefined;
+      return roomPlayer?.name ?? onlinePlayers.get(socket.id)?.playerName ?? 'king347';
+    };
+
+    socket.on(
+      'presence:sync',
+      (payload: {
+        uid?: string | null;
+        email?: string | null;
+        playerName?: string;
+        screen?: OnlineScreenState;
+        carModel?: CarModelId;
+        paintColor?: string;
+        coins?: number;
+        wins?: number;
+      }) => {
+        const entry = onlinePlayers.get(socket.id);
+        if (!entry) return;
+
+        const cleanUid = typeof payload?.uid === 'string' && payload.uid.trim() ? payload.uid.trim().slice(0, 128) : null;
+        if (cleanUid && bannedUids.has(cleanUid)) {
+          socket.emit('admin:banned', { byName: 'Admin' });
+          socket.disconnect(true);
+          return;
+        }
+
+        const cleanName = (payload?.playerName || entry.playerName || 'RACER')
+          .replace(/[\r\n]+/g, ' ')
+          .trim()
+          .slice(0, 14) || 'RACER';
+        const nextScreen: OnlineScreenState =
+          payload?.screen && VALID_SCREENS.has(payload.screen) ? payload.screen : entry.screen;
+
+        entry.uid = cleanUid;
+        entry.email =
+          typeof payload?.email === 'string' && payload.email.trim()
+            ? payload.email.trim().slice(0, 120)
+            : null;
+        entry.playerName = cleanName;
+        entry.screen = nextScreen;
+        if (payload?.carModel) entry.carModel = payload.carModel;
+        if (typeof payload?.paintColor === 'string') entry.paintColor = payload.paintColor.slice(0, 16);
+        if (typeof payload?.coins === 'number' && Number.isFinite(payload.coins)) {
+          entry.coins = Math.max(0, Math.floor(payload.coins));
+        }
+        if (typeof payload?.wins === 'number' && Number.isFinite(payload.wins)) {
+          entry.wins = Math.max(0, Math.floor(payload.wins));
+        }
+        entry.isAdmin = isAdminName(cleanName);
+        entry.isMuted = isMutedPlayer(socket.id, cleanUid);
+
+        const rid = socketRoomMap.get(socket.id);
+        if (rid) {
+          const room = rooms.get(rid);
+          const roomPlayer = room?.players.get(socket.id);
+          if (roomPlayer && room) {
+            roomPlayer.name = cleanName;
+            roomPlayer.isAdmin = entry.isAdmin;
+            io.to(room.roomId).emit('lobby:state', serializeLobby(room));
+          }
+        }
+
+        broadcastAdminDirectory(io);
+      },
+    );
+
+    socket.on(
+      'lobby:join',
+      (payload: {
+        roomId?: string;
+        playerName?: string;
+        carModel?: CarModelId;
+        paintColor?: string;
+        upgrades?: UpgradeLevels;
+      }) => {
+        const entry = onlinePlayers.get(socket.id);
+        if (entry?.uid && bannedUids.has(entry.uid)) {
+          socket.emit('admin:banned', { byName: 'Admin' });
+          socket.disconnect(true);
+          return;
+        }
+
+        removeSocketFromCurrentRoom(io, socket.id);
+
+        let targetRoomId = (payload.roomId || 'APEX-1').toUpperCase().slice(0, 16);
+        let room = getOrCreateRoom(targetRoomId);
+        // Never disrupt a full 7-player room; route overflow joiners into a separate room
+        if (room.players.size >= MAX_ROOM_PLAYERS) {
+          let suffix = 2;
+          while (
+            rooms.has(`${targetRoomId.slice(0, 12)}-${suffix}`) &&
+            (rooms.get(`${targetRoomId.slice(0, 12)}-${suffix}`)?.players.size ?? 0) >= MAX_ROOM_PLAYERS
+          ) {
+            suffix++;
+          }
+          targetRoomId = `${targetRoomId.slice(0, 12)}-${suffix}`;
+          room = getOrCreateRoom(targetRoomId);
+        }
+
+        socketRoomMap.set(socket.id, room.roomId);
+        socket.join(room.roomId);
+
+        const isHost = room.players.size === 0 || room.hostId === null;
+        if (isHost) room.hostId = socket.id;
+
+        const cleanName = (payload.playerName || 'RACER').slice(0, 14);
+        const player: LobbyPlayer = {
+          id: socket.id,
+          name: cleanName,
+          isBot: false,
+          isHost,
+          isAdmin: isAdminName(cleanName),
+          gridSlot: room.players.size,
+          carModel: payload.carModel || 'viper',
+          paintColor: payload.paintColor || '#ff3b5c',
+          upgrades: payload.upgrades || { engine: 1, turbo: 1, handling: 1, armor: 1 },
+        };
+
+        room.players.set(socket.id, player);
+        if (entry) {
+          entry.playerName = cleanName;
+          entry.isAdmin = Boolean(player.isAdmin);
+          entry.carModel = player.carModel;
+          entry.paintColor = player.paintColor;
+          entry.roomId = room.roomId;
+          entry.roomStatus = room.status;
+          entry.isHost = isHost;
+        }
+
+        reassignGridSlots(room);
+        io.to(room.roomId).emit('lobby:state', serializeLobby(room));
+        broadcastAdminDirectory(io);
+
+        const joinMsg: ChatMessage = {
+          id: makeMessageId(),
+          roomId: room.roomId,
+          senderId: 'system',
+          senderName: 'System',
+          senderColor: '#38bdf8',
+          text: `${player.name} joined ${room.roomId}`,
+          timestamp: Date.now(),
+          isSystem: true,
+        };
+        pushRoomMessage(room, joinMsg);
+        socket.emit('chat:history', { roomId: room.roomId, messages: room.messages });
+        socket.to(room.roomId).emit('chat:message', joinMsg);
+      },
+    );
+
+    socket.on('chat:send', (payload: { text?: string }) => {
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      const room = rooms.get(joinedRoomId);
+      if (!room) return;
+      const player = room.players.get(socket.id);
+      if (!player) return;
+
+      const onlineEntry = onlinePlayers.get(socket.id);
+      if (isMutedPlayer(socket.id, onlineEntry?.uid ?? null)) {
+        socket.emit('chat:message', {
+          id: makeMessageId(),
+          roomId: room.roomId,
+          senderId: 'system',
+          senderName: 'Admin',
+          senderColor: '#f59e0b',
+          text: 'Your chat privileges are currently muted by an admin.',
+          timestamp: Date.now(),
+          isSystem: true,
+        });
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastChatAt < 320) return;
+
+      const cleanText = String(payload?.text ?? '')
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+        .slice(0, 160);
+      if (!cleanText) return;
+
+      lastChatAt = now;
+      const msg: ChatMessage = {
+        id: makeMessageId(),
+        roomId: room.roomId,
+        senderId: socket.id,
+        senderName: player.name,
+        senderColor: player.paintColor,
+        text: cleanText,
+        timestamp: now,
+      };
+      pushRoomMessage(room, msg);
+      io.to(room.roomId).emit('chat:message', msg);
+    });
+
+    socket.on(
+      'lobby:update_car',
+      (payload: { carModel: CarModelId; paintColor: string; upgrades: UpgradeLevels; playerName?: string }) => {
+        const entry = onlinePlayers.get(socket.id);
+        if (entry) {
+          entry.carModel = payload.carModel;
+          entry.paintColor = payload.paintColor;
+          if (payload.playerName) {
+            entry.playerName = payload.playerName.slice(0, 14);
+            entry.isAdmin = isAdminName(entry.playerName);
+          }
+        }
+
+        const queued = arena.nextRaceRoster.get(socket.id);
+        if (queued) {
+          queued.carModel = payload.carModel;
+          queued.paintColor = payload.paintColor;
+          queued.upgrades = payload.upgrades;
+          if (payload.playerName) {
+            queued.playerName = payload.playerName.slice(0, 14);
+            queued.isAdmin = isAdminName(queued.playerName);
+          }
+          broadcastArenaState(io);
+        }
+
+        const joinedRoomId = socketRoomMap.get(socket.id);
+        if (!joinedRoomId) {
+          broadcastAdminDirectory(io);
+          return;
+        }
+        const room = rooms.get(joinedRoomId);
+        if (!room) return;
+        const player = room.players.get(socket.id);
+        if (!player) return;
+        player.carModel = payload.carModel;
+        player.paintColor = payload.paintColor;
+        player.upgrades = payload.upgrades;
+        if (payload.playerName) {
+          player.name = payload.playerName.slice(0, 14);
+          player.isAdmin = isAdminName(player.name);
+        }
+        io.to(room.roomId).emit('lobby:state', serializeLobby(room));
+        broadcastAdminDirectory(io);
+      },
+    );
+
+    const launchRoomRace = (room: RoomData, spectatorIds: string[] = [], mapIdOverride?: TrackMapId) => {
+      if (arena.phase === 'racing') {
+        socket.emit('arena:notice', {
+          text: 'Only 1 race can run at a time. Wait for the active race to finish.',
+          tone: 'warning',
+        });
+        return;
+      }
+      startGlobalRoomRace(io, room, spectatorIds, mapIdOverride);
+    };
+
+    const handleMapVote = (payload?: { mapId?: string }) => {
+      if (arena.phase === 'racing') {
+        socket.emit('arena:notice', {
+          text: 'Map voting is locked while a race is active. Vote once the race finishes!',
+          tone: 'warning',
+        });
+        return;
+      }
+      const votedMap = sanitizeMapId(payload?.mapId);
+      arena.mapVotes.set(socket.id, votedMap);
+      const leadingMap = resolveLeadingVotedMap(false);
+      arena.mapId = leadingMap;
+      for (const room of rooms.values()) {
+        if (room.status !== 'racing') {
+          room.mapId = leadingMap;
+        }
+      }
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (joinedRoomId) {
+        const room = rooms.get(joinedRoomId);
+        if (room) {
+          io.to(room.roomId).emit('lobby:state', serializeLobby(room));
+        }
+      }
+      broadcastArenaState(io);
+    };
+
+    socket.on('arena:vote_map', handleMapVote);
+    socket.on('arena:set_map', handleMapVote);
+
+    socket.on(
+      'arena:join_next',
+      (payload?: {
+        playerName?: string;
+        carModel?: CarModelId;
+        paintColor?: string;
+        upgrades?: UpgradeLevels;
+      }) => {
+        if (arena.phase === 'racing') {
+          socket.emit('arena:notice', {
+            text: 'A race is still running. Wait until it finishes, then you have 45 seconds to join.',
+            tone: 'warning',
+          });
+          return;
+        }
+        if (arena.phase !== 'joining') {
+          socket.emit('arena:notice', {
+            text: 'No post-race join window is active right now — vote for a map & launch a race!',
+            tone: 'info',
+          });
+          return;
+        }
+        if (!arena.nextRaceRoster.has(socket.id) && arena.nextRaceRoster.size >= MAX_ROOM_PLAYERS) {
+          socket.emit('arena:notice', {
+            text: `Next race grid is full (${MAX_ROOM_PLAYERS}/${MAX_ROOM_PLAYERS} human racers).`,
+            tone: 'warning',
+          });
+          return;
+        }
+
+        const entry = onlinePlayers.get(socket.id);
+        const joinedRoomId = socketRoomMap.get(socket.id);
+        const roomPlayer = joinedRoomId ? rooms.get(joinedRoomId)?.players.get(socket.id) : undefined;
+        const cleanName = (payload?.playerName || roomPlayer?.name || entry?.playerName || 'RACER').slice(0, 14);
+
+        arena.nextRaceRoster.set(socket.id, {
+          socketId: socket.id,
+          playerName: cleanName,
+          carModel: payload?.carModel || roomPlayer?.carModel || entry?.carModel || 'viper',
+          paintColor: payload?.paintColor || roomPlayer?.paintColor || entry?.paintColor || '#ff3b5c',
+          upgrades: payload?.upgrades || roomPlayer?.upgrades || { engine: 1, turbo: 1, handling: 1, armor: 1 },
+          isAdmin: isAdminName(cleanName),
+        });
+        broadcastArenaState(io);
+      },
+    );
+
+    socket.on('arena:leave_next', () => {
+      if (arena.nextRaceRoster.delete(socket.id)) {
+        broadcastArenaState(io);
+      }
+    });
+
+    socket.on('race:start', () => {
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      const room = rooms.get(joinedRoomId);
+      if (!room) return;
+      if (arena.phase === 'racing') {
+        socket.emit('arena:notice', {
+          text: 'Only 1 race can be started at a time. Wait for the current race to finish!',
+          tone: 'warning',
+        });
+        return;
+      }
+      if (arena.phase === 'joining') {
+        socket.emit('arena:notice', {
+          text: '45-second join window active! Vote for the map & click "Join Next Race".',
+          tone: 'info',
+        });
+        return;
+      }
+      if (arena.mapVotes.size === 0) {
+        socket.emit('arena:notice', {
+          text: 'Vote for a circuit map first before launching the race!',
+          tone: 'warning',
+        });
+        return;
+      }
+      const sender = room.players.get(socket.id);
+      const allowed = room.hostId === socket.id || room.players.size <= 1 || Boolean(sender?.isAdmin);
+      if (!allowed) return;
+      const winningMap = resolveLeadingVotedMap(true);
+      launchRoomRace(room, [], winningMap);
+    });
+
+    socket.on('race:finished', () => {
+      if (arena.phase !== 'racing') return;
+      const wasHuman = arena.activeHumanIds.has(socket.id);
+      const wasSpectatorOnly = arena.spectatorIds.has(socket.id) && arena.activeHumanIds.size === 0;
+      if (!wasHuman && !wasSpectatorOnly) return;
+
+      if (wasHuman) {
+        arena.finishedHumanIds.add(socket.id);
+      }
+
+      if (wasSpectatorOnly || arena.finishedHumanIds.size >= arena.activeHumanIds.size) {
+        openJoinWindow(io);
+        return;
+      }
+
+      if (arena.finishGraceTimer === null) {
+        arena.finishGraceTimer = setTimeout(() => {
+          arena.finishGraceTimer = null;
+          if (arena.phase === 'racing') {
+            if (arena.activeRoomId) {
+              io.to(arena.activeRoomId).emit('race:force_ended', { byName: 'Race Control' });
+            }
+            openJoinWindow(io);
+          }
+        }, RACE_POST_FINISH_GRACE_MS);
+        io.emit('arena:notice', {
+          text: 'Leader finished! Remaining racers have 20s before the 45s next-race join window opens.',
+          tone: 'info',
+        });
+      }
+    });
+
+    socket.on('admin:request_players', () => {
+      if (!isSenderAdmin()) return;
+      socket.emit('admin:players_list', {
+        players: getOnlineSnapshot(),
+        bannedCount: bannedUids.size,
+      });
+    });
+
+    socket.on('admin:start_race', (payload?: { spectatorOnly?: boolean; mapId?: TrackMapId }) => {
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      const room = rooms.get(joinedRoomId);
+      if (!room) return;
+      if (!isSenderAdmin()) return;
+      if (arena.phase === 'racing') {
+        socket.emit('arena:notice', {
+          text: 'Only 1 race can run at a time. End the current race first.',
+          tone: 'warning',
+        });
+        return;
+      }
+      const spectatorIds = payload?.spectatorOnly ? [socket.id] : [];
+      const mapChoice = arena.mapVotes.size > 0
+        ? resolveLeadingVotedMap(true)
+        : payload?.mapId
+          ? sanitizeMapId(payload.mapId)
+          : arena.mapId;
+      launchRoomRace(room, spectatorIds, mapChoice);
+    });
+
+    socket.on('admin:spectate_live', () => {
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      const room = rooms.get(joinedRoomId);
+      if (!room) return;
+      if (!isSenderAdmin()) return;
+      if (room.status === 'racing' && room.activeRoster.length > 0) {
+        leaveTrackWait(io, socket.id);
+        arena.spectatorIds.add(socket.id);
+        socket.emit('race:started', {
+          roomId: room.roomId,
+          hostId: room.hostId,
+          mapId: room.mapId,
+          startTime: room.raceStartTime,
+          countdownMs: Math.max(0, room.raceStartTime - Date.now()),
+          racers: room.activeRoster,
+          spectatorIds: [socket.id],
+        });
+      } else if (arena.phase === 'racing' && arena.activeRoomId && rooms.has(arena.activeRoomId)) {
+        const liveRoom = rooms.get(arena.activeRoomId)!;
+        leaveTrackWait(io, socket.id);
+        arena.spectatorIds.add(socket.id);
+        socket.emit('race:started', {
+          roomId: liveRoom.roomId,
+          hostId: liveRoom.hostId,
+          mapId: liveRoom.mapId,
+          startTime: liveRoom.raceStartTime,
+          countdownMs: Math.max(0, liveRoom.raceStartTime - Date.now()),
+          racers: liveRoom.activeRoster,
+          spectatorIds: [socket.id],
+        });
+      } else {
+        launchRoomRace(room, [socket.id]);
+      }
+    });
+
+    socket.on('admin:end_race', () => {
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      const room = rooms.get(joinedRoomId);
+      if (!room) return;
+      if (!isSenderAdmin()) return;
+      const byName = getSenderName();
+      const targetRoom = arena.activeRoomId ? rooms.get(arena.activeRoomId) ?? room : room;
+      targetRoom.status = 'finished';
+      io.to(targetRoom.roomId).emit('race:force_ended', { byName });
+      io.to(targetRoom.roomId).emit('lobby:state', serializeLobby(targetRoom));
+      const msg: ChatMessage = {
+        id: makeMessageId(),
+        roomId: targetRoom.roomId,
+        senderId: 'system',
+        senderName: 'Admin',
+        senderColor: '#f59e0b',
+        text: `${byName} ended the race.`,
+        timestamp: Date.now(),
+        isSystem: true,
+      };
+      pushRoomMessage(targetRoom, msg);
+      io.to(targetRoom.roomId).emit('chat:message', msg);
+      if (arena.phase === 'racing') {
+        openJoinWindow(io, `Race ended by ${byName}! 45-second join window is open for the next race.`);
+      } else {
+        broadcastAdminDirectory(io);
+      }
+    });
+
+    socket.on('admin:reset_room', () => {
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      const room = rooms.get(joinedRoomId);
+      if (!room) return;
+      if (!isSenderAdmin()) return;
+      const byName = getSenderName();
+      clearArenaTimers();
+      arena.phase = 'idle';
+      arena.activeRoomId = null;
+      arena.mapVotes.clear();
+      arena.activeHumanIds.clear();
+      arena.finishedHumanIds.clear();
+      arena.spectatorIds.clear();
+      arena.raceStartedAt = null;
+      arena.joinWindowEndsAt = null;
+      arena.nextRaceRoster.clear();
+
+      room.status = 'waiting';
+      room.racers.clear();
+      room.activeRoster = [];
+      room.podium = [];
+      io.to(room.roomId).emit('race:returned_to_lobby', { byName });
+      io.to(room.roomId).emit('lobby:state', serializeLobby(room));
+      const msg: ChatMessage = {
+        id: makeMessageId(),
+        roomId: room.roomId,
+        senderId: 'system',
+        senderName: 'Admin',
+        senderColor: '#f59e0b',
+        text: `${byName} returned the room to lobby.`,
+        timestamp: Date.now(),
+        isSystem: true,
+      };
+      pushRoomMessage(room, msg);
+      io.to(room.roomId).emit('chat:message', msg);
+      broadcastArenaState(io);
+      broadcastAdminDirectory(io);
+    });
+
+    socket.on('admin:kick_player', (payload: { targetId?: string }) => {
+      if (!isSenderAdmin() || !payload?.targetId || payload.targetId === socket.id) return;
+      const targetId = payload.targetId;
+      const byName = getSenderName();
+      const targetSocket = io.sockets.sockets.get(targetId);
+      const targetName = onlinePlayers.get(targetId)?.playerName ?? 'RACER';
+
+      const removed = removeSocketFromCurrentRoom(io, targetId, (departingName) => `${departingName} was removed by ${byName}.`);
+      handleActiveRacePlayerDeparture(io, targetId);
+      if (targetSocket && removed) {
+        targetSocket.emit('room:kicked', { byName, roomId: removed.roomId });
+      } else if (targetSocket) {
+        targetSocket.emit('room:kicked', { byName, roomId: 'LOBBY' });
+      }
+      if (targetSocket && !removed) {
+        targetSocket.emit('admin:direct_notice', {
+          byName,
+          text: `${targetName} removed from active session by ${byName}.`,
+          tone: 'warning',
+        });
+      }
+      broadcastAdminDirectory(io);
+    });
+
+    socket.on('admin:disconnect_player', () => {
+      // Feature disabled: keep all players online
+    });
+
+    socket.on('admin:force_logout', (payload: { targetId?: string }) => {
+      if (!isSenderAdmin() || !payload?.targetId || payload.targetId === socket.id) return;
+      const targetId = payload.targetId;
+      const byName = getSenderName();
+      const targetSocket = io.sockets.sockets.get(targetId);
+      removeSocketFromCurrentRoom(io, targetId, (departingName) => `${departingName} was signed out by ${byName}.`);
+      handleActiveRacePlayerDeparture(io, targetId);
+      const targetOnline = onlinePlayers.get(targetId);
+      if (targetOnline) {
+        targetOnline.uid = null;
+        targetOnline.email = null;
+        targetOnline.screen = 'auth';
+        targetOnline.isAdmin = false;
+      }
+      if (targetSocket) {
+        targetSocket.emit('admin:forced_logout', {
+          byName,
+          reason: `Signed out by admin (${byName}).`,
+        });
+      }
+      broadcastAdminDirectory(io);
+    });
+
+    socket.on('admin:toggle_mute', (payload: { targetId?: string }) => {
+      if (!isSenderAdmin() || !payload?.targetId || payload.targetId === socket.id) return;
+      const targetId = payload.targetId;
+      const targetEntry = onlinePlayers.get(targetId);
+      const targetUid = targetEntry?.uid ?? null;
+      const currentlyMuted = isMutedPlayer(targetId, targetUid);
+      const byName = getSenderName();
+
+      if (currentlyMuted) {
+        mutedSockets.delete(targetId);
+        if (targetUid) mutedUids.delete(targetUid);
+      } else {
+        mutedSockets.add(targetId);
+        if (targetUid) mutedUids.add(targetUid);
+      }
+      if (targetEntry) targetEntry.isMuted = !currentlyMuted;
+
+      const targetSocket = io.sockets.sockets.get(targetId);
+      if (targetSocket) {
+        targetSocket.emit('admin:direct_notice', {
+          byName,
+          text: !currentlyMuted ? `Your chat was muted by ${byName}.` : `Your chat was unmuted by ${byName}.`,
+          tone: !currentlyMuted ? 'warning' : 'info',
+        });
+      }
+      broadcastAdminDirectory(io);
+    });
+
+    socket.on('admin:warn_player', (payload: { targetId?: string; text?: string }) => {
+      if (!isSenderAdmin() || !payload?.targetId) return;
+      const cleanText = String(payload.text ?? '')
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+        .slice(0, 120);
+      if (!cleanText) return;
+      const targetSocket = io.sockets.sockets.get(payload.targetId);
+      if (!targetSocket) return;
+      targetSocket.emit('admin:direct_notice', {
+        byName: getSenderName(),
+        text: cleanText,
+        tone: 'warning',
+      });
+    });
+
+    socket.on('admin:gift_coins', (payload: { targetId?: string; amount?: number }) => {
+      if (!isSenderAdmin() || !payload?.targetId) return;
+      const amount = Math.min(100000, Math.max(1, Math.floor(Number(payload.amount) || 0)));
+      const targetSocket = io.sockets.sockets.get(payload.targetId);
+      if (!targetSocket) return;
+      const entry = onlinePlayers.get(payload.targetId);
+      if (entry) {
+        entry.coins += amount;
+      }
+      targetSocket.emit('admin:grant_coins', {
+        amount,
+        byName: getSenderName(),
+      });
+      broadcastAdminDirectory(io);
+    });
+
+    socket.on('admin:troll_target', (payload: { targetId?: string; action?: TrollActionType }) => {
+      if (!isSenderAdmin() || !payload?.targetId || payload.targetId === socket.id) return;
+      if (!payload.action || !ALLOWED_ADMIN_TROLL_ACTIONS.has(payload.action)) return;
+      const targetRoomId = socketRoomMap.get(payload.targetId);
+      if (!targetRoomId) return;
+      const trollPayload: TrollEventPayload = {
+        action: payload.action,
+        senderId: socket.id,
+        senderName: getSenderName(),
+        targetId: payload.targetId,
+        enabled: true,
+      };
+      io.to(targetRoomId).emit('race:troll_effect', trollPayload);
+    });
+
+    socket.on('admin:spectate_player_room', (payload: { targetId?: string }) => {
+      if (!isSenderAdmin() || !payload?.targetId || payload.targetId === socket.id) return;
+      const targetRoomId = socketRoomMap.get(payload.targetId);
+      if (!targetRoomId) return;
+      const targetRoom = rooms.get(targetRoomId);
+      if (!targetRoom) return;
+
+      const currentRoomId = socketRoomMap.get(socket.id);
+      if (currentRoomId !== targetRoomId) {
+        removeSocketFromCurrentRoom(io, socket.id);
+        socketRoomMap.set(socket.id, targetRoom.roomId);
+        socket.join(targetRoom.roomId);
+
+        const adminEntry = onlinePlayers.get(socket.id);
+        const cleanName = adminEntry?.playerName || 'king347';
+        const adminPlayer: LobbyPlayer = {
+          id: socket.id,
+          name: cleanName,
+          isBot: false,
+          isHost: false,
+          isAdmin: true,
+          gridSlot: targetRoom.players.size,
+          carModel: adminEntry?.carModel || 'viper',
+          paintColor: adminEntry?.paintColor || '#ff3b5c',
+          upgrades: { engine: 5, turbo: 5, handling: 5, armor: 5 },
+        };
+        targetRoom.players.set(socket.id, adminPlayer);
+        if (adminEntry) {
+          adminEntry.roomId = targetRoom.roomId;
+          adminEntry.roomStatus = targetRoom.status;
+          adminEntry.isHost = targetRoom.hostId === socket.id;
+        }
+        reassignGridSlots(targetRoom);
+        io.to(targetRoom.roomId).emit('lobby:state', serializeLobby(targetRoom));
+        socket.emit('chat:history', { roomId: targetRoom.roomId, messages: targetRoom.messages });
+      }
+
+      if (targetRoom.status === 'racing' && targetRoom.activeRoster.length > 0) {
+        arena.spectatorIds.add(socket.id);
+        socket.emit('race:started', {
+          roomId: targetRoom.roomId,
+          hostId: targetRoom.hostId,
+          mapId: targetRoom.mapId,
+          startTime: targetRoom.raceStartTime,
+          countdownMs: Math.max(0, targetRoom.raceStartTime - Date.now()),
+          racers: targetRoom.activeRoster,
+          spectatorIds: [socket.id],
+        });
+      } else {
+        launchRoomRace(targetRoom, [socket.id]);
+      }
+      broadcastAdminDirectory(io);
+    });
+
+    socket.on('admin:ban_player', (payload: { targetId?: string }) => {
+      if (!isSenderAdmin() || !payload?.targetId || payload.targetId === socket.id) return;
+      const targetId = payload.targetId;
+      const byName = getSenderName();
+      const targetEntry = onlinePlayers.get(targetId);
+      if (targetEntry?.uid) {
+        bannedUids.add(targetEntry.uid);
+      }
+      removeSocketFromCurrentRoom(io, targetId, (departingName) => `${departingName} was banned by ${byName}.`);
+      handleActiveRacePlayerDeparture(io, targetId);
+      const targetSocket = io.sockets.sockets.get(targetId);
+      if (targetSocket) {
+        targetSocket.emit('admin:banned', { byName });
+        targetSocket.disconnect(true);
+      }
+      broadcastAdminDirectory(io);
+    });
+
+    socket.on('admin:unban_all', () => {
+      if (!isSenderAdmin()) return;
+      bannedUids.clear();
+      mutedSockets.clear();
+      mutedUids.clear();
+      for (const p of onlinePlayers.values()) {
+        p.isMuted = false;
+      }
+      broadcastAdminDirectory(io);
+    });
+
+    socket.on('admin:announce', (payload: { text?: string }) => {
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      const room = rooms.get(joinedRoomId);
+      if (!room) return;
+      if (!isSenderAdmin()) return;
+      const byName = getSenderName();
+      const cleanText = String(payload?.text ?? '')
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+        .slice(0, 120);
+      if (!cleanText) return;
+      io.to(room.roomId).emit('admin:announcement', { text: cleanText, byName });
+      const msg: ChatMessage = {
+        id: makeMessageId(),
+        roomId: room.roomId,
+        senderId: 'system',
+        senderName: `ADMIN ${byName}`,
+        senderColor: '#f59e0b',
+        text: cleanText,
+        timestamp: Date.now(),
+        isSystem: true,
+      };
+      pushRoomMessage(room, msg);
+      io.to(room.roomId).emit('chat:message', msg);
+    });
+
+    socket.on('race:state', (state: RacerNetState) => {
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      const room = rooms.get(joinedRoomId);
+      if (!room || room.status !== 'racing') return;
+      // Host is authoritative for bot states; human clients send their own state
+      if (state.isBot && room.hostId !== socket.id) return;
+      if (!state.isBot && state.id !== socket.id) return;
+      room.racers.set(state.id, state);
+      socket.to(room.roomId).emit('race:racer_update', state);
+    });
+
+    socket.on(
+      'race:fire_missile',
+      (payload: {
+        missileId: string;
+        ownerId: string;
+        position: Vec3Tuple;
+        direction: Vec3Tuple;
+        targetId: string | null;
+      }) => {
+        const joinedRoomId = socketRoomMap.get(socket.id);
+        if (!joinedRoomId) return;
+        socket.to(joinedRoomId).emit('race:missile_spawned', payload);
+      },
+    );
+
+    socket.on('race:emp_pulse', (payload: { ownerId: string; position: Vec3Tuple }) => {
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      socket.to(joinedRoomId).emit('race:emp_triggered', payload);
+    });
+
+    socket.on('race:hit_player', (payload: { targetId: string; attackerId: string; sourceType: 'missile' | 'emp' }) => {
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      const room = rooms.get(joinedRoomId);
+      if (!room || room.status !== 'racing') return;
+      io.to(joinedRoomId).emit('race:player_hit', payload);
+    });
+
+    socket.on('race:troll_action', (payload: TrollEventPayload) => {
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      socket.to(joinedRoomId).emit('race:troll_effect', payload);
+    });
+
+    socket.on('race:item_pickup', (payload: { boxId: string }) => {
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      const room = rooms.get(joinedRoomId);
+      if (!room) return;
+      const now = Date.now();
+      const cooldownUntil = room.itemCooldowns.get(payload.boxId) ?? 0;
+      if (now < cooldownUntil) return;
+      const respawnInMs = 3000;
+      const respawnAt = now + respawnInMs;
+      room.itemCooldowns.set(payload.boxId, respawnAt);
+      io.to(room.roomId).emit('race:item_consumed', { boxId: payload.boxId, respawnAt, respawnInMs });
+    });
+
+    socket.on('race:return_lobby', () => {
+      handleActiveRacePlayerDeparture(io, socket.id);
+      const joinedRoomId = socketRoomMap.get(socket.id);
+      if (!joinedRoomId) return;
+      const room = rooms.get(joinedRoomId);
+      if (!room) return;
+      const hasOtherActiveRacer = Array.from(room.players.keys()).some((pid) => {
+        if (pid === socket.id) return false;
+        const pInfo = onlinePlayers.get(pid);
+        return pInfo?.screen === 'playing' || pInfo?.screen === 'paused';
+      });
+      if (!hasOtherActiveRacer) {
+        room.status = 'waiting';
+        room.racers.clear();
+        room.activeRoster = [];
+        room.podium = [];
+        io.to(room.roomId).emit('lobby:state', serializeLobby(room));
+      }
+      broadcastAdminDirectory(io);
+    });
+
+    socket.on('wait:enter', () => {
+      socket.join(TRACK_WAIT_ROOM);
+      const entry = onlinePlayers.get(socket.id);
+      if (entry) {
+        entry.screen = 'track_wait';
+        broadcastAdminDirectory(io);
+      }
+      socket.emit('wait:roster', {
+        waiters: Array.from(trackWaiters.values()).filter((w) => w.id !== socket.id),
+      });
+    });
+
+    socket.on('wait:state', (state: RacerNetState) => {
+      if (!socket.rooms.has(TRACK_WAIT_ROOM)) return;
+      if (!state || typeof state !== 'object') return;
+      const cleanState: RacerNetState = {
+        ...state,
+        id: socket.id,
+        isBot: false,
+      };
+      trackWaiters.set(socket.id, cleanState);
+      socket.to(TRACK_WAIT_ROOM).emit('wait:racer_update', cleanState);
+    });
+
+    socket.on('wait:leave', () => {
+      leaveTrackWait(io, socket.id);
+      const entry = onlinePlayers.get(socket.id);
+      if (entry && entry.screen === 'track_wait') {
+        entry.screen = 'title';
+        broadcastAdminDirectory(io);
+      }
+    });
+
+    const handleLeaveRoom = () => {
+      removeSocketFromCurrentRoom(io, socket.id, (departingName) => `${departingName} left the room`);
+      handleActiveRacePlayerDeparture(io, socket.id);
+      broadcastAdminDirectory(io, true);
+    };
+
+    const handleDisconnect = () => {
+      leaveTrackWait(io, socket.id);
+      removeSocketFromCurrentRoom(io, socket.id, (departingName) => `${departingName} left the room`);
+      onlinePlayers.delete(socket.id);
+      mutedSockets.delete(socket.id);
+      handleActiveRacePlayerDeparture(io, socket.id);
+      broadcastAdminDirectory(io, true);
+    };
+
+    socket.on('lobby:leave', handleLeaveRoom);
+    socket.on('disconnect', handleDisconnect);
+  });
+
+  const distPath = path.resolve(__dirname, 'dist');
+  const distIndex = path.join(distPath, 'index.html');
+
+  if (IS_PROD && fs.existsSync(distIndex)) {
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(distIndex);
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        hmr: false,
+        ws: false,
+      },
+      appType: 'spa',
+    });
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result) {
+          next();
+          return;
+        }
+        const code = result.code.replace(
+          'transport.connect(createHMRHandler(handleMessage));',
+          '/* HMR WebSocket disabled in middleware mode */',
+        );
+        res.type('application/javascript').send(code);
+      } catch (err) {
+        next(err);
+      }
+    });
+    app.use(vite.middlewares);
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`\nApex Overdrive server running!`);
+    console.log(`  Local (this computer): http://localhost:${PORT}`);
+    const nets = os.networkInterfaces();
+    for (const addrs of Object.values(nets)) {
+      for (const addr of addrs ?? []) {
+        if (addr.family === 'IPv4' && !addr.internal && !addr.address.startsWith('169.254.')) {
+          console.log(`  Network (iPad/phone):  http://${addr.address}:${PORT}`);
+        }
+      }
+    }
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});
