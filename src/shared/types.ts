@@ -89,7 +89,7 @@ export interface LoginStreakState {
   recentLoginDates?: string[]; // Sorted ascending YYYY-MM-DD check-in dates (max 45)
 }
 
-export type TrackMapId = 'canyon' | 'voxel' | 'sakura' | 'orbital' | 'glacier' | 'foundry';
+export type TrackMapId = 'christmas' | 'canyon' | 'voxel' | 'sakura' | 'orbital' | 'glacier' | 'foundry';
 
 export interface PlayerProfile {
   playerName: string;

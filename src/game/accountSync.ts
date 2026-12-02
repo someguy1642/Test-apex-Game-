@@ -24,7 +24,7 @@ import type {
   TrackMapId,
   TuningConfig,
 } from '../shared/types';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { DEFAULT_CUSTOMIZATION, DEFAULT_TUNING } from './catalog';
 import { VALID_TRACK_MAP_IDS } from './maps';
 import { ensureTodayMissions } from './missions';
@@ -194,7 +194,7 @@ function buildSanitizedProfileFields(profile: PlayerProfile) {
     bestLapsByMap: sanitizeBestLapsByMap(profile.bestLapsByMap),
     sleighSerial,
     lastFreeSpinDateKey,
-    infiniteCoins: isKingAdmin(playerName) ? Boolean(profile.infiniteCoins) : false,
+    infiniteCoins: isKingAdmin(playerName, auth.currentUser?.email) ? Boolean(profile.infiniteCoins) : false,
     dailyMissions: sanitizeDailyMissions(profile.dailyMissions),
     loginStreak: sanitizeLoginStreakState(profile.loginStreak) ?? syncLoginStreak().streak,
   };
@@ -255,7 +255,7 @@ function parseCloudDoc(data: Record<string, unknown>): PlayerProfile {
     bestLapsByMap: sanitizeBestLapsByMap(data.bestLapsByMap),
     sleighSerial,
     lastFreeSpinDateKey,
-    infiniteCoins: isKingAdmin(playerName) ? Boolean(data.infiniteCoins) : false,
+    infiniteCoins: isKingAdmin(playerName, auth.currentUser?.email) ? Boolean(data.infiniteCoins) : false,
     dailyMissions: ensureTodayMissions(data.dailyMissions as DailyMissionState | undefined),
     loginStreak: sanitizeLoginStreakState(data.loginStreak as Partial<LoginStreakState> | undefined),
   };
@@ -476,11 +476,12 @@ export async function fetchGlobalTop10(): Promise<LeaderboardEntry[]> {
           cupsWon: typeof d.cupsWon === 'number' && d.cupsWon >= 0 ? Math.floor(d.cupsWon) : 0,
           racesPlayed:
             typeof d.racesPlayed === 'number' && d.racesPlayed >= 0 ? Math.floor(d.racesPlayed) : 0,
-        } satisfies LeaderboardEntry;
+        } as LeaderboardEntry;
       })
       .filter((entry): entry is LeaderboardEntry => entry !== null);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+    return [];
   }
 }
 

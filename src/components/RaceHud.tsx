@@ -29,6 +29,8 @@ import {
   Users,
   Home,
   Play,
+  Snowflake,
+  Ghost,
 } from 'lucide-react';
 import type {
   ArenaStatePayload,
@@ -100,6 +102,8 @@ interface RaceHudProps {
   onStartMultiplayerRace?: () => void;
   onOpenLobbyFromTrack?: () => void;
   onExitTrackWait?: () => void;
+  isTrackWait?: boolean;
+  streakMultiplier?: number;
 }
 
 function formatTimeMs(ms: number | null): string {
@@ -123,6 +127,9 @@ const POWERUP_COLORS: Record<PowerUpType, { color: string; bg: string }> = {
   missile: { color: '#ff3b5c', bg: 'rgba(255, 59, 92, 0.2)' },
   shield: { color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.18)' },
   emp: { color: '#c084fc', bg: 'rgba(192, 132, 252, 0.2)' },
+  cryo_mine: { color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.2)' },
+  phase_warp: { color: '#a855f7', bg: 'rgba(168, 85, 247, 0.2)' },
+  ion_strike: { color: '#eab308', bg: 'rgba(234, 179, 8, 0.2)' },
 };
 
 function PowerUpIcon({ type }: { type: PowerUpType }) {
@@ -137,6 +144,9 @@ function PowerUpIcon({ type }: { type: PowerUpType }) {
       />
     );
   }
+  if (type === 'cryo_mine') return <Snowflake className="w-6 h-6 text-sky-300" />;
+  if (type === 'phase_warp') return <Ghost className="w-6 h-6 text-purple-400" />;
+  if (type === 'ion_strike') return <Zap className="w-6 h-6 text-yellow-300" />;
   return <Zap className="w-6 h-6 text-purple-300" />;
 }
 
@@ -305,6 +315,7 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ disabled, onChange })
 };
 
 const RPM_SEGMENTS = 12;
+const RPM_SLOTS = Array.from({ length: RPM_SEGMENTS }, (_, i) => i);
 
 const RaceHudInner: React.FC<RaceHudProps> = ({
   hud,
@@ -359,7 +370,10 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
   onStartMultiplayerRace,
   onOpenLobbyFromTrack,
   onExitTrackWait,
+  isTrackWait: isTrackWaitProp,
+  streakMultiplier = 1,
 }) => {
+  const effectiveTrackWait = Boolean(hud.isTrackWait ?? isTrackWaitProp);
   const [driftPressed, setDriftPressed] = useState(false);
   const [climbPressed, setClimbPressed] = useState(false);
   const [divePressed, setDivePressed] = useState(false);
@@ -405,17 +419,20 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
     return { minX: minX - 25, maxX: maxX + 25, minZ: minZ - 25, maxZ: maxZ + 25 };
   }, [minimapPath, inMilitary]);
 
-  const toMapCoord = (x: number, z: number) => {
-    const w = bounds.maxX - bounds.minX || 1;
-    const h = bounds.maxZ - bounds.minZ || 1;
-    const scale = 76 / Math.max(w, h);
-    const ox = (88 - w * scale) / 2;
-    const oz = (88 - h * scale) / 2;
-    return {
-      cx: ox + (x - bounds.minX) * scale,
-      cy: oz + (z - bounds.minZ) * scale,
-    };
-  };
+  const toMapCoord = React.useCallback(
+    (x: number, z: number) => {
+      const w = bounds.maxX - bounds.minX || 1;
+      const h = bounds.maxZ - bounds.minZ || 1;
+      const scale = 76 / Math.max(w, h);
+      const ox = (88 - w * scale) / 2;
+      const oz = (88 - h * scale) / 2;
+      return {
+        cx: ox + (x - bounds.minX) * scale,
+        cy: oz + (z - bounds.minZ) * scale,
+      };
+    },
+    [bounds],
+  );
 
   const pathD = React.useMemo(() => {
     if (minimapPath.length === 0) return '';
@@ -427,14 +444,14 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
         })
         .join(' ') + ' Z'
     );
-  }, [minimapPath, bounds]);
+  }, [minimapPath, toMapCoord]);
 
   const baseBox = React.useMemo(() => {
     if (!inMilitary) return null;
     const tl = toMapCoord(-330, -20);
     const br = toMapCoord(-170, 140);
     return { x: tl.cx, y: tl.cy, w: Math.max(4, br.cx - tl.cx), h: Math.max(4, br.cy - tl.cy) };
-  }, [inMilitary, bounds]);
+  }, [inMilitary, toMapCoord]);
 
   const driftColor =
     hud.driftTier === 3
@@ -478,7 +495,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
         {/* Top Row: Telemetry Strip (Left) + Action Controls & Minimap (Right) */}
         <div className="flex items-start justify-between gap-2">
           {/* Top-Left: Slim Telemetry Strip */}
-          <div className="min-w-0 max-w-full flex flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-1 rounded-lg bg-[#090b10]/76 border border-white/12 px-2.5 sm:px-3.5 py-1.5 sm:py-2">
+          <div className="min-w-0 max-w-full flex flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-1 rounded-lg bg-[#071118]/84 border border-amber-400/25 px-2.5 sm:px-3.5 py-1.5 sm:py-2">
             {hud.isSpectating ? (
               <>
                 <div className="flex items-center gap-1.5 font-display text-xs font-bold text-sky-300 whitespace-nowrap">
@@ -530,7 +547,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   Track
                 </button>
               </>
-            ) : hud.isTrackWait ? (
+            ) : effectiveTrackWait ? (
               <>
                 <div className="flex items-center gap-1.5 font-display text-[11px] sm:text-xs font-bold text-sky-300 whitespace-nowrap">
                   <Car className="w-3.5 h-3.5 shrink-0" />
@@ -584,7 +601,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
               <>
                 <div className="flex items-baseline gap-0.5 leading-none">
                   <span className="font-display text-xl sm:text-2xl font-extrabold italic text-white tabular-nums">{hud.position}</span>
-                  <span className="font-display text-[10px] font-bold text-[#ff3b1f]">{ordinalSuffix(hud.position)}</span>
+                  <span className="font-display text-[10px] font-bold text-amber-300">{ordinalSuffix(hud.position)}</span>
                   <span className="font-mono text-[10px] text-slate-400 ml-0.5 tabular-nums">/{hud.totalRacers}</span>
                 </div>
 
@@ -601,9 +618,9 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                       <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
                       <span className="font-display text-amber-300 whitespace-nowrap">
                         +{hud.raceCoinsEarned}
-                        {(hud.streakMultiplier ?? 1) > 1 && (
+                        {(hud.streakMultiplier ?? streakMultiplier) > 1 && (
                           <span className="ml-1 text-[10px] font-mono text-emerald-300 hidden sm:inline">
-                            {formatStreakMultiplier(hud.streakMultiplier ?? 1)}
+                            {formatStreakMultiplier(hud.streakMultiplier ?? streakMultiplier)}
                           </span>
                         )}
                       </span>
@@ -739,10 +756,10 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
               }}
               title={trackMapOpen ? 'Close Track Overview (M)' : 'Expand Track Overview (M)'}
               aria-label="Toggle Track Overview Map"
-              className={`pointer-events-auto relative rounded-lg bg-[#090b10]/68 border p-1 cursor-pointer transition-colors shrink-0 ${
+              className={`pointer-events-auto relative rounded-lg bg-[#071118]/80 border p-1 cursor-pointer transition-colors shrink-0 ${
                 trackMapOpen
-                  ? 'border-sky-400/60'
-                  : 'border-white/12 hover:border-white/35'
+                  ? 'border-sky-400/65'
+                  : 'border-amber-400/25 hover:border-amber-300/55'
               }`}
             >
               <svg viewBox="0 0 88 88" className="block w-[68px] h-[68px] sm:w-[88px] sm:h-[88px]">
@@ -801,7 +818,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
         </div>
 
         {/* Row 2: Track Wait Interactive Arena / Map Voting Bar (flows cleanly below Row 1, zero overlap) */}
-        {hud.isTrackWait && !isPaused && socketConnected && arenaState && (() => {
+        {effectiveTrackWait && !isPaused && socketConnected && arenaState && (() => {
           const totalVotes = arenaState.totalMapVotes;
           const myVote = localSocketId ? (arenaState.playerMapVotes[localSocketId] ?? null) : null;
           const inQueue = Boolean(
@@ -811,7 +828,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
           const canVote = arenaState.phase !== 'racing' && Boolean(onVoteMap);
           return (
             <div
-              className="pointer-events-auto self-center w-full max-w-md rounded-lg bg-[#090b10]/86 border border-white/15 px-3 py-2 shadow-xl space-y-1.5"
+              className="pointer-events-auto self-center w-full max-w-md rounded-lg bg-[#071118]/90 border border-amber-400/30 px-3 py-2 shadow-xl space-y-1.5"
               onPointerDown={(e) => e.stopPropagation()}
             >
               {arenaState.phase === 'racing' ? (
@@ -1317,7 +1334,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
             </span>
           </div>
           <div className="mt-1.5 w-32 flex items-center gap-[2px]" aria-hidden="true">
-            {Array.from({ length: RPM_SEGMENTS }).map((_, idx) => {
+            {RPM_SLOTS.map((idx) => {
               const lit = idx < activeRpmSegments;
               const segColor = !lit
                 ? 'bg-white/14'

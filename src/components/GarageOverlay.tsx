@@ -3,10 +3,12 @@ import { ArrowLeft, ChevronDown, ChevronUp, Coins, Crown, Infinity as InfinityIc
 import type { CarModelId, PlayerProfile, UpgradeKey } from '../shared/types';
 import { CAR_MODELS, PAINT_OPTIONS, UPGRADE_META, computeCarStats, getUpgradeCost } from '../game/catalog';
 import { hasInfiniteCoins, loadUnlockedCasePaints } from '../game/storage';
+import { canAccessSleigh, getChristmasCountdown, isChristmasReleased } from '../game/christmasEvent';
 
 interface GarageOverlayProps {
   profile: PlayerProfile;
   isAdmin: boolean;
+  userEmail?: string | null;
   onOpenAdmin: () => void;
   onSelectPaint: (hex: string) => void;
   onSelectOrUnlockCar: (carId: CarModelId) => void;
@@ -19,6 +21,7 @@ interface GarageOverlayProps {
 export const GarageOverlay: React.FC<GarageOverlayProps> = ({
   profile,
   isAdmin,
+  userEmail = null,
   onOpenAdmin,
   onSelectPaint,
   onSelectOrUnlockCar,
@@ -30,7 +33,7 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
   const [tab, setTab] = useState<'upgrades' | 'paint' | 'chassis'>('upgrades');
   const [collapsed, setCollapsed] = useState(false);
   const [activePreset, setActivePreset] = useState<'hero' | 'front' | 'rear'>('hero');
-  const infiniteTokens = isAdmin && hasInfiniteCoins(profile);
+  const infiniteTokens = isAdmin && hasInfiniteCoins(profile, userEmail);
 
   const allPaints = useMemo(() => {
     const baseHexes = new Set(PAINT_OPTIONS.map((p) => p.hex.toLowerCase()));
@@ -73,7 +76,7 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
           <button
             type="button"
             onClick={onBack}
-            className="rounded-md bg-[#090b10]/78 border border-white/12 hover:border-white/30 px-3 py-2 text-xs font-medium text-slate-200 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
+            className="rounded-md bg-[#08131a]/82 border border-amber-400/25 hover:border-amber-300/55 px-3 py-2 text-xs font-medium text-slate-100 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Back
@@ -82,7 +85,7 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
             <div className="font-display text-base sm:text-lg font-extrabold tracking-tight text-white leading-tight">
               {activeSpec.name}
             </div>
-            <div className="text-[11px] text-slate-400">Garage · Drag to orbit</div>
+            <div className="text-[11px] text-amber-200/80">Winter Holiday Garage · Drag to orbit</div>
           </div>
         </div>
 
@@ -132,7 +135,7 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
           <button
             type="button"
             onClick={onStartRace}
-            className="rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] text-white px-4 sm:px-5 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shadow-[0_4px_16px_rgba(255,59,31,0.3)]"
+            className="rounded-md bg-[#dc2638] hover:bg-[#ef4444] text-white px-4 sm:px-5 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shadow-[0_4px_16px_rgba(220,38,56,0.35)]"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
             Race Now
@@ -150,13 +153,13 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
           <button
             type="button"
             onClick={() => setCollapsed((c) => !c)}
-            className="rounded-t-md bg-[#090b10]/90 border border-b-0 border-white/12 px-3.5 py-1 text-[11px] font-medium text-slate-300 hover:text-white flex items-center gap-1.5 cursor-pointer"
+            className="rounded-t-md bg-[#08131a]/92 border border-b-0 border-amber-400/30 px-3.5 py-1 text-[11px] font-medium text-amber-100 hover:text-white flex items-center gap-1.5 cursor-pointer"
           >
             {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             {collapsed ? 'Show Garage' : 'Hide'}
           </button>
 
-          <div className="w-full rounded-lg bg-[#090b10]/92 border border-white/12 px-4 py-3 shadow-2xl">
+          <div className="w-full rounded-lg bg-[#08131a]/94 border border-amber-400/25 px-4 py-3 shadow-2xl">
             {/* Flush Underline Tabs + Live Spec Summary */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-0 mb-3">
               <div className="flex items-center gap-5">
@@ -286,7 +289,13 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
                   {CAR_MODELS.map((spec) => {
                     const unlocked = profile.unlockedCars.includes(spec.id);
                     const active = profile.carModel === spec.id;
-                    const canAfford = infiniteTokens || profile.coins >= spec.cost;
+                    const isSleigh = spec.id === 'sleigh';
+                    const sleighEarlyOrReleased = canAccessSleigh(userEmail, profile.playerName, isAdmin);
+                    const countdown = isSleigh ? getChristmasCountdown() : null;
+                    const canAdminEarlyEquip = isSleigh && isAdmin;
+                    const canAfford = spec.wheelOnly
+                      ? canAdminEarlyEquip
+                      : infiniteTokens || profile.coins >= spec.cost;
 
                     return (
                       <div
@@ -294,7 +303,9 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
                         className={`rounded-md p-3 border flex flex-col justify-between gap-2.5 ${
                           active
                             ? 'bg-[#ff3b1f]/[0.08] border-[#ff3b1f]/65'
-                            : 'bg-white/[0.035] border-white/8'
+                            : isSleigh
+                              ? 'bg-amber-500/[0.06] border-amber-400/30'
+                              : 'bg-white/[0.035] border-white/8'
                         }`}
                       >
                         <div>
@@ -331,10 +342,18 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
                           {active
                             ? 'Equipped'
                             : unlocked
-                              ? 'Select'
-                              : infiniteTokens
-                                ? 'Unlock · Free'
-                                : `Unlock · ${spec.cost} CR`}
+                              ? isSleigh && profile.sleighSerial
+                                ? `Select (#${String(profile.sleighSerial).padStart(3, '0')})`
+                                : 'Select'
+                              : isSleigh
+                                ? canAdminEarlyEquip
+                                  ? 'Early Admin Equip (#001)'
+                                  : sleighEarlyOrReleased && isChristmasReleased()
+                                    ? 'Holiday Wheel (359 Copies)'
+                                    : `Releases in ${countdown?.formatted ?? '24:00:00'}`
+                                : infiniteTokens
+                                  ? 'Unlock · Free'
+                                  : `Unlock · ${spec.cost} CR`}
                         </button>
                       </div>
                     );

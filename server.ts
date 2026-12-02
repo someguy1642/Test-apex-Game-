@@ -53,11 +53,17 @@ interface RoomData {
   podium: PodiumEntry[];
 }
 
+const CREATOR_ADMIN_EMAIL = 'lukas.raganitsch@icloud.com';
+
 function isAdminName(name: string | undefined): boolean {
   return (name ?? '').trim().toLowerCase() === 'king347';
 }
 
-const VALID_TRACK_MAPS = new Set<TrackMapId>(['canyon', 'voxel', 'sakura', 'orbital', 'glacier', 'foundry']);
+function isAdminIdentity(name: string | undefined, email?: string | null): boolean {
+  return isAdminName(name) || (email ?? '').trim().toLowerCase() === CREATOR_ADMIN_EMAIL;
+}
+
+const VALID_TRACK_MAPS = new Set<TrackMapId>(['christmas', 'canyon', 'voxel', 'sakura', 'orbital', 'glacier', 'foundry']);
 const VALID_MODES = new Set<GameMode>(['gp', 'knockout', 'time_trial', 'cup']);
 const VALID_DIFFICULTIES = new Set<AiDifficulty>(['rookie', 'pro', 'ace']);
 const MAX_ROOM_PLAYERS = 7;
@@ -87,7 +93,7 @@ interface ArenaInternalState {
 const arena: ArenaInternalState = {
   phase: 'idle',
   activeRoomId: null,
-  mapId: 'canyon',
+  mapId: 'christmas',
   mode: 'gp',
   aiDifficulty: 'pro',
   cupState: null,
@@ -124,7 +130,7 @@ function sanitizeDifficulty(raw: unknown): AiDifficulty {
   return 'pro';
 }
 
-const ALL_MAP_IDS: TrackMapId[] = ['canyon', 'voxel', 'sakura', 'orbital', 'glacier', 'foundry'];
+const ALL_MAP_IDS: TrackMapId[] = ['christmas', 'canyon', 'voxel', 'sakura', 'orbital', 'glacier', 'foundry'];
 
 function computeMapVoteSummary(): {
   mapVotes: Record<TrackMapId, number>;
@@ -132,6 +138,7 @@ function computeMapVoteSummary(): {
   totalMapVotes: number;
 } {
   const counts: Record<TrackMapId, number> = {
+    christmas: 0,
     canyon: 0,
     voxel: 0,
     sakura: 0,
@@ -486,6 +493,7 @@ function startGlobalRoomRace(
   spectatorIds: string[] = [],
   mapIdOverride?: TrackMapId,
   cupContinuation?: CupStatePayload | null,
+  skipWaiterIds?: Set<string>,
 ): boolean {
   if (arena.phase === 'racing') {
     return false;
@@ -527,7 +535,7 @@ function startGlobalRoomRace(
   room.raceStartTime = Date.now() + countdownMs;
 
   const humanList = Array.from(room.players.values())
-    .filter((p) => !spectatorSet.has(p.id))
+    .filter((p) => !spectatorSet.has(p.id) && !skipWaiterIds?.has(p.id))
     .slice(0, MAX_ROOM_PLAYERS);
   const roster: LobbyPlayer[] = humanList.map((p, idx) => ({ ...p, gridSlot: idx }));
 
@@ -565,10 +573,15 @@ function startGlobalRoomRace(
   arena.joinWindowEndsAt = null;
   arena.nextRaceRoster.clear();
 
-  for (const pid of room.players.keys()) {
+  const notifiedPlayerIds: string[] = [];
+  for (const pid of Array.from(room.players.keys())) {
+    if (skipWaiterIds?.has(pid)) {
+      continue;
+    }
     leaveTrackWait(io, pid);
     const pInfo = onlinePlayers.get(pid);
     if (pInfo) pInfo.roomStatus = 'racing';
+    notifiedPlayerIds.push(pid);
   }
 
   arena.safetyCapTimer = setTimeout(() => {
@@ -580,7 +593,7 @@ function startGlobalRoomRace(
     }
   }, MAX_RACE_DURATION_MS);
 
-  io.to(room.roomId).emit('race:started', {
+  const raceStartPayload = {
     roomId: room.roomId,
     hostId: room.hostId,
     mapId: chosenMap,
@@ -591,7 +604,14 @@ function startGlobalRoomRace(
     countdownMs,
     racers: roster,
     spectatorIds,
-  });
+  };
+  if (skipWaiterIds && skipWaiterIds.size > 0) {
+    for (const pid of notifiedPlayerIds) {
+      io.to(pid).emit('race:started', raceStartPayload);
+    }
+  } else {
+    io.to(room.roomId).emit('race:started', raceStartPayload);
+  }
   io.to(room.roomId).emit('lobby:state', serializeLobby(room));
   broadcastArenaState(io);
   broadcastAdminDirectory(io);
@@ -670,13 +690,22 @@ function finalizeJoinWindow(io: Server): void {
     }
   }
 
-  // Keep any enrolled players first on the grid
+  // Keep enrolled players first on the grid; leave players driving in Track Wait undisturbed
   const enrolledIds = enrolled.slice(0, MAX_ROOM_PLAYERS).map((e) => e.socketId);
-  const spectatorIds = Array.from(targetRoom.players.keys()).filter((pid) => !enrolledIds.includes(pid));
+  const skipWaiterIds = new Set(
+    Array.from(targetRoom.players.keys()).filter(
+      (pid) =>
+        !enrolledIds.includes(pid) &&
+        (trackWaiters.has(pid) || onlinePlayers.get(pid)?.screen === 'track_wait'),
+    ),
+  );
+  const spectatorIds = Array.from(targetRoom.players.keys()).filter(
+    (pid) => !enrolledIds.includes(pid) && !skipWaiterIds.has(pid),
+  );
   reassignGridSlots(targetRoom);
 
   arena.phase = 'idle';
-  startGlobalRoomRace(io, targetRoom, spectatorIds, winningMap);
+  startGlobalRoomRace(io, targetRoom, spectatorIds, winningMap, null, skipWaiterIds);
 }
 
 function handleActiveRacePlayerDeparture(io: Server, departedSocketId: string): void {
@@ -853,7 +882,7 @@ async function startServer() {
         if (typeof payload?.wins === 'number' && Number.isFinite(payload.wins)) {
           entry.wins = Math.max(0, Math.floor(payload.wins));
         }
-        entry.isAdmin = isAdminName(cleanName);
+        entry.isAdmin = isAdminIdentity(cleanName, entry.email);
         entry.isMuted = isMutedPlayer(socket.id, cleanUid);
 
         const rid = socketRoomMap.get(socket.id);
@@ -918,7 +947,7 @@ async function startServer() {
           name: cleanName,
           isBot: false,
           isHost,
-          isAdmin: isAdminName(cleanName),
+          isAdmin: isAdminIdentity(cleanName, entry?.email),
           gridSlot: room.players.size,
           carModel: payload.carModel || 'viper',
           paintColor: payload.paintColor || '#ff3b5c',
@@ -1020,7 +1049,7 @@ async function startServer() {
           entry.paintColor = payload.paintColor;
           if (payload.playerName) {
             entry.playerName = payload.playerName.slice(0, 14);
-            entry.isAdmin = isAdminName(entry.playerName);
+            entry.isAdmin = isAdminIdentity(entry.playerName, entry.email);
           }
         }
 
@@ -1033,7 +1062,7 @@ async function startServer() {
           if (payload.customization) queued.customization = payload.customization;
           if (payload.playerName) {
             queued.playerName = payload.playerName.slice(0, 14);
-            queued.isAdmin = isAdminName(queued.playerName);
+            queued.isAdmin = isAdminIdentity(queued.playerName, entry?.email);
           }
           broadcastArenaState(io);
         }
@@ -1054,7 +1083,7 @@ async function startServer() {
         if (payload.customization) player.customization = payload.customization;
         if (payload.playerName) {
           player.name = payload.playerName.slice(0, 14);
-          player.isAdmin = isAdminName(player.name);
+          player.isAdmin = isAdminIdentity(player.name, entry?.email);
         }
         io.to(room.roomId).emit('lobby:state', serializeLobby(room));
         broadcastAdminDirectory(io);
@@ -1165,7 +1194,7 @@ async function startServer() {
           upgrades: payload?.upgrades || roomPlayer?.upgrades || { engine: 1, turbo: 1, handling: 1, armor: 1 },
           tuning: payload?.tuning || roomPlayer?.tuning,
           customization: payload?.customization || roomPlayer?.customization,
-          isAdmin: isAdminName(cleanName),
+          isAdmin: isAdminIdentity(cleanName, entry?.email),
         });
         broadcastArenaState(io);
       },

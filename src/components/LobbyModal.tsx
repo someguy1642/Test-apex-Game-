@@ -36,6 +36,7 @@ import type {
 } from '../shared/types';
 import { TRACK_MAPS, getTrackMapConfig } from '../game/maps';
 import { RoomChatInline } from './ChatPanel';
+import { ChristmasCountdownBanner } from './ChristmasCountdownBanner';
 
 const ONLINE_SCREEN_TEXT: Record<OnlineScreenState, string> = {
   auth: 'Signing In',
@@ -79,6 +80,7 @@ interface LobbyModalProps {
   onAdminResetRoom?: () => void;
   onAdminKickPlayer?: (targetId: string) => void;
   onAdminAnnounce?: (text: string) => void;
+  onOpenChristmasWheel?: () => void;
   onClose: () => void;
 }
 
@@ -114,6 +116,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   onAdminResetRoom,
   onAdminKickPlayer,
   onAdminAnnounce,
+  onOpenChristmasWheel,
   onClose,
 }) => {
   const [roomInput, setRoomInput] = useState(roomState?.roomId ?? 'APEX-1');
@@ -289,9 +292,11 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
           </div>
         </div>
 
+        <ChristmasCountdownBanner onOpenModal={onOpenChristmasWheel} />
+
         {/* Global Single-Race Lock & 45s Post-Race Join Window */}
         {connected && arenaIsRacing && (
-          <div className="rounded-lg border border-amber-400/40 bg-amber-500/[0.08] p-3.5 space-y-1.5">
+          <div className="rounded-lg border border-amber-400/40 bg-amber-500/[0.08] p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="flex items-center gap-1.5 font-bold text-amber-200">
                 <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
@@ -304,6 +309,16 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
             <p className="text-[11px] text-amber-100/85 leading-relaxed">
               Only 1 race can run at a time. Wait for this race to finish — once it ends, everyone has 45 seconds to join the next race.
             </p>
+            {onEnterTrackWait && (
+              <button
+                type="button"
+                onClick={onEnterTrackWait}
+                className="w-full rounded-md bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-100 py-2 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Car className="w-3.5 h-3.5 text-sky-300" />
+                Drive on Track While Waiting
+              </button>
+            )}
           </div>
         )}
 
@@ -367,11 +382,11 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
           </div>
         )}
 
-        {/* Circuit / Map Voting (4 Maps) */}
+        {/* Circuit / Map Voting */}
         <div className="border-t border-white/10 pt-3.5 space-y-2">
           <div className="flex items-center justify-between text-xs">
-            <span className="flex items-center gap-1.5 font-semibold text-slate-200">
-              <MapPin className="w-3.5 h-3.5 text-[#ff3b1f]" />
+            <span className="flex items-center gap-1.5 font-semibold text-amber-200">
+              <MapPin className="w-3.5 h-3.5 text-rose-400" />
               {connected ? 'Vote Circuit' : 'Select Circuit'}
             </span>
             <span className="text-[11px] text-slate-400">
@@ -400,9 +415,9 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                     arenaIsRacing ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'
                   } ${
                     isMyVote
-                      ? 'bg-sky-500/[0.12] border-sky-400/70 text-white'
+                      ? 'bg-sky-500/[0.15] border-sky-400/75 text-white'
                       : isLeading
-                        ? 'bg-white/[0.09] border-white/45 text-white'
+                        ? 'bg-[#0d1f29]/90 border-amber-400/55 text-white'
                         : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/10 text-slate-300'
                   }`}
                 >

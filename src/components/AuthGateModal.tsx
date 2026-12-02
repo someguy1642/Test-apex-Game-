@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import { ChristmasCountdownBanner } from './ChristmasCountdownBanner';
 
 const SUGGESTED_CALLSIGNS = [
   'VIPER-1',
@@ -330,6 +331,8 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 Keep your tokens, unlocked cars, upgrades, and career stats synced across sessions.
               </p>
             </div>
+
+            <ChristmasCountdownBanner compact />
 
             {/* Mode Tabs */}
             <div className="flex items-center gap-5 border-b border-white/10">
@@ -655,6 +658,8 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 This registers your racer profile so your cars, tokens, and stats stay tied to your account.
               </p>
             </div>
+
+            <ChristmasCountdownBanner compact />
 
             <form onSubmit={handleSubmitSetup} className="space-y-4">
               <div className="flex items-center gap-2">

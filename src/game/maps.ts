@@ -1,6 +1,6 @@
 import type { TrackMapId } from '../shared/types';
 
-export type TrackPropTheme = 'canyon' | 'voxel' | 'sakura' | 'orbital' | 'glacier' | 'foundry';
+export type TrackPropTheme = 'christmas' | 'canyon' | 'voxel' | 'sakura' | 'orbital' | 'glacier' | 'foundry';
 
 export interface TrackMapConfig {
   id: TrackMapId;
@@ -36,9 +36,56 @@ export interface TrackMapConfig {
   waypoints: ReadonlyArray<readonly [number, number, number]>;
 }
 
-export const DEFAULT_TRACK_MAP_ID: TrackMapId = 'canyon';
+export const DEFAULT_TRACK_MAP_ID: TrackMapId = 'christmas';
 
 export const TRACK_MAPS: TrackMapConfig[] = [
+  {
+    id: 'christmas',
+    name: 'North Pole Express GP',
+    shortName: 'North Pole',
+    subtitle: 'Festive winter circuit lined with decorated pines, candy canes, snowmen, giant gifts & holiday arches.',
+    difficulty: 'High Speed',
+    lengthLabel: '1.58 km',
+    accentHex: '#e11d48',
+    skyHex: 0x0b1930,
+    fogHex: 0x102342,
+    fogDensity: 0.0016,
+    hemiSkyHex: 0xbae6fd,
+    hemiGroundHex: 0x1e293b,
+    hemiIntensity: 0.92,
+    sunHex: 0xfff5dc,
+    sunIntensity: 1.95,
+    rimHex: 0xfbbf24,
+    rimIntensity: 0.9,
+    roadHex: '#182235',
+    curbColorA: '#e11d48',
+    curbColorB: '#f8fafc',
+    centerLineColor: 'rgba(253, 224, 71, 0.9)',
+    wallColor: 0x991b1b,
+    wallEmissive: 0x450a0a,
+    pylonEmissive: 0xfbbf24,
+    pillarColor: 0x334155,
+    groundBaseHex: '#dceaf7',
+    groundAccentHex: 'rgba(255, 255, 255, 0.55)',
+    groundShadowHex: 'rgba(148, 197, 232, 0.36)',
+    rampEmissive: 0xfbbf24,
+    propTheme: 'christmas',
+    waypoints: [
+      [0, 1.0, 148],
+      [0, 1.2, -12],
+      [38, 4.6, -138],
+      [148, 9.8, -190],
+      [262, 11.4, -136],
+      [296, 6.8, -16],
+      [226, 3.2, 68],
+      [164, 4.4, 144],
+      [234, 8.8, 240],
+      [166, 6.0, 326],
+      [42, 2.6, 330],
+      [-74, 1.8, 268],
+      [-72, 1.2, 184],
+    ],
+  },
   {
     id: 'canyon',
     name: 'Helios Gorge GP',

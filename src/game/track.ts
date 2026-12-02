@@ -56,6 +56,44 @@ export interface RampEntity {
   height: number;
 }
 
+export interface ScatterPropEntity {
+  mesh: THREE.Mesh;
+  position: THREE.Vector3;
+  basePos: THREE.Vector3;
+  baseQuat: THREE.Quaternion;
+  radius: number;
+  hit: boolean;
+  respawnTimer: number;
+  vel: THREE.Vector3;
+  angVel: THREE.Vector3;
+}
+
+export interface SteamVentEntity {
+  position: THREE.Vector3;
+  radius: number;
+  activeTimer: number;
+  period: number;
+  active: boolean;
+  warningActive: boolean;
+}
+
+export interface MovingGateEntity {
+  mesh: THREE.Mesh;
+  position: THREE.Vector3;
+  worldPos: THREE.Vector3;
+  width: number;
+  height: number;
+  radius: number;
+  cycle: number;
+  speed: number;
+  currentOffset: number;
+}
+
+export interface IcePatchEntity {
+  position: THREE.Vector3;
+  radius: number;
+}
+
 export interface NearestTrackResult {
   sample: TrackSample;
   index: number;
@@ -80,8 +118,12 @@ export interface TrackWorld {
   oilSlicks: OilSlickEntity[];
   coins: CoinEntity[];
   ramps: RampEntity[];
+  scatterProps: ScatterPropEntity[];
+  steamVents: SteamVentEntity[];
+  movingGates: MovingGateEntity[];
+  icePatches: IcePatchEntity[];
   minimapPath: Array<{ x: number; z: number }>;
-  findNearestSample: (pos: THREE.Vector3, hintIndex?: number) => NearestTrackResult;
+  findNearestSample: (pos: THREE.Vector3, hintIndex?: number, allowFullScan?: boolean) => NearestTrackResult;
   getGridTransform: (slot: number) => { position: THREE.Vector3; quaternion: THREE.Quaternion };
   updateDynamicProps: (dt: number, elapsed: number) => void;
   dispose: () => void;
@@ -101,15 +143,22 @@ function createGantryBannerTexture(config: TrackMapConfig, maxAnisotropy: number
   canvas.height = 192;
   const ctx = canvas.getContext('2d')!;
 
+  const isXmas = config.propTheme === 'christmas';
   const grad = ctx.createLinearGradient(0, 0, 1024, 0);
-  grad.addColorStop(0, '#070b16');
-  grad.addColorStop(0.5, '#121b33');
-  grad.addColorStop(1, '#070b16');
+  if (isXmas) {
+    grad.addColorStop(0, '#092419');
+    grad.addColorStop(0.5, '#5b0e1e');
+    grad.addColorStop(1, '#092419');
+  } else {
+    grad.addColorStop(0, '#070b16');
+    grad.addColorStop(0.5, '#121b33');
+    grad.addColorStop(1, '#070b16');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1024, 192);
 
   // Diagonal racing accent chevrons on sides
-  ctx.fillStyle = config.accentHex;
+  ctx.fillStyle = isXmas ? '#fbbf24' : config.accentHex;
   for (let i = 0; i < 4; i++) {
     const lx = 36 + i * 32;
     ctx.beginPath();
@@ -134,23 +183,52 @@ function createGantryBannerTexture(config: TrackMapConfig, maxAnisotropy: number
     ctx.fill();
   }
 
-  ctx.strokeStyle = config.accentHex;
+  ctx.strokeStyle = isXmas ? '#fbbf24' : config.accentHex;
   ctx.lineWidth = 6;
   ctx.strokeRect(8, 8, 1008, 176);
 
   ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 58px sans-serif';
+  ctx.font = 'bold 56px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(config.name.toUpperCase(), 512, 82);
+  ctx.fillText(config.name.toUpperCase(), 512, 80);
 
-  ctx.fillStyle = config.accentHex;
+  ctx.fillStyle = isXmas ? '#fde047' : config.accentHex;
   ctx.font = 'bold 26px sans-serif';
-  ctx.fillText('APEX OVERDRIVE // GRAND PRIX CIRCUIT', 512, 138);
+  ctx.fillText(
+    isXmas ? 'NORTH POLE WINTER GRAND PRIX // SANTA SLEIGH EDITION' : 'APEX OVERDRIVE // GRAND PRIX CIRCUIT',
+    512,
+    138,
+  );
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = Math.max(1, maxAnisotropy);
+  return tex;
+}
+
+function createCandyCaneTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, 64, 128);
+  ctx.fillStyle = '#dc2626';
+  for (let y = -64; y < 192; y += 32) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(64, y + 32);
+    ctx.lineTo(64, y + 48);
+    ctx.lineTo(0, y + 16);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 3);
   return tex;
 }
 
@@ -437,8 +515,20 @@ export function createTrackWorld(
   const roadMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: surfaceTex.roadMap,
-      roughness: config.propTheme === 'voxel' ? 0.85 : config.propTheme === 'orbital' ? 0.4 : 0.72,
-      metalness: config.propTheme === 'orbital' ? 0.42 : config.propTheme === 'sakura' ? 0.18 : 0.08,
+      roughness:
+        config.propTheme === 'voxel'
+          ? 0.85
+          : config.propTheme === 'orbital'
+            ? 0.4
+            : config.propTheme === 'christmas'
+              ? 0.56
+              : 0.72,
+      metalness:
+        config.propTheme === 'orbital'
+          ? 0.42
+          : config.propTheme === 'sakura' || config.propTheme === 'christmas'
+            ? 0.16
+            : 0.08,
     }),
   );
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -671,27 +761,34 @@ export function createTrackWorld(
         ? 1.9 + (attempts % 3) * 0.4
         : config.propTheme === 'sakura'
           ? 2.1 + (attempts % 3) * 0.45
-          : config.propTheme === 'glacier'
-            ? 1.8 + (attempts % 4) * 0.45
-            : config.propTheme === 'foundry'
-              ? 3.8 + (attempts % 4) * 1.1
-              : config.propTheme === 'orbital'
-                ? 5.5 + ((attempts * 13) % 10)
-                : 5 + ((attempts * 13) % 14);
+          : config.propTheme === 'christmas'
+            ? 2.0 + (attempts % 4) * 0.48
+            : config.propTheme === 'glacier'
+              ? 1.8 + (attempts % 4) * 0.45
+              : config.propTheme === 'foundry'
+                ? 3.8 + (attempts % 4) * 1.1
+                : config.propTheme === 'orbital'
+                  ? 5.5 + ((attempts * 13) % 10)
+                  : 5 + ((attempts * 13) % 14);
     const sy =
       config.propTheme === 'voxel'
         ? 8 + ((attempts * 7) % 8)
         : config.propTheme === 'sakura'
           ? 7 + ((attempts * 11) % 6)
-          : config.propTheme === 'glacier'
-            ? 9 + ((attempts * 11) % 12)
-            : config.propTheme === 'foundry'
-              ? 12 + ((attempts * 13) % 16)
-              : config.propTheme === 'orbital'
-                ? 5.5 + ((attempts * 17) % 10)
-                : 7 + ((attempts * 19) % 24);
+          : config.propTheme === 'christmas'
+            ? 9 + ((attempts * 11) % 9)
+            : config.propTheme === 'glacier'
+              ? 9 + ((attempts * 11) % 12)
+              : config.propTheme === 'foundry'
+                ? 12 + ((attempts * 13) % 16)
+                : config.propTheme === 'orbital'
+                  ? 5.5 + ((attempts * 17) % 10)
+                  : 7 + ((attempts * 19) % 24);
     const sz =
-      config.propTheme === 'voxel' || config.propTheme === 'sakura' || config.propTheme === 'glacier'
+      config.propTheme === 'voxel' ||
+      config.propTheme === 'sakura' ||
+      config.propTheme === 'glacier' ||
+      config.propTheme === 'christmas'
         ? sx
         : config.propTheme === 'foundry'
           ? sx
@@ -720,13 +817,15 @@ export function createTrackWorld(
       ? new THREE.BoxGeometry(1, 1, 1) // Pixel wood tree trunk
       : config.propTheme === 'sakura'
         ? new THREE.CylinderGeometry(0.32, 0.56, 1, 7) // Sculpted cherry blossom tree trunk
-        : config.propTheme === 'glacier'
-          ? new THREE.ConeGeometry(1.1, 1.35, 6) // Frosted jagged ice spire / alpine pine base
-          : config.propTheme === 'foundry'
-            ? new THREE.CylinderGeometry(0.75, 1.05, 1, 8) // Industrial smelter chimney / basalt stack
-            : config.propTheme === 'orbital'
-              ? new THREE.DodecahedronGeometry(1, 0) // Faceted deep-space asteroids
-              : new THREE.CylinderGeometry(0.68, 1.15, 1.35, 7), // Stepped desert mesa
+        : config.propTheme === 'christmas'
+          ? new THREE.CylinderGeometry(0.42, 0.7, 1, 7) // Evergreen pine trunk
+          : config.propTheme === 'glacier'
+            ? new THREE.ConeGeometry(1.1, 1.35, 6) // Frosted jagged ice spire / alpine pine base
+            : config.propTheme === 'foundry'
+              ? new THREE.CylinderGeometry(0.75, 1.05, 1, 8) // Industrial smelter chimney / basalt stack
+              : config.propTheme === 'orbital'
+                ? new THREE.DodecahedronGeometry(1, 0) // Faceted deep-space asteroids
+                : new THREE.CylinderGeometry(0.68, 1.15, 1.35, 7), // Stepped desert mesa
   );
   const propMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -735,13 +834,15 @@ export function createTrackWorld(
           ? 0xffffff
           : config.propTheme === 'sakura'
             ? 0x3b2322
-            : config.propTheme === 'glacier'
-              ? 0x7dd3fc
-              : config.propTheme === 'foundry'
-                ? 0x27272a
-                : config.propTheme === 'orbital'
-                  ? 0x3b4259
-                  : 0x854935,
+            : config.propTheme === 'christmas'
+              ? 0x5c341d
+              : config.propTheme === 'glacier'
+                ? 0x7dd3fc
+                : config.propTheme === 'foundry'
+                  ? 0x27272a
+                  : config.propTheme === 'orbital'
+                    ? 0x3b4259
+                    : 0x854935,
       map: voxelBarkTex ?? undefined,
       emissive:
         config.propTheme === 'orbital'
@@ -768,13 +869,15 @@ export function createTrackWorld(
       ? new THREE.BoxGeometry(1, 1, 1) // Blocky Minecraft leaf canopy
       : config.propTheme === 'sakura'
         ? new THREE.IcosahedronGeometry(1, 1) // Lush cherry blossom cloud canopy
-        : config.propTheme === 'glacier'
-          ? new THREE.ConeGeometry(1.15, 1.15, 7) // Snow-capped alpine conifer crown / crystal shard
-          : config.propTheme === 'foundry'
-            ? new THREE.TorusGeometry(0.95, 0.22, 8, 14) // Glowing furnace core ring
-            : config.propTheme === 'orbital'
-              ? new THREE.OctahedronGeometry(0.65, 0) // Glowing energy shard crystal
-              : new THREE.CylinderGeometry(0.48, 0.72, 0.8, 7), // Upper stepped mesa cap
+        : config.propTheme === 'christmas'
+          ? new THREE.ConeGeometry(1.18, 1.45, 8) // Lush decorated Christmas pine cone
+          : config.propTheme === 'glacier'
+            ? new THREE.ConeGeometry(1.15, 1.15, 7) // Snow-capped alpine conifer crown / crystal shard
+            : config.propTheme === 'foundry'
+              ? new THREE.TorusGeometry(0.95, 0.22, 8, 14) // Glowing furnace core ring
+              : config.propTheme === 'orbital'
+                ? new THREE.OctahedronGeometry(0.65, 0) // Glowing energy shard crystal
+                : new THREE.CylinderGeometry(0.48, 0.72, 0.8, 7), // Upper stepped mesa cap
   );
   if (config.propTheme === 'foundry') {
     subPropGeo.rotateX(Math.PI / 2);
@@ -786,13 +889,15 @@ export function createTrackWorld(
           ? 0xffffff
           : config.propTheme === 'sakura'
             ? 0xf472b6
-            : config.propTheme === 'glacier'
-              ? 0xe0f2fe
-              : config.propTheme === 'foundry'
-                ? 0xf97316
-                : config.propTheme === 'orbital'
-                  ? 0x38bdf8
-                  : 0x9d5840,
+            : config.propTheme === 'christmas'
+              ? 0x166534
+              : config.propTheme === 'glacier'
+                ? 0xe0f2fe
+                : config.propTheme === 'foundry'
+                  ? 0xf97316
+                  : config.propTheme === 'orbital'
+                    ? 0x38bdf8
+                    : 0x9d5840,
       map: voxelLeavesTex ?? undefined,
       emissive:
         config.propTheme === 'sakura'
@@ -803,20 +908,25 @@ export function createTrackWorld(
               ? 0xea580c
               : config.propTheme === 'glacier'
                 ? 0x38bdf8
-                : 0x000000,
+                : config.propTheme === 'christmas'
+                  ? 0x064e3b
+                  : 0x000000,
       emissiveIntensity:
         config.propTheme === 'orbital' || config.propTheme === 'foundry'
           ? 1.35
           : config.propTheme === 'sakura' || config.propTheme === 'glacier'
             ? 0.28
-            : 0,
+            : config.propTheme === 'christmas'
+              ? 0.22
+              : 0,
       roughness: config.propTheme === 'orbital' || config.propTheme === 'glacier' ? 0.22 : 0.75,
       metalness: config.propTheme === 'orbital' ? 0.65 : 0.08,
       flatShading:
         config.propTheme === 'sakura' ||
         config.propTheme === 'canyon' ||
         config.propTheme === 'orbital' ||
-        config.propTheme === 'glacier',
+        config.propTheme === 'glacier' ||
+        config.propTheme === 'christmas',
     }),
   );
 
@@ -847,6 +957,24 @@ export function createTrackWorld(
         propInst.setColorAt(i, trunkTint);
         const leafTint = new THREE.Color().setHSL(0.32 + (i % 3) * 0.02, 0.58, 0.78 + (i % 3) * 0.07);
         subInst.setColorAt(i, leafTint);
+      } else if (config.propTheme === 'christmas') {
+        // Evergreen pine trunks + tiered snowy foliage
+        const trunkH = p.sy * 0.42;
+        propDummy.position.set(p.x, trunkH * 0.5 - 1.6, p.z);
+        propDummy.rotation.set(0, p.rot, 0);
+        propDummy.scale.set(p.sx * 0.75, trunkH, p.sz * 0.75);
+        propDummy.updateMatrix();
+        propInst.setMatrixAt(i, propDummy.matrix);
+
+        const crownH = p.sy * 0.92;
+        propDummy.position.set(p.x, trunkH - 1.6 + crownH * 0.45, p.z);
+        propDummy.rotation.set(0, p.rot, 0);
+        propDummy.scale.set(p.sx * 2.1, crownH, p.sz * 2.1);
+        propDummy.updateMatrix();
+        subInst.setMatrixAt(i, propDummy.matrix);
+
+        const greenTint = new THREE.Color(i % 3 === 0 ? 0x15803d : i % 3 === 1 ? 0x166534 : 0x14532d);
+        subInst.setColorAt(i, greenTint);
       } else if (config.propTheme === 'glacier') {
         // Tall jagged crystal ice spires + frosted alpine snow pines
         propDummy.position.set(p.x, p.sy * 0.5 - 1.6, p.z);
@@ -1089,6 +1217,262 @@ export function createTrackWorld(
       g.quaternion.setFromRotationMatrix(basisMat);
       group.add(g);
     }
+  } else if (config.propTheme === 'christmas') {
+    // Festive Christmas Extras: Top-tier snow-dusted pines + Gold Stars + Glowing Ornament Baubles
+    if (propCoords.length > 0) {
+      const topTierGeo = trackGeo(new THREE.ConeGeometry(0.92, 1.25, 8));
+      const topTierMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xe0f2fe,
+          emissive: 0x065f46,
+          emissiveIntensity: 0.2,
+          roughness: 0.65,
+          flatShading: true,
+        }),
+      );
+      const starGeo = trackGeo(new THREE.OctahedronGeometry(0.75, 0));
+      const starMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xfde047,
+          emissive: 0xfbbf24,
+          emissiveIntensity: 1.85,
+          metalness: 0.75,
+          roughness: 0.18,
+        }),
+      );
+      const baubleGeo = trackGeo(new THREE.SphereGeometry(0.42, 8, 8));
+      const baubleMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          emissive: 0xffffff,
+          emissiveIntensity: 0.85,
+          metalness: 0.6,
+          roughness: 0.18,
+        }),
+      );
+
+      const topInst = new THREE.InstancedMesh(topTierGeo, topTierMat, propCoords.length);
+      const starInst = new THREE.InstancedMesh(starGeo, starMat, propCoords.length);
+      const baubleInst = new THREE.InstancedMesh(baubleGeo, baubleMat, propCoords.length * 3);
+      const cDummy = new THREE.Object3D();
+      const baublePalette = [0xf43f5e, 0xfbbf24, 0x38bdf8, 0x34d399];
+
+      propCoords.forEach((p, i) => {
+        const trunkH = p.sy * 0.42;
+        const crownH = p.sy * 0.92;
+        const topBaseY = trunkH - 1.6 + crownH * 0.78;
+        const topH = crownH * 0.56;
+
+        cDummy.position.set(p.x, topBaseY, p.z);
+        cDummy.rotation.set(0, p.rot + 0.4, 0);
+        cDummy.scale.set(p.sx * 1.45, topH, p.sz * 1.45);
+        cDummy.updateMatrix();
+        topInst.setMatrixAt(i, cDummy.matrix);
+        topInst.setColorAt(i, new THREE.Color(i % 2 === 0 ? 0xf8fafc : 0xd1fae5));
+
+        cDummy.position.set(p.x, topBaseY + topH * 0.62, p.z);
+        cDummy.rotation.set(0, p.rot, 0);
+        cDummy.scale.set(1, 1.35, 1);
+        cDummy.updateMatrix();
+        starInst.setMatrixAt(i, cDummy.matrix);
+
+        for (let b = 0; b < 3; b++) {
+          const ang = p.rot + (b * Math.PI * 2) / 3;
+          const bRadius = p.sx * (1.28 - b * 0.14);
+          const bY = trunkH - 1.2 + crownH * (0.3 + b * 0.18);
+          cDummy.position.set(p.x + Math.cos(ang) * bRadius, bY, p.z + Math.sin(ang) * bRadius);
+          cDummy.rotation.set(0, 0, 0);
+          cDummy.scale.setScalar(1);
+          cDummy.updateMatrix();
+          const slot = i * 3 + b;
+          baubleInst.setMatrixAt(slot, cDummy.matrix);
+          baubleInst.setColorAt(slot, new THREE.Color(baublePalette[(i + b) % baublePalette.length]));
+        }
+      });
+
+      topInst.instanceMatrix.needsUpdate = true;
+      if (topInst.instanceColor) topInst.instanceColor.needsUpdate = true;
+      topInst.computeBoundingSphere();
+      starInst.instanceMatrix.needsUpdate = true;
+      starInst.computeBoundingSphere();
+      baubleInst.instanceMatrix.needsUpdate = true;
+      if (baubleInst.instanceColor) baubleInst.instanceColor.needsUpdate = true;
+      baubleInst.computeBoundingSphere();
+      group.add(topInst, starInst, baubleInst);
+    }
+
+    // 4 Festive Overhead Holiday Light Arches spanning the circuit
+    const candyTex = trackTex(createCandyCaneTexture());
+    const candyMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: candyTex,
+        roughness: 0.32,
+        metalness: 0.12,
+      }),
+    );
+    const garlandMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x166534,
+        roughness: 0.65,
+      }),
+    );
+    const archStarMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfde047,
+        emissive: 0xfbbf24,
+        emissiveIntensity: 2.0,
+        metalness: 0.8,
+        roughness: 0.15,
+      }),
+    );
+    const archPostGeo = trackGeo(new THREE.CylinderGeometry(0.55, 0.65, 11.2, 12));
+    const archBeamGeo = trackGeo(new THREE.TorusGeometry(TRACK_HALF_WIDTH + 1.8, 0.68, 8, 28, Math.PI));
+    const archBulbGeo = trackGeo(new THREE.SphereGeometry(0.42, 8, 8));
+    const archStarGeo = trackGeo(new THREE.OctahedronGeometry(1.45, 0));
+    const archBulbColors = [0xf43f5e, 0xfbbf24, 0x34d399, 0x38bdf8];
+    const archBulbMats = archBulbColors.map((hex) =>
+      trackMat(
+        new THREE.MeshStandardMaterial({
+          color: hex,
+          emissive: hex,
+          emissiveIntensity: 2.1,
+          roughness: 0.15,
+        }),
+      ),
+    );
+
+    const archFracs = [0.14, 0.39, 0.65, 0.87];
+    const basisMat = new THREE.Matrix4();
+    const negTan = new THREE.Vector3();
+    for (const frac of archFracs) {
+      const s = samples[Math.floor(frac * TRACK_SAMPLES) % TRACK_SAMPLES];
+      const arch = new THREE.Group();
+      const postL = new THREE.Mesh(archPostGeo, candyMat);
+      postL.position.set(-(TRACK_HALF_WIDTH + 1.8), 5.2, 0);
+      const postR = new THREE.Mesh(archPostGeo, candyMat);
+      postR.position.set(TRACK_HALF_WIDTH + 1.8, 5.2, 0);
+      const garland = new THREE.Mesh(archBeamGeo, garlandMat);
+      garland.position.set(0, 7.6, 0);
+      const topStar = new THREE.Mesh(archStarGeo, archStarMat);
+      topStar.position.set(0, 7.6 + TRACK_HALF_WIDTH + 3.1, 0);
+      topStar.scale.set(1, 1.35, 0.65);
+      arch.add(postL, postR, garland, topStar);
+
+      for (let b = 1; b <= 9; b++) {
+        const a = (b / 10) * Math.PI;
+        const bx = Math.cos(a) * (TRACK_HALF_WIDTH + 1.8);
+        const by = 7.6 + Math.sin(a) * (TRACK_HALF_WIDTH + 1.8);
+        const bulb = new THREE.Mesh(archBulbGeo, archBulbMats[b % archBulbMats.length]);
+        bulb.position.set(bx, by - 0.55, 0.65);
+        arch.add(bulb);
+      }
+
+      arch.position.copy(s.point);
+      negTan.copy(s.tangent).negate();
+      basisMat.makeBasis(s.right, s.up, negTan);
+      arch.quaternion.setFromRotationMatrix(basisMat);
+      group.add(arch);
+    }
+
+    // Giant Roadside Candy Canes + Snowmen + Wrapped Christmas Gift Boxes
+    const caneStemGeo = trackGeo(new THREE.CylinderGeometry(0.48, 0.48, 6.2, 10));
+    const caneHookGeo = trackGeo(new THREE.TorusGeometry(1.15, 0.48, 8, 16, Math.PI));
+
+    const snowMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 }));
+    const hatMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55 }));
+    const scarfMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.5 }));
+    const carrotMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.35 }),
+    );
+    const snowBotGeo = trackGeo(new THREE.SphereGeometry(1.45, 12, 12));
+    const snowMidGeo = trackGeo(new THREE.SphereGeometry(1.05, 12, 12));
+    const snowTopGeo = trackGeo(new THREE.SphereGeometry(0.75, 12, 12));
+    const carrotGeo = trackGeo(new THREE.ConeGeometry(0.18, 0.85, 8));
+    carrotGeo.rotateX(Math.PI / 2);
+    const hatBrimGeo = trackGeo(new THREE.CylinderGeometry(0.95, 0.95, 0.14, 12));
+    const hatTopGeo = trackGeo(new THREE.CylinderGeometry(0.6, 0.65, 0.9, 12));
+    const scarfGeo = trackGeo(new THREE.TorusGeometry(0.76, 0.16, 6, 14));
+    scarfGeo.rotateX(Math.PI / 2);
+
+    const giftBoxGeo = trackGeo(new THREE.BoxGeometry(2.6, 2.4, 2.6));
+    const ribbonXGeo = trackGeo(new THREE.BoxGeometry(2.74, 2.48, 0.42));
+    const ribbonZGeo = trackGeo(new THREE.BoxGeometry(0.42, 2.48, 2.74));
+    const giftMats = [
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 })),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.35 })),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.35 })),
+    ];
+
+    const decorIndices: number[] = [];
+    for (let i = 18; i < TRACK_SAMPLES; i += 24) decorIndices.push(i);
+    decorIndices.forEach((si, idx) => {
+      const s = samples[si];
+      const side = idx % 2 === 0 ? 1 : -1;
+      const basePos = s.point.clone().addScaledVector(s.right, side * (TRACK_HALF_WIDTH + 5.6));
+      const yaw = Math.atan2(s.tangent.x, s.tangent.z);
+
+      if (idx % 3 === 0) {
+        // Giant Candy Cane
+        const cane = new THREE.Group();
+        const stem = new THREE.Mesh(caneStemGeo, candyMat);
+        stem.position.y = 3.1;
+        const hook = new THREE.Mesh(caneHookGeo, candyMat);
+        hook.position.set(1.15, 6.2, 0);
+        cane.add(stem, hook);
+        cane.position.copy(basePos);
+        cane.rotation.y = yaw + (side === 1 ? Math.PI : 0);
+        group.add(cane);
+      } else if (idx % 3 === 1) {
+        // Frosty Roadside Snowman facing the track
+        const sm = new THREE.Group();
+        const bot = new THREE.Mesh(snowBotGeo, snowMat);
+        bot.position.y = 1.25;
+        const mid = new THREE.Mesh(snowMidGeo, snowMat);
+        mid.position.y = 3.15;
+        const head = new THREE.Mesh(snowTopGeo, snowMat);
+        head.position.y = 4.65;
+        const scarf = new THREE.Mesh(scarfGeo, scarfMat);
+        scarf.position.y = 3.98;
+        const nose = new THREE.Mesh(carrotGeo, carrotMat);
+        nose.position.set(0, 4.68, 0.95);
+        const brim = new THREE.Mesh(hatBrimGeo, hatMat);
+        brim.position.y = 5.26;
+        const crown = new THREE.Mesh(hatTopGeo, hatMat);
+        crown.position.y = 5.72;
+        sm.add(bot, mid, head, scarf, nose, brim, crown);
+        sm.position.copy(basePos);
+        sm.lookAt(s.point.x, basePos.y, s.point.z);
+        group.add(sm);
+      } else {
+        // Stacked Giant Holiday Gift Boxes
+        const stack = new THREE.Group();
+        const g1 = new THREE.Mesh(giftBoxGeo, giftMats[idx % giftMats.length]);
+        g1.position.set(0, 1.2, 0);
+        const r1a = new THREE.Mesh(ribbonXGeo, archStarMat);
+        r1a.position.y = 1.2;
+        const r1b = new THREE.Mesh(ribbonZGeo, archStarMat);
+        r1b.position.y = 1.2;
+
+        const g2 = new THREE.Mesh(giftBoxGeo, giftMats[(idx + 1) % giftMats.length]);
+        g2.scale.setScalar(0.68);
+        g2.position.set(0.15, 3.22, -0.1);
+        g2.rotation.y = 0.45;
+        const r2a = new THREE.Mesh(ribbonXGeo, archStarMat);
+        r2a.scale.setScalar(0.68);
+        r2a.position.copy(g2.position);
+        r2a.rotation.y = 0.45;
+        const r2b = new THREE.Mesh(ribbonZGeo, archStarMat);
+        r2b.scale.setScalar(0.68);
+        r2b.position.copy(g2.position);
+        r2b.rotation.y = 0.45;
+
+        stack.add(g1, r1a, r1b, g2, r2a, r2b);
+        stack.position.copy(basePos);
+        stack.rotation.y = yaw + 0.3;
+        group.add(stack);
+      }
+    });
   }
 
   // Trackside Themed Light Pylons + Luminaires (InstancedMesh)
@@ -1102,7 +1486,7 @@ export function createTrackWorld(
       color:
         config.propTheme === 'voxel'
           ? 0x7c4a24
-          : config.propTheme === 'sakura'
+          : config.propTheme === 'sakura' || config.propTheme === 'christmas'
             ? 0xb91c1c
             : 0x1e293b,
       metalness: config.propTheme === 'voxel' || config.propTheme === 'sakura' ? 0.15 : 0.75,
@@ -1114,9 +1498,11 @@ export function createTrackWorld(
       ? new THREE.BoxGeometry(0.84, 0.84, 0.84)
       : config.propTheme === 'sakura'
         ? new THREE.CylinderGeometry(0.36, 0.36, 0.96, 8)
-        : config.propTheme === 'orbital'
-          ? new THREE.TorusGeometry(0.58, 0.12, 8, 16)
-          : new THREE.BoxGeometry(1.5, 0.22, 0.55),
+        : config.propTheme === 'christmas'
+          ? new THREE.SphereGeometry(0.56, 10, 10)
+          : config.propTheme === 'orbital'
+            ? new THREE.TorusGeometry(0.58, 0.12, 8, 16)
+            : new THREE.BoxGeometry(1.5, 0.22, 0.55),
   );
   const pylonLampMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -1146,7 +1532,9 @@ export function createTrackWorld(
       pylonDummy.rotation.set(
         0,
         yaw,
-        config.propTheme === 'voxel' || config.propTheme === 'sakura' ? 0 : side * 0.14,
+        config.propTheme === 'voxel' || config.propTheme === 'sakura' || config.propTheme === 'christmas'
+          ? 0
+          : side * 0.14,
       );
       pylonDummy.updateMatrix();
       mastInst.setMatrixAt(slot, pylonDummy.matrix);
@@ -1156,7 +1544,7 @@ export function createTrackWorld(
         .addScaledVector(
           s.right,
           side *
-            (config.propTheme === 'voxel' || config.propTheme === 'sakura'
+            (config.propTheme === 'voxel' || config.propTheme === 'sakura' || config.propTheme === 'christmas'
               ? TRACK_HALF_WIDTH + 1.15
               : TRACK_HALF_WIDTH + 0.15),
         )
@@ -1165,7 +1553,10 @@ export function createTrackWorld(
       pylonDummy.rotation.set(
         0,
         yaw,
-        config.propTheme === 'voxel' || config.propTheme === 'sakura' || config.propTheme === 'orbital'
+        config.propTheme === 'voxel' ||
+          config.propTheme === 'sakura' ||
+          config.propTheme === 'christmas' ||
+          config.propTheme === 'orbital'
           ? 0
           : side * -0.18,
       );
@@ -1188,7 +1579,7 @@ export function createTrackWorld(
   const luckyEdgeYGeo = trackGeo(new THREE.BoxGeometry(0.14, 1.66, 0.14));
   const luckyEdgeZGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.14, 1.66));
   const luckyCornerGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.24, 0.24));
-  const luckyAuraGeo = trackGeo(new THREE.TorusGeometry(1.32, 0.045, 8, 28));
+  const luckyAuraGeo = trackGeo(new THREE.TorusGeometry(1.32, 0.045, 6, 18));
 
   // Beveled 3D Extruded '?' hook + dot
   const qShape = new THREE.Shape();
@@ -1256,13 +1647,6 @@ export function createTrackWorld(
       metalness: 0.15,
     }),
   );
-  const luckyQShadowMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x451a03,
-      roughness: 0.7,
-      metalness: 0.2,
-    }),
-  );
   const luckyAuraMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xfde047,
@@ -1313,23 +1697,19 @@ export function createTrackWorld(
         }
       }
 
-      // Sculpted 3D '?' badges + shadow backings on 4 sides + top
+      // Sculpted 3D '?' badges on 4 sides + top
       for (const face of qFaces) {
         const badge = new THREE.Group();
         badge.position.set(face.pos[0], face.pos[1], face.pos[2]);
         badge.rotation.set(face.rot[0], face.rot[1], face.rot[2]);
 
-        const qShadow = new THREE.Mesh(qHookGeo, luckyQShadowMat);
-        qShadow.position.set(0.035, -0.035, -0.015);
         const qHook = new THREE.Mesh(qHookGeo, luckyQMat);
         qHook.position.set(0, 0, 0.01);
 
-        const dotShadow = new THREE.Mesh(qDotGeo, luckyQShadowMat);
-        dotShadow.position.set(0.035, -0.375, 0.01);
         const qDot = new THREE.Mesh(qDotGeo, luckyQMat);
         qDot.position.set(0, -0.34, 0.035);
 
-        badge.add(qShadow, qHook, dotShadow, qDot);
+        badge.add(qHook, qDot);
         boxGroup.add(badge);
       }
 
@@ -1597,7 +1977,11 @@ export function createTrackWorld(
     };
   };
 
-  const findNearestSample = (pos: THREE.Vector3, hintIndex?: number): NearestTrackResult => {
+  const findNearestSample = (
+    pos: THREE.Vector3,
+    hintIndex?: number,
+    allowFullScan = true,
+  ): NearestTrackResult => {
     let bestIdx = 0;
     let bestDistSq = Infinity;
 
@@ -1611,7 +1995,7 @@ export function createTrackWorld(
           bestIdx = idx;
         }
       }
-      if (bestDistSq < 34 * 34) {
+      if (!allowFullScan || bestDistSq < 34 * 34) {
         return buildNearestResult(pos, bestIdx, bestDistSq);
       }
     }
@@ -1626,7 +2010,11 @@ export function createTrackWorld(
     return buildNearestResult(pos, bestIdx, bestDistSq);
   };
 
+  const gridTransformCache = new Map<number, { position: THREE.Vector3; quaternion: THREE.Quaternion }>();
   const getGridTransform = (slot: number) => {
+    const cached = gridTransformCache.get(slot);
+    if (cached) return cached;
+
     const row = Math.floor(slot / 2);
     const col = slot % 2 === 0 ? -1 : 1;
     const sampleIdx = (TRACK_SAMPLES - 6 - row * 5 + TRACK_SAMPLES) % TRACK_SAMPLES;
@@ -1638,7 +2026,9 @@ export function createTrackWorld(
     const up = s.up.clone().normalize();
     const m = new THREE.Matrix4().makeBasis(right, up, forward.clone().negate());
     const quaternion = new THREE.Quaternion().setFromRotationMatrix(m);
-    return { position, quaternion };
+    const result = { position, quaternion };
+    gridTransformCache.set(slot, result);
+    return result;
   };
 
   const updateDynamicProps = (dt: number, elapsed: number) => {
@@ -1698,6 +2088,10 @@ export function createTrackWorld(
     oilSlicks,
     coins,
     ramps,
+    scatterProps: [],
+    steamVents: [],
+    movingGates: [],
+    icePatches: [],
     minimapPath,
     findNearestSample,
     getGridTransform,

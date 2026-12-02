@@ -48,6 +48,7 @@ import {
 } from './effects';
 import { createConfiguredRenderer, scheduleSoftwareFrame } from './glUtils';
 import { soundFX } from './audio';
+import { areChristmasPowerupsUnlocked } from './christmasEvent';
 
 export interface GhostSample {
   t: number;
@@ -141,12 +142,40 @@ interface FloatingPopupInternal {
 
 const TOTAL_LAPS = 3;
 
-function rollWeightedPowerUp(position: number, totalRacers: number, difficulty: AiDifficulty): PowerUpType {
+function rollWeightedPowerUp(
+  position: number,
+  totalRacers: number,
+  difficulty: AiDifficulty,
+  allowChristmasPowerups: boolean,
+): PowerUpType {
   const rankRatio = totalRacers <= 1 ? 0.5 : (position - 1) / (totalRacers - 1);
   const diffBias = difficulty === 'ace' ? 0.05 : 0;
 
   let weights: ReadonlyArray<{ type: PowerUpType; weight: number }>;
-  if (rankRatio <= 0.34) {
+  if (!allowChristmasPowerups) {
+    if (rankRatio <= 0.34) {
+      weights = [
+        { type: 'shield', weight: 42 },
+        { type: 'emp', weight: 24 },
+        { type: 'nitro', weight: 22 },
+        { type: 'missile', weight: 12 },
+      ];
+    } else if (rankRatio <= 0.7) {
+      weights = [
+        { type: 'nitro', weight: 28 },
+        { type: 'missile', weight: 28 },
+        { type: 'shield', weight: 24 },
+        { type: 'emp', weight: 20 + diffBias * 20 },
+      ];
+    } else {
+      weights = [
+        { type: 'nitro', weight: 42 },
+        { type: 'missile', weight: 32 },
+        { type: 'shield', weight: 16 },
+        { type: 'emp', weight: 10 },
+      ];
+    }
+  } else if (rankRatio <= 0.34) {
     // Leader / Front-pack: defensive & trap biased
     weights = [
       { type: 'shield', weight: 32 },
@@ -282,6 +311,8 @@ export class RaceSimulationEngine {
   private winterSnowEnabled = false;
   private snowPoints: THREE.Points | null = null;
   private snowPositions: Float32Array | null = null;
+  private cachedTrollRacersKey = '';
+  private cachedTrollRacers: HudSnapshot['trollRacers'] = [];
 
   // Post-race replay recording & playback state
   private replayFrames: ReplayKeyframe[] = [];
@@ -440,6 +471,9 @@ export class RaceSimulationEngine {
     this.textures = createProceduralTextures(this.maxAniso);
     this.track = createTrackWorld(this.textures, this.isSoftwareGl, this.currentMapId, this.maxAniso);
     this.scene.add(this.track.group);
+    if (initMapCfg.propTheme === 'christmas' || initMapCfg.propTheme === 'glacier') {
+      this.setWinterSnow(true);
+    }
 
     this.militaryBase = createMilitaryBaseWorld(this.isSoftwareGl, this.maxAniso);
     this.scene.add(this.militaryBase.group);
@@ -486,6 +520,7 @@ export class RaceSimulationEngine {
     this.track.dispose();
     this.track = createTrackWorld(this.textures, this.isSoftwareGl, targetCfg.id, this.maxAniso);
     this.scene.add(this.track.group);
+    this.setWinterSnow(targetCfg.propTheme === 'christmas' || targetCfg.propTheme === 'glacier');
 
     if (this.mode === 'title' && this.titleCarRig) {
       const grid = this.track.getGridTransform(0);
@@ -507,10 +542,8 @@ export class RaceSimulationEngine {
           player.body.angularVelocity.set(0, 0, 0);
         }
         _forward.set(0, 0, -1).applyQuaternion(grid.quaternion);
-        this.camera.position
-          .copy(grid.position)
-          .addScaledVector(_forward, -8.4)
-          .add(new THREE.Vector3(0, 3.65, 0));
+        this.camera.position.copy(grid.position).addScaledVector(_forward, -8.4);
+        this.camera.position.y += 3.65;
       }
       this.showBanner(`CIRCUIT UPDATED · ${targetCfg.shortName}`, 'info', 1.6);
     }
@@ -525,7 +558,7 @@ export class RaceSimulationEngine {
   public setWinterSnow(enabled: boolean): void {
     this.winterSnowEnabled = enabled;
     if (enabled && !this.snowPoints) {
-      const count = this.isSoftwareGl ? 320 : 680;
+      const count = this.isSoftwareGl ? 180 : 320;
       const positions = new Float32Array(count * 3);
       for (let i = 0; i < count; i++) {
         positions[i * 3] = (Math.random() - 0.5) * 160;
@@ -841,7 +874,8 @@ export class RaceSimulationEngine {
       this.spectateTargetId = lead.id;
       const grid = this.track.getGridTransform(lead.gridSlot);
       _forward.set(0, 0, -1).applyQuaternion(grid.quaternion);
-      this.camera.position.copy(grid.position).addScaledVector(_forward, -10).add(new THREE.Vector3(0, 4.6, 0));
+      this.camera.position.copy(grid.position).addScaledVector(_forward, -10);
+      this.camera.position.y += 4.6;
       this.showBanner(`SPECTATING RACE · ${lead.name}`, 'info', 2.2);
     }
 
@@ -1056,10 +1090,8 @@ export class RaceSimulationEngine {
     this.racers.push(localPlayer);
 
     _forward.set(0, 0, -1).applyQuaternion(grid.quaternion);
-    this.camera.position
-      .copy(grid.position)
-      .addScaledVector(_forward, -8.4)
-      .add(new THREE.Vector3(0, 3.65, 0));
+    this.camera.position.copy(grid.position).addScaledVector(_forward, -8.4);
+    this.camera.position.y += 3.65;
 
     if (options.remoteWaiters) {
       for (const w of options.remoteWaiters) {
@@ -1922,11 +1954,13 @@ export class RaceSimulationEngine {
   }
 
   private addPopup(text: string, color: string, worldPos: THREE.Vector3): void {
+    const popupPos = worldPos.clone();
+    popupPos.y += 2.2;
     this.popups.push({
       id: this.popupNextId++,
       text,
       color,
-      worldPos: worldPos.clone().add(new THREE.Vector3(0, 2.2, 0)),
+      worldPos: popupPos,
       life: 1.15,
       maxLife: 1.15,
     });
@@ -1952,7 +1986,7 @@ export class RaceSimulationEngine {
         }
       }
 
-      if (this.winterSnowEnabled && this.snowPoints && this.snowPositions) {
+      if (this.winterSnowEnabled && this.snowPoints && this.snowPoints.visible && this.snowPositions) {
         this.snowPoints.position.set(this.camera.position.x, 0, this.camera.position.z);
         const pos = this.snowPositions;
         const n = pos.length / 3;
@@ -3028,7 +3062,12 @@ export class RaceSimulationEngine {
           if (r.isPlayer && this.playerNoShieldStreak >= 3) {
             picked = 'shield';
           } else {
-            picked = rollWeightedPowerUp(curPos, this.racers.length, this.aiDifficulty);
+            picked = rollWeightedPowerUp(
+              curPos,
+              this.racers.length,
+              this.aiDifficulty,
+              areChristmasPowerupsUnlocked(),
+            );
           }
           if (r.isPlayer) {
             this.playerNoShieldStreak = picked === 'shield' ? 0 : this.playerNoShieldStreak + 1;
@@ -3200,7 +3239,8 @@ export class RaceSimulationEngine {
       }
 
       _forward.set(0, 0, -1).applyQuaternion(r.quat).normalize();
-      const spawnPos = r.pos.clone().addScaledVector(_forward, 3.2).add(new THREE.Vector3(0, 0.9, 0));
+      const spawnPos = r.pos.clone().addScaledVector(_forward, 3.2);
+      spawnPos.y += 0.9;
       const missileId = `msl-${r.id}-${Date.now()}`;
       const mesh = this.effects.createMissileMesh();
       mesh.position.copy(spawnPos);
@@ -3544,7 +3584,7 @@ export class RaceSimulationEngine {
     const minCamY =
       player.isPlayer && this.militaryMode === 'base'
         ? MILITARY_BASE_BOUNDS.floorY + 1.45
-        : Math.max(-0.2, this.track.findNearestSample(this.camera.position, player.nearestIdx).surfaceY + 1.45);
+        : Math.max(-0.2, this.track.findNearestSample(this.camera.position, player.nearestIdx, false).surfaceY + 1.45);
     if (this.camera.position.y < minCamY) {
       this.camera.position.y = minCamY;
     }
@@ -4116,13 +4156,20 @@ export class RaceSimulationEngine {
       spectateTargetName: this.isSpectating ? player.name : null,
       spectateCamMode: this.spectateCamMode,
       countdownActive,
-      trollRacers: this.racers.map((r) => ({
-        id: r.id,
-        name: r.name,
-        color: r.paintColor,
-        isPlayer: r.isPlayer,
-        isBot: r.isBot,
-      })),
+      trollRacers: (() => {
+        const key = this.racers.map((r) => `${r.id}:${r.name}:${r.paintColor}`).join('|');
+        if (key !== this.cachedTrollRacersKey) {
+          this.cachedTrollRacersKey = key;
+          this.cachedTrollRacers = this.racers.map((r) => ({
+            id: r.id,
+            name: r.name,
+            color: r.paintColor,
+            isPlayer: r.isPlayer,
+            isBot: r.isBot,
+          }));
+        }
+        return this.cachedTrollRacers;
+      })(),
       minimapRacers: sorted.map((r, idx) => {
         if (r.isPlayer && this.militaryMode === 'jet') {
           _forward.set(-Math.sin(this.jetYaw), 0, -Math.cos(this.jetYaw));
@@ -4261,8 +4308,10 @@ export class RaceSimulationEngine {
     const focusEnt = this.replayEntities.get(this.replayFocusId) ?? Array.from(this.replayEntities.values())[0];
     if (focusEnt) {
       _forward.set(0, 0, -1).applyQuaternion(focusEnt.quat);
-      this.camera.position.copy(focusEnt.pos).addScaledVector(_forward, -8.8).add(new THREE.Vector3(0, 3.8, 0));
-      _v2.copy(focusEnt.pos).addScaledVector(_forward, 7.0).add(new THREE.Vector3(0, 1.2, 0));
+      this.camera.position.copy(focusEnt.pos).addScaledVector(_forward, -8.8);
+      this.camera.position.y += 3.8;
+      _v2.copy(focusEnt.pos).addScaledVector(_forward, 7.0);
+      _v2.y += 1.2;
       this.camera.lookAt(_v2);
     }
     this.emitReplayHudSnapshot();

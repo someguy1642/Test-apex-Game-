@@ -99,6 +99,40 @@ export function createMapSurfaceTextures(
     for (let y = 20; y < 512; y += 128) {
       rctx.fillRect(251, y, 10, 68);
     }
+  } else if (config.propTheme === 'christmas') {
+    // Festive winter night tarmac dusted with snow crystals + crimson/white candy-cane curbs + gold dashes
+    for (let i = 0; i < 4800; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const frost = Math.random() > 0.72;
+      rctx.fillStyle = frost ? 'rgba(241, 245, 249, 0.3)' : 'rgba(9, 14, 26, 0.3)';
+      rctx.fillRect(x, y, frost ? 3 : 2, 2);
+    }
+    const leftSnow = rctx.createLinearGradient(22, 0, 108, 0);
+    leftSnow.addColorStop(0, 'rgba(248, 250, 252, 0.56)');
+    leftSnow.addColorStop(1, 'rgba(248, 250, 252, 0)');
+    rctx.fillStyle = leftSnow;
+    rctx.fillRect(22, 0, 86, 512);
+    const rightSnow = rctx.createLinearGradient(490, 0, 404, 0);
+    rightSnow.addColorStop(0, 'rgba(248, 250, 252, 0.56)');
+    rightSnow.addColorStop(1, 'rgba(248, 250, 252, 0)');
+    rctx.fillStyle = rightSnow;
+    rctx.fillRect(404, 0, 86, 512);
+
+    // Classic peppermint candy-cane curbs
+    for (let y = 0; y < 512; y += 48) {
+      rctx.fillStyle = (y / 48) % 2 === 0 ? config.curbColorA : config.curbColorB;
+      rctx.fillRect(0, y, 20, 48);
+      rctx.fillStyle = (y / 48) % 2 === 0 ? config.curbColorB : config.curbColorA;
+      rctx.fillRect(492, y, 20, 48);
+    }
+    rctx.fillStyle = 'rgba(253, 224, 71, 0.75)';
+    rctx.fillRect(24, 0, 4, 512);
+    rctx.fillRect(484, 0, 4, 512);
+    rctx.fillStyle = config.centerLineColor;
+    for (let y = 20; y < 512; y += 128) {
+      rctx.fillRect(251, y, 10, 68);
+    }
   } else if (config.propTheme === 'glacier') {
     // Frosted alpine asphalt + icy shoulder rime + crisp snow-cyan curbs
     for (let i = 0; i < 4200; i++) {
@@ -264,6 +298,20 @@ export function createMapSurfaceTextures(
       const sz = Math.random() > 0.86 ? 3 : 2;
       gctx.fillStyle = Math.random() > 0.5 ? '#e0f2fe' : '#a855f7';
       gctx.fillRect(sx, sy, sz, sz);
+    }
+  } else if (config.propTheme === 'christmas') {
+    // Soft sparkling Christmas powder snowfield with subtle ice-blue wind drifts
+    for (let i = 0; i < 4600; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const w = 6 + Math.random() * 16;
+      const sparkle = Math.random() > 0.94;
+      gctx.fillStyle = sparkle
+        ? 'rgba(255, 255, 255, 0.85)'
+        : Math.random() > 0.5
+          ? config.groundAccentHex
+          : config.groundShadowHex;
+      gctx.fillRect(x, y, sparkle ? 3 : w, sparkle ? 3 : 2);
     }
   } else if (config.propTheme === 'glacier') {
     // Alpine snowfield + glacial slate & frost drift bands

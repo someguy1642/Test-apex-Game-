@@ -223,12 +223,18 @@ export function createFreshDefaultProfile(playerName = 'APEX-01'): PlayerProfile
   };
 }
 
-export function isKingAdmin(playerName: string): boolean {
-  return playerName.trim().toLowerCase() === 'king347';
+export const CREATOR_EMAIL = 'lukas.raganitsch@icloud.com';
+
+export function isCreatorEmail(userEmail?: string | null): boolean {
+  return (userEmail ?? '').trim().toLowerCase() === CREATOR_EMAIL;
 }
 
-export function hasInfiniteCoins(profile: PlayerProfile): boolean {
-  return isKingAdmin(profile.playerName) && Boolean(profile.infiniteCoins);
+export function isKingAdmin(playerName: string, userEmail?: string | null): boolean {
+  return playerName.trim().toLowerCase() === 'king347' || isCreatorEmail(userEmail);
+}
+
+export function hasInfiniteCoins(profile: PlayerProfile, userEmail?: string | null): boolean {
+  return isKingAdmin(profile.playerName, userEmail) && Boolean(profile.infiniteCoins);
 }
 
 const VALID_CAR_MODELS: ReadonlySet<string> = new Set<CarModelId>([
@@ -352,10 +358,14 @@ export function saveProfile(profile: PlayerProfile): void {
   }
 }
 
-export function purchaseUpgrade(profile: PlayerProfile, key: UpgradeKey): PlayerProfile | null {
+export function purchaseUpgrade(
+  profile: PlayerProfile,
+  key: UpgradeKey,
+  userEmail?: string | null,
+): PlayerProfile | null {
   const current = profile.upgrades[key];
   if (current >= 5) return null;
-  const infinite = hasInfiniteCoins(profile);
+  const infinite = hasInfiniteCoins(profile, userEmail);
   const cost = getUpgradeCost(key, current);
   if (!infinite && profile.coins < cost) return null;
   const next: PlayerProfile = {
@@ -370,21 +380,50 @@ export function purchaseUpgrade(profile: PlayerProfile, key: UpgradeKey): Player
   return next;
 }
 
-export function purchaseOrSelectCar(profile: PlayerProfile, carId: CarModelId): PlayerProfile | null {
+export function purchaseOrSelectCar(
+  profile: PlayerProfile,
+  carId: CarModelId,
+  allowEarlySleigh = false,
+  userEmail?: string | null,
+): PlayerProfile | null {
   if (profile.unlockedCars.includes(carId)) {
     const next = { ...profile, carModel: carId };
     saveProfile(next);
     return next;
   }
   const spec = CAR_MODELS.find((c) => c.id === carId);
-  if (!spec || spec.wheelOnly) return null;
-  const infinite = hasInfiniteCoins(profile);
+  if (!spec) return null;
+  if (spec.wheelOnly) {
+    if (carId === 'sleigh' && allowEarlySleigh && isKingAdmin(profile.playerName, userEmail)) {
+      return equipAdminSleigh(profile, userEmail);
+    }
+    return null;
+  }
+  const infinite = hasInfiniteCoins(profile, userEmail);
   if (!infinite && profile.coins < spec.cost) return null;
   const next: PlayerProfile = {
     ...profile,
     coins: infinite ? profile.coins : profile.coins - spec.cost,
     carModel: carId,
     unlockedCars: [...profile.unlockedCars, carId],
+  };
+  saveProfile(next);
+  return next;
+}
+
+export function equipAdminSleigh(
+  profile: PlayerProfile,
+  userEmail?: string | null,
+): PlayerProfile | null {
+  if (!isKingAdmin(profile.playerName, userEmail)) return null;
+  const unlockedCars = profile.unlockedCars.includes('sleigh')
+    ? profile.unlockedCars
+    : ([...profile.unlockedCars, 'sleigh'] as CarModelId[]);
+  const next: PlayerProfile = {
+    ...profile,
+    unlockedCars,
+    carModel: 'sleigh',
+    sleighSerial: profile.sleighSerial ?? 1,
   };
   saveProfile(next);
   return next;
@@ -411,8 +450,12 @@ export function updateCustomization(
   return next;
 }
 
-export function setInfiniteCoins(profile: PlayerProfile, enabled: boolean): PlayerProfile | null {
-  if (!isKingAdmin(profile.playerName)) return null;
+export function setInfiniteCoins(
+  profile: PlayerProfile,
+  enabled: boolean,
+  userEmail?: string | null,
+): PlayerProfile | null {
+  if (!isKingAdmin(profile.playerName, userEmail)) return null;
   const next: PlayerProfile = {
     ...profile,
     infiniteCoins: enabled,
@@ -422,8 +465,12 @@ export function setInfiniteCoins(profile: PlayerProfile, enabled: boolean): Play
   return next;
 }
 
-export function addAdminCoins(profile: PlayerProfile, amount: number): PlayerProfile | null {
-  if (!isKingAdmin(profile.playerName)) return null;
+export function addAdminCoins(
+  profile: PlayerProfile,
+  amount: number,
+  userEmail?: string | null,
+): PlayerProfile | null {
+  if (!isKingAdmin(profile.playerName, userEmail)) return null;
   const next: PlayerProfile = {
     ...profile,
     coins: Math.max(0, profile.coins + Math.floor(amount)),
@@ -432,8 +479,12 @@ export function addAdminCoins(profile: PlayerProfile, amount: number): PlayerPro
   return next;
 }
 
-export function grantAllUnlocks(profile: PlayerProfile, alsoEnableInfinite = false): PlayerProfile | null {
-  if (!isKingAdmin(profile.playerName)) return null;
+export function grantAllUnlocks(
+  profile: PlayerProfile,
+  alsoEnableInfinite = false,
+  userEmail?: string | null,
+): PlayerProfile | null {
+  if (!isKingAdmin(profile.playerName, userEmail)) return null;
   const storeCars = CAR_MODELS.filter((c) => !c.wheelOnly).map((c) => c.id);
   const preservedSleigh: CarModelId[] = profile.unlockedCars.includes('sleigh') ? ['sleigh'] : [];
   const infiniteCoins = alsoEnableInfinite ? true : Boolean(profile.infiniteCoins);

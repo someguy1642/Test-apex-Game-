@@ -25,6 +25,8 @@ import {
   Clock,
   Lock,
   Car,
+  Gift,
+  Snowflake,
 } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
@@ -62,6 +64,7 @@ import type {
 import {
   addAdminCoins,
   createFreshDefaultProfile,
+  equipAdminSleigh,
   grantAllUnlocks,
   hasAnnouncedStreakForDate,
   hasClaimedDailyLoginReward,
@@ -80,6 +83,7 @@ import {
   setActiveStorageScope,
   setInfiniteCoins,
 } from './game/storage';
+import { canAccessSleigh } from './game/christmasEvent';
 import { auth, googleProvider } from './firebase';
 import {
   clearCloudSyncCache,
@@ -130,6 +134,9 @@ import { CaseOpeningModal } from './components/CaseOpeningModal';
 import { WelcomeModal } from './components/WelcomeModal';
 import { LoginStreakCard } from './components/LoginStreakCard';
 import { LoginStreakHistoryModal } from './components/LoginStreakHistoryModal';
+import { ChristmasCountdownBanner } from './components/ChristmasCountdownBanner';
+import { ChristmasWheelModal } from './components/ChristmasWheelModal';
+import { SnowfallOverlay } from './components/SnowfallOverlay';
 import {
   AuthGateModal,
   type AuthErrorField,
@@ -256,6 +263,7 @@ export default function App() {
   const [trackMapOpen, setTrackMapOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [showCases, setShowCases] = useState(false);
+  const [showChristmasWheel, setShowChristmasWheel] = useState(false);
   const [showWelcomeModal, setShowWelcomeModal] = useState(false);
   const [showStreakHistory, setShowStreakHistory] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
@@ -271,8 +279,9 @@ export default function App() {
 
   const authModalVisible = !adminBypassAuth && (showAuthModal || Boolean(authUser && needsProfileSetup));
   const accountLocked = authModalVisible;
-  const isAdmin = isKingAdmin(profile.playerName);
-  const infiniteTokens = hasInfiniteCoins(profile);
+  const isAdmin = isKingAdmin(profile.playerName, authUser?.email);
+  const infiniteTokens = hasInfiniteCoins(profile, authUser?.email);
+  const streakMultiplier = getStreakMultiplier(profile.loginStreak?.currentStreak ?? 1);
 
   // Multiplayer Socket.io state
   const socketRef = useRef<Socket | null>(null);
@@ -362,6 +371,9 @@ export default function App() {
 
   const showCasesRef = useRef(showCases);
   showCasesRef.current = showCases;
+
+  const showChristmasWheelRef = useRef(showChristmasWheel);
+  showChristmasWheelRef.current = showChristmasWheel;
 
   const showAuthModalRef = useRef(showAuthModal);
   showAuthModalRef.current = showAuthModal;
@@ -991,7 +1003,7 @@ export default function App() {
         if (isTrackWaitRef.current) {
           s.emit('wait:enter');
         }
-        if (isKingAdmin(p.playerName)) {
+        if (isKingAdmin(p.playerName, u?.email)) {
           s.emit('admin:request_players');
         }
         s.emit('presence:request_directory');
@@ -1779,6 +1791,7 @@ export default function App() {
         !showNamePickerRef.current &&
         !adminOpenRef.current &&
         !showCasesRef.current &&
+        !showChristmasWheelRef.current &&
         !showAuthModalRef.current &&
         !showWelcomeModalRef.current &&
         !showStreakHistoryRef.current &&
@@ -1797,6 +1810,10 @@ export default function App() {
         if (showWelcomeModalRef.current) {
           markWelcomeGuideSeen();
           setShowWelcomeModal(false);
+          return;
+        }
+        if (showChristmasWheelRef.current) {
+          setShowChristmasWheel(false);
           return;
         }
         if (showCasesRef.current) {
@@ -1846,6 +1863,7 @@ export default function App() {
         (screenRef.current === 'playing' || screenRef.current === 'title') &&
         !showLobbyRef.current &&
         !showCasesRef.current &&
+        !showChristmasWheelRef.current &&
         !showNamePickerRef.current &&
         !showStreakHistoryRef.current
       ) {
@@ -1936,10 +1954,69 @@ export default function App() {
     };
   }, [startSoloOrLobbyRace]);
 
-  const handleToggleMute = () => {
+  const handleToggleMute = useCallback(() => {
     soundFX.ensureUnlocked();
     setMuted(soundFX.toggleMute());
-  };
+  }, []);
+
+  const handleToggleJoystick = useCallback(() => {
+    setJoystickEnabled((v) => {
+      if (v) raceEngineRef.current?.clearInputs();
+      return !v;
+    });
+  }, []);
+
+  const handleCloseChat = useCallback(() => setChatOpen(false), []);
+  const handleCloseTroll = useCallback(() => setTrollOpen(false), []);
+  const handleCloseTrackMap = useCallback(() => setTrackMapOpen(false), []);
+  const handleToggleMilitaryJet = useCallback(() => {
+    raceEngineRef.current?.toggleMilitaryJet();
+  }, []);
+  const handleReturnToTrack = useCallback(() => {
+    raceEngineRef.current?.returnToRaceTrack();
+  }, []);
+  const handleSpectateTarget = useCallback((id: string) => {
+    raceEngineRef.current?.setSpectateTarget(id);
+  }, []);
+  const handleCycleSpectateTarget = useCallback((dir: 1 | -1) => {
+    raceEngineRef.current?.cycleSpectateTarget(dir);
+  }, []);
+  const handleToggleSpectateCam = useCallback(() => {
+    raceEngineRef.current?.toggleSpectateCamMode();
+  }, []);
+  const handleSkipCountdown = useCallback(() => {
+    raceEngineRef.current?.skipCountdown();
+  }, []);
+  const handleAdminBoost = useCallback(() => {
+    raceEngineRef.current?.grantAdminBoost();
+  }, []);
+  const handleOpenAdminPanel = useCallback(() => setAdminOpen(true), []);
+  const handleStartMultiplayerRace = useCallback(() => {
+    if ((arenaStateRef.current?.totalMapVotes ?? 0) === 0) {
+      showAdminNoticeToast('Vote for a map first before launching the race!', 'warning');
+      return;
+    }
+    socketRef.current?.emit('race:start', { mapId: selectedMapIdRef.current });
+  }, [showAdminNoticeToast]);
+  const handleOpenLobbyFromTrack = useCallback(() => {
+    setChatOpen(false);
+    setUnreadChatCount(0);
+    socketRef.current?.emit('presence:request_directory');
+    setShowLobby(true);
+  }, []);
+  const handlePauseRace = useCallback(() => {
+    setChatOpen(false);
+    setTrollOpen(false);
+    setTrackMapOpen(false);
+    raceEngineRef.current?.setPaused(true);
+    raceEngineRef.current?.clearInputs();
+    setScreen('paused');
+  }, []);
+  const handleOpenChristmasWheel = useCallback(() => {
+    setChatOpen(false);
+    setShowChristmasWheel(true);
+  }, []);
+  const handleCloseChristmasWheel = useCallback(() => setShowChristmasWheel(false), []);
 
   const handleToggleChat = useCallback(() => {
     setChatOpen((prev) => {
@@ -2049,7 +2126,7 @@ export default function App() {
           if (screenRef.current === 'playing') setTrollOpen(true);
           return;
         }
-        if (isKingAdmin(profileRef.current.playerName)) {
+        if (isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) {
           if (cmd === '/start') {
             setChatOpen(false);
             if (socketRef.current?.connected) {
@@ -2417,7 +2494,7 @@ export default function App() {
 
   const handleConfirmDriverName = (newName: string) => {
     const clean = newName.trim().slice(0, 14) || 'APEX-01';
-    const nextIsAdmin = isKingAdmin(clean);
+    const nextIsAdmin = isKingAdmin(clean, authUserRef.current?.email);
     if (!nextIsAdmin) setAdminOpen(false);
     soundFX.playUpgradeClick();
     setProfile((prev) => {
@@ -2450,16 +2527,27 @@ export default function App() {
 
   const handleSelectOrUnlockCar = (carId: CarModelId) => {
     soundFX.ensureUnlocked();
-    const next = purchaseOrSelectCar(profileRef.current, carId);
+    const email = authUserRef.current?.email;
+    const sleighAccessible = canAccessSleigh(email, profileRef.current.playerName, isAdmin);
+    if (carId === 'sleigh' && !profileRef.current.unlockedCars.includes('sleigh') && !sleighAccessible) {
+      showAdminNoticeToast(
+        'Crimson Noel Sleigh & Holiday Wheel unlock when the 24h Christmas countdown hits 00:00:00!',
+        'warning',
+      );
+      return;
+    }
+    const next = purchaseOrSelectCar(profileRef.current, carId, isAdmin, email);
     if (next) {
       soundFX.playPowerUpChime();
       setProfile(next);
       syncProfileToCloud(next);
+    } else if (carId === 'sleigh' && !profileRef.current.unlockedCars.includes('sleigh')) {
+      setShowChristmasWheel(true);
     }
   };
 
   const handleUpgrade = (key: UpgradeKey) => {
-    const next = purchaseUpgrade(profileRef.current, key);
+    const next = purchaseUpgrade(profileRef.current, key, authUserRef.current?.email);
     if (next) {
       soundFX.playUpgradeClick();
       setProfile(next);
@@ -2558,7 +2646,8 @@ export default function App() {
   );
 
   const handleToggleInfiniteCoins = () => {
-    const next = setInfiniteCoins(profileRef.current, !hasInfiniteCoins(profileRef.current));
+    const email = authUserRef.current?.email;
+    const next = setInfiniteCoins(profileRef.current, !hasInfiniteCoins(profileRef.current, email), email);
     if (next) {
       soundFX.playPowerUpChime();
       setProfile(next);
@@ -2567,7 +2656,7 @@ export default function App() {
   };
 
   const handleAddAdminCoins = (amount: number) => {
-    const next = addAdminCoins(profileRef.current, amount);
+    const next = addAdminCoins(profileRef.current, amount, authUserRef.current?.email);
     if (next) {
       soundFX.playUpgradeClick();
       setProfile(next);
@@ -2576,7 +2665,7 @@ export default function App() {
   };
 
   const handleUnlockAll = (alsoInfinite: boolean) => {
-    const next = grantAllUnlocks(profileRef.current, alsoInfinite);
+    const next = grantAllUnlocks(profileRef.current, alsoInfinite, authUserRef.current?.email);
     if (next) {
       soundFX.playPowerUpChime();
       setProfile(next);
@@ -2584,9 +2673,23 @@ export default function App() {
     }
   };
 
+  const handleEquipAdminSleigh = useCallback(() => {
+    const next = equipAdminSleigh(profileRef.current, authUserRef.current?.email);
+    if (!next) return;
+    soundFX.playPowerUpChime();
+    profileRef.current = next;
+    saveProfile(next);
+    syncProfileToCloud(next, true);
+    setProfile(next);
+    showAdminNoticeToast(
+      `Crimson Noel Sleigh #${String(next.sleighSerial ?? 1).padStart(3, '0')}/359 equipped (Early Admin Access)!`,
+      'gift',
+    );
+  }, [showAdminNoticeToast, syncProfileToCloud]);
+
   const handleAdminStartRoomRace = useCallback(
     (spectatorOnly: boolean) => {
-      if (!isKingAdmin(profileRef.current.playerName)) return;
+      if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
       if (socketRef.current?.connected) {
         socketRef.current.emit('admin:start_race', {
           spectatorOnly,
@@ -2600,7 +2703,7 @@ export default function App() {
   );
 
   const handleAdminSpectateLive = useCallback(() => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     if (socketRef.current?.connected) {
       socketRef.current.emit('admin:spectate_live');
     } else {
@@ -2609,7 +2712,7 @@ export default function App() {
   }, [startSoloOrLobbyRace]);
 
   const handleAdminEndRace = useCallback(() => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     if (isMultiRaceActiveRef.current && socketRef.current?.connected) {
       socketRef.current.emit('admin:end_race');
       return;
@@ -2624,7 +2727,7 @@ export default function App() {
   }, []);
 
   const handleAdminResetRoom = useCallback(() => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     if (socketRef.current?.connected) {
       socketRef.current.emit('admin:reset_room');
     } else {
@@ -2637,60 +2740,60 @@ export default function App() {
   }, []);
 
   const handleAdminKickPlayer = useCallback((targetId: string) => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     socketRef.current?.emit('admin:kick_player', { targetId });
   }, []);
 
   const handleAdminRefreshPlayers = useCallback(() => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     socketRef.current?.emit('admin:request_players');
   }, []);
 
   const handleAdminForceLogoutPlayer = useCallback((targetId: string) => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     socketRef.current?.emit('admin:force_logout', { targetId });
   }, []);
 
   const handleAdminToggleMutePlayer = useCallback((targetId: string) => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     socketRef.current?.emit('admin:toggle_mute', { targetId });
   }, []);
 
   const handleAdminWarnPlayer = useCallback((targetId: string, text: string) => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     const clean = text.trim().slice(0, 120);
     if (!clean) return;
     socketRef.current?.emit('admin:warn_player', { targetId, text: clean });
   }, []);
 
   const handleAdminGiftCoinsPlayer = useCallback((targetId: string, amount: number) => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     socketRef.current?.emit('admin:gift_coins', { targetId, amount });
   }, []);
 
   const handleAdminTrollPlayer = useCallback((targetId: string, action: TrollActionType) => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     socketRef.current?.emit('admin:troll_target', { targetId, action });
   }, []);
 
   const handleAdminSpectatePlayerRoom = useCallback((targetId: string) => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     socketRef.current?.emit('admin:spectate_player_room', { targetId });
   }, []);
 
   const handleAdminBanPlayer = useCallback((targetId: string) => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     socketRef.current?.emit('admin:ban_player', { targetId });
   }, []);
 
   const handleAdminUnbanAll = useCallback(() => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     socketRef.current?.emit('admin:unban_all');
   }, []);
 
   const handleAdminAnnounce = useCallback(
     (text: string) => {
-      if (!isKingAdmin(profileRef.current.playerName)) return;
+      if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
       const clean = text.trim().slice(0, 120);
       if (!clean) return;
       if (socketRef.current?.connected) {
@@ -2704,7 +2807,7 @@ export default function App() {
   );
 
   const handleAdminToggleSpectate = useCallback(() => {
-    if (!isKingAdmin(profileRef.current.playerName)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
     raceEngineRef.current?.setSpectating(!hudRef.current.isSpectating);
   }, []);
 
@@ -2735,7 +2838,7 @@ export default function App() {
 
   const handleJoinRoom = (roomId: string, playerName: string) => {
     const cleanName = playerName.trim().slice(0, 14) || 'APEX-01';
-    const nextIsAdmin = isKingAdmin(cleanName);
+    const nextIsAdmin = isKingAdmin(cleanName, authUserRef.current?.email);
     if (!nextIsAdmin) setAdminOpen(false);
     const cleanRoom =
       roomId
@@ -2849,11 +2952,15 @@ export default function App() {
         />
       )}
 
+      {/* Subtle GPU Snowfall on Title & Garage Screens */}
+      {(screen === 'title' || screen === 'garage') && <SnowfallOverlay />}
+
       {/* TITLE SCREEN OVERLAY — perimeter motorsport layout keeping center 3D car open */}
       {screen === 'title' && !replayHud.active && (() => {
         const todayMissions = ensureTodayMissions(profile.dailyMissions);
         return (
         <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-5 sm:p-7 md:p-9 overflow-y-auto">
+          <div className="xmas-candy-bar fixed inset-x-0 top-0 h-[3px] z-30 opacity-90" aria-hidden="true" />
           {/* Minimal Unboxed Top Bar */}
           <div className="flex items-center justify-between shrink-0 gap-4">
             <div className="pointer-events-auto flex items-center gap-2.5 text-xs font-medium text-slate-300 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
@@ -2924,6 +3031,14 @@ export default function App() {
                 )}
               </div>
               <button
+                onClick={handleOpenChristmasWheel}
+                className="h-9 px-3.5 rounded-md bg-rose-500/20 border border-rose-400/55 hover:bg-rose-500/35 text-rose-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_2px_12px_rgba(244,63,94,0.28)] whitespace-nowrap"
+                title="Holiday Wheel & Sleigh Countdown (359 Copies)"
+              >
+                <Gift className="w-4 h-4 text-rose-300" />
+                Holiday Wheel
+              </button>
+              <button
                 onClick={() => setShowCases(true)}
                 className="h-9 px-3.5 rounded-md bg-amber-500/25 border border-amber-400/60 hover:bg-amber-500/40 text-amber-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_2px_12px_rgba(245,158,11,0.3)]"
                 title="Open Case Shop"
@@ -2986,18 +3101,18 @@ export default function App() {
             <div className="space-y-4 max-w-md">
               <div className="drop-shadow-[0_6px_22px_rgba(0,0,0,0.88)] select-none" aria-label="Apex Overdrive">
                 <div className="flex items-center gap-2 mb-1">
-                  <span className="inline-block w-5 h-1 bg-[#ff3b1f] -skew-x-12" aria-hidden="true" />
-                  <span className="font-display text-[11px] font-bold tracking-[0.22em] text-slate-300 uppercase">
-                    Circuit Combat Racing
+                  <Snowflake className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
+                  <span className="font-display text-[11px] font-bold tracking-[0.22em] text-amber-200 uppercase">
+                    Winter Holiday Grand Prix
                   </span>
                 </div>
                 <div className="font-display font-extrabold italic tracking-tight leading-[0.88] text-5xl sm:text-6xl text-white">
                   APEX
                 </div>
-                <div className="font-display font-bold italic tracking-[0.14em] leading-none text-2xl sm:text-3xl text-slate-200 mt-1">
+                <div className="font-display font-bold italic tracking-[0.14em] leading-none text-2xl sm:text-3xl text-amber-100 mt-1">
                   OVERDRIVE
                 </div>
-                <div className="mt-2.5 h-[2px] w-44 bg-gradient-to-r from-[#ff3b1f] via-[#ff3b1f]/40 to-transparent" />
+                <div className="mt-2.5 h-[2px] w-48 bg-gradient-to-r from-[#e11d48] via-[#fbbf24] to-emerald-400/30" />
               </div>
 
               {/* Compact 4-Map Voting / Selector Strip */}
@@ -3049,18 +3164,22 @@ export default function App() {
                               locked ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'
                             } ${
                               isMyVote
-                                ? 'bg-sky-500/[0.18] border-sky-400/75 text-white shadow-[0_2px_10px_rgba(56,189,248,0.22)]'
+                                ? 'bg-sky-500/[0.2] border-sky-300/80 text-white shadow-[0_2px_10px_rgba(56,189,248,0.22)]'
                                 : isLeading
-                                  ? 'bg-[#0b0e15]/92 border-white/55 text-white shadow-[0_2px_10px_rgba(0,0,0,0.5)]'
-                                  : 'bg-[#090b10]/72 hover:bg-[#131823]/90 border-white/12 text-slate-300'
+                                  ? 'bg-[#091821]/92 border-amber-400/65 text-white shadow-[0_2px_12px_rgba(251,191,36,0.18)]'
+                                  : 'bg-[#08131a]/78 hover:bg-[#0e1f29]/92 border-white/14 text-slate-200'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1 text-[11px] font-semibold">
                               <span className="flex items-center gap-1.5 truncate">
-                                <span
-                                  className="w-2 h-2 rounded-xs shrink-0"
-                                  style={{ backgroundColor: map.accentHex }}
-                                />
+                                {map.id === 'christmas' ? (
+                                  <Snowflake className="w-3 h-3 text-sky-300 shrink-0" />
+                                ) : (
+                                  <span
+                                    className="w-2 h-2 rounded-xs shrink-0"
+                                    style={{ backgroundColor: map.accentHex }}
+                                  />
+                                )}
                                 <span className="truncate">{map.shortName}</span>
                               </span>
                               {socketConnected && (
@@ -3159,8 +3278,8 @@ export default function App() {
                               ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-100 hover:bg-emerald-500/35'
                               : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold shadow-[0_6px_20px_rgba(16,185,129,0.28)]'
                             : needsMapVote
-                              ? 'bg-[#090b10]/85 border border-amber-400/55 text-amber-200 hover:bg-amber-500/15'
-                              : 'bg-[#ff3b1f] hover:bg-[#ff5138] text-white shadow-[0_6px_20px_rgba(255,59,31,0.32)]'
+                              ? 'bg-[#08131a]/88 border border-amber-400/55 text-amber-200 hover:bg-amber-500/15'
+                              : 'bg-[#dc2638] hover:bg-[#ef4444] text-white shadow-[0_6px_22px_rgba(220,38,56,0.36)]'
                       }`}
                     >
                       {racingLock ? (
@@ -3268,6 +3387,8 @@ export default function App() {
                 </div>
               )}
 
+              <ChristmasCountdownBanner onOpenModal={handleOpenChristmasWheel} />
+
               <div className="text-xs text-slate-300/80 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
                 WASD or Joystick · Shift Drift · T Chat
               </div>
@@ -3301,13 +3422,13 @@ export default function App() {
               />
 
               {/* Compact Single-Surface Daily Missions Ledger */}
-              <div className="pointer-events-auto w-full rounded-lg bg-[#090b10]/78 border border-white/12 px-4 py-3">
+              <div className="pointer-events-auto w-full rounded-lg bg-[#08131a]/84 border border-amber-400/25 px-4 py-3">
                 <div className="flex items-center justify-between pb-2 border-b border-white/10">
                   <div className="flex items-center gap-1.5">
-                    <Target className="w-3.5 h-3.5 text-[#ff3b1f]" />
-                    <span className="font-display text-xs font-bold tracking-wide text-white">Daily Missions</span>
+                    <Target className="w-3.5 h-3.5 text-amber-300" />
+                    <span className="font-display text-xs font-bold tracking-wide text-white">Holiday Missions</span>
                   </div>
-                  <span className="font-mono text-[10px] text-slate-400 tabular-nums">{todayMissions.dateKey}</span>
+                  <span className="font-mono text-[10px] text-amber-200/75 tabular-nums">{todayMissions.dateKey}</span>
                 </div>
 
                 <div className="divide-y divide-white/8">
@@ -3351,6 +3472,7 @@ export default function App() {
         <GarageOverlay
           profile={profile}
           isAdmin={isAdmin}
+          userEmail={authUser?.email ?? null}
           onOpenAdmin={() => setAdminOpen(true)}
           onSelectPaint={handleSelectPaint}
           onSelectOrUnlockCar={handleSelectOrUnlockCar}
@@ -3364,11 +3486,9 @@ export default function App() {
       {/* IN-RACE HUD */}
       {(screen === 'playing' || screen === 'paused') && (
         <RaceHud
-          hud={{
-            ...hud,
-            isTrackWait: hud.isTrackWait ?? isTrackWait,
-            streakMultiplier: getStreakMultiplier(profile.loginStreak?.currentStreak ?? 1),
-          }}
+          hud={hud}
+          isTrackWait={isTrackWait}
+          streakMultiplier={streakMultiplier}
           minimapPath={minimapPath}
           muted={muted}
           joystickEnabled={joystickEnabled}
@@ -3384,36 +3504,31 @@ export default function App() {
           trollUnlocked={trollUnlocked}
           trackMapOpen={trackMapOpen}
           onToggleMute={handleToggleMute}
-          onToggleJoystick={() => {
-            setJoystickEnabled((v) => {
-              if (v) raceEngineRef.current?.clearInputs();
-              return !v;
-            });
-          }}
+          onToggleJoystick={handleToggleJoystick}
           onToggleChat={handleToggleChat}
-          onCloseChat={() => setChatOpen(false)}
+          onCloseChat={handleCloseChat}
           onSendChat={handleSendChat}
           onToggleTroll={handleToggleTroll}
-          onCloseTroll={() => setTrollOpen(false)}
+          onCloseTroll={handleCloseTroll}
           onToggleTrackMap={handleToggleTrackMap}
-          onCloseTrackMap={() => setTrackMapOpen(false)}
+          onCloseTrackMap={handleCloseTrackMap}
           onUnlockTroll={handleUnlockTroll}
           onLockTroll={handleLockTroll}
           onTriggerTroll={handleTriggerTroll}
           onGrantGodShield={handleGrantGodShield}
-          onToggleMilitaryJet={() => raceEngineRef.current?.toggleMilitaryJet()}
-          onReturnToTrack={() => raceEngineRef.current?.returnToRaceTrack()}
+          onToggleMilitaryJet={handleToggleMilitaryJet}
+          onReturnToTrack={handleReturnToTrack}
           onJoystickChange={handleJoystickChange}
           onTouchAction={handleTouchAction}
           onToggleSpectate={handleAdminToggleSpectate}
-          onSpectateTarget={(id) => raceEngineRef.current?.setSpectateTarget(id)}
-          onCycleSpectateTarget={(dir) => raceEngineRef.current?.cycleSpectateTarget(dir)}
-          onToggleSpectateCam={() => raceEngineRef.current?.toggleSpectateCamMode()}
-          onSkipCountdown={() => raceEngineRef.current?.skipCountdown()}
+          onSpectateTarget={handleSpectateTarget}
+          onCycleSpectateTarget={handleCycleSpectateTarget}
+          onToggleSpectateCam={handleToggleSpectateCam}
+          onSkipCountdown={handleSkipCountdown}
           onAdminEndRace={handleAdminEndRace}
           onAdminResetRoom={handleAdminResetRoom}
-          onAdminBoost={() => raceEngineRef.current?.grantAdminBoost()}
-          onOpenAdminPanel={() => setAdminOpen(true)}
+          onAdminBoost={handleAdminBoost}
+          onOpenAdminPanel={handleOpenAdminPanel}
           arenaState={arenaState}
           arenaCountdownSec={arenaCountdownSec}
           localSocketId={localSocketId}
@@ -3421,28 +3536,10 @@ export default function App() {
           onJoinNextRace={handleJoinNextRace}
           onLeaveNextRace={handleLeaveNextRace}
           onVoteMap={handleSelectMap}
-          onStartMultiplayerRace={() => {
-            if ((arenaStateRef.current?.totalMapVotes ?? 0) === 0) {
-              showAdminNoticeToast('Vote for a map first before launching the race!', 'warning');
-              return;
-            }
-            socketRef.current?.emit('race:start', { mapId: selectedMapIdRef.current });
-          }}
-          onOpenLobbyFromTrack={() => {
-            setChatOpen(false);
-            setUnreadChatCount(0);
-            socketRef.current?.emit('presence:request_directory');
-            setShowLobby(true);
-          }}
+          onStartMultiplayerRace={handleStartMultiplayerRace}
+          onOpenLobbyFromTrack={handleOpenLobbyFromTrack}
           onExitTrackWait={exitTrackWait}
-          onPause={() => {
-            setChatOpen(false);
-            setTrollOpen(false);
-            setTrackMapOpen(false);
-            raceEngineRef.current?.setPaused(true);
-            raceEngineRef.current?.clearInputs();
-            setScreen('paused');
-          }}
+          onPause={handlePauseRace}
         />
       )}
 
@@ -3535,6 +3632,7 @@ export default function App() {
           onAdminResetRoom={handleAdminResetRoom}
           onAdminKickPlayer={handleAdminKickPlayer}
           onAdminAnnounce={handleAdminAnnounce}
+          onOpenChristmasWheel={handleOpenChristmasWheel}
           onClose={() => setShowLobby(false)}
         />
       )}
@@ -3553,6 +3651,7 @@ export default function App() {
       {!accountLocked && showCases && (
         <CaseOpeningModal
           profile={profile}
+          userEmail={authUser?.email ?? null}
           onUpdateProfile={(updater) => {
             const next = typeof updater === 'function' ? updater(profileRef.current) : updater;
             profileRef.current = next;
@@ -3561,6 +3660,32 @@ export default function App() {
             setProfile(next);
           }}
           onClose={() => setShowCases(false)}
+        />
+      )}
+
+      {/* CHRISTMAS HOLIDAY WHEEL MODAL (359 Limited Crimson Noel Sleigh Copies) */}
+      {!accountLocked && showChristmasWheel && (
+        <ChristmasWheelModal
+          profile={profile}
+          authUserUid={authUser?.uid ?? null}
+          userEmail={authUser?.email ?? null}
+          isAdmin={isAdmin}
+          coins={profile.coins}
+          infiniteTokens={infiniteTokens}
+          onUpdateProfile={(updater) => {
+            const next = typeof updater === 'function' ? updater(profileRef.current) : updater;
+            profileRef.current = next;
+            saveProfile(next);
+            syncProfileToCloud(next, true);
+            setProfile(next);
+          }}
+          onOpenSignIn={() => {
+            setShowChristmasWheel(false);
+            setAuthError(null);
+            setAuthNotice(null);
+            setShowAuthModal(true);
+          }}
+          onClose={handleCloseChristmasWheel}
         />
       )}
 
@@ -3581,10 +3706,11 @@ export default function App() {
         </div>
       )}
 
-      {/* ADMIN PANEL MODAL (Strictly restricted to driver name king347) */}
+      {/* ADMIN PANEL MODAL (Strictly restricted to driver name king347 or creator email) */}
       {!accountLocked && isAdmin && adminOpen && (
         <AdminPanelModal
           profile={profile}
+          userEmail={authUser?.email ?? null}
           screen={screen}
           roomState={roomState}
           socketConnected={socketConnected}
@@ -3595,6 +3721,7 @@ export default function App() {
           onToggleInfiniteCoins={handleToggleInfiniteCoins}
           onAddCoins={handleAddAdminCoins}
           onUnlockAll={handleUnlockAll}
+          onEquipAdminSleigh={handleEquipAdminSleigh}
           onStartSoloRace={(spectatorOnly) => startSoloOrLobbyRace(spectatorOnly)}
           onAdminStartRoomRace={handleAdminStartRoomRace}
           onAdminSpectateLive={handleAdminSpectateLive}

@@ -8,6 +8,7 @@ import {
   Eye,
   FastForward,
   Flag,
+  Gift,
   Infinity as InfinityIcon,
   LogOut,
   Megaphone,
@@ -40,6 +41,7 @@ import { hasInfiniteCoins, isKingAdmin } from '../game/storage';
 
 interface AdminPanelModalProps {
   profile: PlayerProfile;
+  userEmail?: string | null;
   screen: 'title' | 'garage' | 'playing' | 'paused' | 'podium';
   roomState: LobbyRoomState | null;
   socketConnected: boolean;
@@ -50,6 +52,7 @@ interface AdminPanelModalProps {
   onToggleInfiniteCoins: () => void;
   onAddCoins: (amount: number) => void;
   onUnlockAll: (alsoInfinite: boolean) => void;
+  onEquipAdminSleigh?: () => void;
   onStartSoloRace: (spectatorOnly: boolean) => void;
   onAdminStartRoomRace: (spectatorOnly: boolean) => void;
   onAdminSpectateLive: () => void;
@@ -94,6 +97,7 @@ const SCREEN_COLOR: Record<OnlineScreenState, string> = {
 
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   profile,
+  userEmail = null,
   screen,
   roomState,
   socketConnected,
@@ -104,6 +108,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   onToggleInfiniteCoins,
   onAddCoins,
   onUnlockAll,
+  onEquipAdminSleigh,
   onStartSoloRace,
   onAdminStartRoomRace,
   onAdminSpectateLive,
@@ -131,7 +136,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [warnTargetId, setWarnTargetId] = useState<string | null>(null);
   const [warnText, setWarnText] = useState('');
 
-  const infinite = hasInfiniteCoins(profile);
+  const infinite = hasInfiniteCoins(profile, userEmail);
   const allCarsUnlocked = CAR_MODELS.every((c) => profile.unlockedCars.includes(c.id));
   const allUpgradesMaxed =
     profile.upgrades.engine >= 5 &&
@@ -155,7 +160,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     });
   }, [onlinePlayers, playerQuery]);
 
-  if (!isKingAdmin(profile.playerName)) return null;
+  if (!isKingAdmin(profile.playerName, userEmail)) return null;
 
   const handleSendAnnounce = (e: React.FormEvent) => {
     e.preventDefault();
@@ -780,7 +785,25 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
             {/* Unlock Controls */}
             <div className="border-t border-white/10 pt-4 space-y-2.5">
-              <div className="text-xs font-semibold text-slate-300">Garage Unlocks</div>
+              <div className="text-xs font-semibold text-slate-300">Garage Unlocks &amp; Christmas Early Access</div>
+
+              {onEquipAdminSleigh && (
+                <button
+                  type="button"
+                  onClick={onEquipAdminSleigh}
+                  className={`w-full rounded-md px-4 py-2.5 text-xs font-bold flex items-center justify-center gap-2 transition-colors border cursor-pointer ${
+                    profile.carModel === 'sleigh'
+                      ? 'bg-emerald-500/18 border-emerald-400/50 text-emerald-200'
+                      : 'bg-amber-500/18 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
+                  }`}
+                >
+                  <Gift className="w-4 h-4 text-amber-300" />
+                  {profile.carModel === 'sleigh'
+                    ? `Sleigh Equipped (#${String(profile.sleighSerial ?? 1).padStart(3, '0')}/359)`
+                    : 'Equip Sleigh #001/359 (Early Admin Access)'}
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={everythingUnlocked}
@@ -794,7 +817,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 {everythingUnlocked ? (
                   <>
                     <CheckCircle2 className="w-4 h-4" />
-                    All 6 Cars &amp; Lv 5 Upgrades Unlocked
+                    All Cars &amp; Lv 5 Upgrades Unlocked
                   </>
                 ) : (
                   <>

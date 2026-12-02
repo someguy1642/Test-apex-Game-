@@ -96,8 +96,9 @@ service cloud.firestore {
 
     function isValidBestLapsByMap(m) {
       return m is map &&
-        m.keys().size() <= 6 &&
-        m.keys().hasOnly(['canyon', 'voxel', 'sakura', 'orbital', 'glacier', 'foundry']) &&
+        m.keys().size() <= 7 &&
+        m.keys().hasOnly(['christmas', 'canyon', 'voxel', 'sakura', 'orbital', 'glacier', 'foundry']) &&
+        (!('christmas' in m) || isValidLapValue(m.christmas)) &&
         (!('canyon' in m) || isValidLapValue(m.canyon)) &&
         (!('voxel' in m) || isValidLapValue(m.voxel)) &&
         (!('sakura' in m) || isValidLapValue(m.sakura)) &&

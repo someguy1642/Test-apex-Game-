@@ -70,15 +70,52 @@
   will-change: transform;
 }
 
+@keyframes snowfallDrift {
+  0% {
+    transform: translate3d(0, -16px, 0);
+  }
+  50% {
+    transform: translate3d(18px, 50vh, 0);
+  }
+  100% {
+    transform: translate3d(-12px, 104vh, 0);
+  }
+}
+
+.xmas-snow-flake {
+  animation-name: snowfallDrift;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+.xmas-candy-bar {
+  background: repeating-linear-gradient(
+    -45deg,
+    #dc2626 0px,
+    #dc2626 10px,
+    #f8fafc 10px,
+    #f8fafc 20px,
+    #059669 20px,
+    #059669 30px,
+    #f8fafc 30px,
+    #f8fafc 40px
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nitro-streak-layer-a,
   .nitro-streak-layer-b,
-  .welcome-road-scroll {
+  .welcome-road-scroll,
+  .xmas-snow-flake {
     animation: none;
   }
   .nitro-streak-layer-a,
   .nitro-streak-layer-b {
     opacity: 0.25;
+  }
+  .xmas-snow-flake {
+    display: none;
   }
 }
 
