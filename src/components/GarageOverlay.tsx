@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ChevronDown, ChevronUp, Coins, Crown, Infinity as InfinityIcon, Play, Check, Lock, Sparkles } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Coins, Crown, Gift, Infinity as InfinityIcon, Play, Check, Lock, Sparkles } from 'lucide-react';
 import type { CarModelId, LiveryPattern, PlayerProfile, RimFinish, TrailEffectId, UpgradeKey } from '../shared/types';
 import {
   CAR_MODELS,
@@ -12,7 +12,7 @@ import {
   computeCarStats,
   getUpgradeCost,
 } from '../game/catalog';
-import { hasInfiniteCoins, loadUnlockedCasePaints } from '../game/storage';
+import { hasInfiniteCoins, loadUnlockedCasePaints, loadUnlockedShopPaints } from '../game/storage';
 import { canAccessSleigh, getChristmasCountdown, isChristmasEarlyAccess, type ChristmasCountdownSnapshot } from '../game/christmasEvent';
 
 interface GarageOverlayProps {
@@ -20,6 +20,7 @@ interface GarageOverlayProps {
   isAdmin: boolean;
   userEmail?: string | null;
   onOpenAdmin: () => void;
+  onOpenAdvent?: () => void;
   onSelectPaint: (hex: string) => void;
   onSelectLivery?: (livery: LiveryPattern) => void;
   onSelectRimFinish?: (rim: RimFinish) => void;
@@ -36,6 +37,7 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
   isAdmin,
   userEmail = null,
   onOpenAdmin,
+  onOpenAdvent,
   onSelectPaint,
   onSelectLivery,
   onSelectRimFinish,
@@ -66,6 +68,11 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
     };
   }, []);
 
+  const unlockedShopPaints = useMemo(
+    () => new Set(loadUnlockedShopPaints(profile.paintColor)),
+    [profile.paintColor, profile.coins],
+  );
+
   const allPaints = useMemo(() => {
     const baseHexes = new Set(PAINT_OPTIONS.map((p) => p.hex.toLowerCase()));
     const extra = loadUnlockedCasePaints()
@@ -75,6 +82,7 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
         name: p.name,
         hex: p.hex,
         accentHex: '#ffffff',
+        cost: 0,
       }));
     return [...PAINT_OPTIONS, ...extra];
   }, [profile.paintColor]);
@@ -143,6 +151,18 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
               </button>
             ))}
           </div>
+
+          {onOpenAdvent && (
+            <button
+              type="button"
+              onClick={onOpenAdvent}
+              className="rounded-md bg-emerald-500/20 border border-emerald-400/50 hover:bg-emerald-500/30 px-3 py-1.5 text-xs font-semibold text-emerald-100 flex items-center gap-1.5 cursor-pointer transition-colors"
+              title="Open 24-Door December Advent Calendar"
+            >
+              <Gift className="w-3.5 h-3.5 text-amber-300" />
+              Advent 24
+            </button>
+          )}
 
           {isAdmin && (
             <button
@@ -313,7 +333,11 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
                 <div className="space-y-4">
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
                     {allPaints.map((p) => {
-                      const selected = profile.paintColor.toLowerCase() === p.hex.toLowerCase();
+                      const hexLower = p.hex.toLowerCase();
+                      const selected = profile.paintColor.toLowerCase() === hexLower;
+                      const paintCost = p.cost ?? 0;
+                      const owned = paintCost <= 0 || unlockedShopPaints.has(hexLower) || infiniteTokens;
+                      const canAffordPaint = infiniteTokens || profile.coins >= paintCost;
                       return (
                         <button
                           key={p.id}
@@ -322,6 +346,8 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
                           className={`rounded-md p-2.5 border text-left flex items-center gap-2.5 cursor-pointer transition-colors ${
                             selected
                               ? 'bg-white/[0.09] border-white/45'
+                              : !owned && !canAffordPaint
+                              ? 'bg-white/[0.02] border-white/5 opacity-60 hover:border-white/15'
                               : 'bg-white/[0.03] border-white/8 hover:border-white/25'
                           }`}
                         >
@@ -329,7 +355,15 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
                             className="w-6 h-6 rounded shrink-0 border border-white/25"
                             style={{ backgroundColor: p.hex }}
                           />
-                          <span className="text-xs font-medium text-slate-100 leading-tight">{p.name}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-medium text-slate-100 leading-tight truncate">{p.name}</div>
+                            {!owned && (
+                              <div className="text-[10px] font-semibold text-amber-300 flex items-center gap-1 mt-0.5">
+                                <Lock className="w-2.5 h-2.5" />
+                                {paintCost} CR
+                              </div>
+                            )}
+                          </div>
                         </button>
                       );
                     })}

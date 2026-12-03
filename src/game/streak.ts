@@ -1,3 +1,4 @@
+import { applyCreditEarnRate } from './catalog';
 import type { LoginStreakState } from '../shared/types';
 import { getTodayDateKey } from './missions';
 
@@ -9,13 +10,13 @@ export interface StreakMultiplierTier {
 }
 
 export const STREAK_MULTIPLIER_TIERS: StreakMultiplierTier[] = [
-  { day: 1, multiplier: 1.0, dailyBonusCoins: 250, title: 'Rookie Check-In' },
-  { day: 2, multiplier: 1.2, dailyBonusCoins: 400, title: 'Warmup Boost' },
-  { day: 3, multiplier: 1.4, dailyBonusCoins: 650, title: 'Grid Momentum' },
-  { day: 4, multiplier: 1.6, dailyBonusCoins: 1000, title: 'Apex Surge' },
-  { day: 5, multiplier: 1.85, dailyBonusCoins: 1500, title: 'Nitro Reserve' },
-  { day: 6, multiplier: 2.15, dailyBonusCoins: 2200, title: 'Pole Elite' },
-  { day: 7, multiplier: 2.75, dailyBonusCoins: 3500, title: 'Overdrive Vault' },
+  { day: 1, multiplier: 1.0, dailyBonusCoins: applyCreditEarnRate(250), title: 'Rookie Check-In' },
+  { day: 2, multiplier: 1.2, dailyBonusCoins: applyCreditEarnRate(400), title: 'Warmup Boost' },
+  { day: 3, multiplier: 1.4, dailyBonusCoins: applyCreditEarnRate(650), title: 'Grid Momentum' },
+  { day: 4, multiplier: 1.6, dailyBonusCoins: applyCreditEarnRate(1000), title: 'Apex Surge' },
+  { day: 5, multiplier: 1.85, dailyBonusCoins: applyCreditEarnRate(1500), title: 'Nitro Reserve' },
+  { day: 6, multiplier: 2.15, dailyBonusCoins: applyCreditEarnRate(2200), title: 'Pole Elite' },
+  { day: 7, multiplier: 2.75, dailyBonusCoins: applyCreditEarnRate(3500), title: 'Overdrive Vault' },
 ];
 
 export function getStreakTier(streakDays: number): StreakMultiplierTier {

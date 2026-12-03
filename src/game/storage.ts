@@ -635,3 +635,37 @@ export function unlockCasePaint(hex: string, name: string): boolean {
   }
   return true;
 }
+
+
+const SHOP_PAINTS_KEY = 'apex_overdrive_unlocked_shop_paints_v1';
+
+export function loadUnlockedShopPaints(currentPaintHex?: string): string[] {
+  const base = new Set<string>(['#ff2e55']);
+  if (currentPaintHex) base.add(currentPaintHex.toLowerCase());
+  try {
+    const raw = window.localStorage.getItem(SHOP_PAINTS_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        for (const h of arr) {
+          if (typeof h === 'string' && /^#[0-9a-f]{6}$/i.test(h)) {
+            base.add(h.toLowerCase());
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return Array.from(base);
+}
+
+export function unlockShopPaint(hex: string): string[] {
+  const list = loadUnlockedShopPaints(hex);
+  try {
+    window.localStorage.setItem(SHOP_PAINTS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage errors
+  }
+  return list;
+}

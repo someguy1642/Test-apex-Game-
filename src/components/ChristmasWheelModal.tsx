@@ -129,10 +129,15 @@ export const ChristmasWheelModal: React.FC<ChristmasWheelModalProps> = ({
       };
 
       if (targetSegment === 0) {
-        if (!uid) {
+        const alreadyOwnedSleigh = latestProfileRef.current.unlockedCars.includes('sleigh');
+        if (alreadyOwnedSleigh) {
+          updateProf((prev) => ({ ...prev, coins: prev.coins + 200 }));
+          setResultNotice('Duplicate Crimson Noel Sleigh! Awarded +200 CR bonus.');
+          soundFX.playCaseWin('epic');
+        } else if (!uid) {
           const serial = grantSleighLocally();
           setResultNotice(
-            `GRAND PRIZE! Won & Equipped Crimson Noel Sleigh #${String(serial ?? 1).padStart(3, '0')} / 359!`,
+            `GRAND PRIZE (0.01%)! Won & Equipped Crimson Noel Sleigh #${String(serial ?? 1).padStart(3, '0')} / 359!`,
           );
           soundFX.playChristmasJackpot();
         } else {
@@ -141,64 +146,82 @@ export const ChristmasWheelModal: React.FC<ChristmasWheelModalProps> = ({
             if (claimRes.ok) {
               grantSleighLocally(claimRes.serialNumber);
               setResultNotice(
-                `GRAND PRIZE! Won & Equipped Crimson Noel Sleigh #${String(claimRes.serialNumber ?? 1).padStart(3, '0')} / 359!`,
+                `GRAND PRIZE (0.01%)! Won & Equipped Crimson Noel Sleigh #${String(claimRes.serialNumber ?? 1).padStart(3, '0')} / 359!`,
               );
               soundFX.playChristmasJackpot();
             } else if (claimRes.reason === 'sold_out') {
               updateProf((prev) => ({
                 ...prev,
-                coins: prev.coins + 1000,
+                coins: prev.coins + 250,
               }));
-              setResultNotice('All 359 Sleigh copies are claimed! Consolation prize: +1,000 CR awarded.');
+              setResultNotice('All 359 Sleigh copies are claimed! Consolation prize: +250 CR awarded.');
               soundFX.playCaseWin('epic');
             } else {
               const fallbackSerial = grantSleighLocally();
               setResultNotice(
-                `GRAND PRIZE! Won & Equipped Crimson Noel Sleigh #${String(fallbackSerial ?? 1).padStart(3, '0')} / 359!`,
+                `GRAND PRIZE (0.01%)! Won & Equipped Crimson Noel Sleigh #${String(fallbackSerial ?? 1).padStart(3, '0')} / 359!`,
               );
               soundFX.playChristmasJackpot();
             }
           } catch {
             const fallbackSerial = grantSleighLocally();
             setResultNotice(
-              `GRAND PRIZE! Won & Equipped Crimson Noel Sleigh #${String(fallbackSerial ?? 1).padStart(3, '0')} / 359!`,
+              `GRAND PRIZE (0.01%)! Won & Equipped Crimson Noel Sleigh #${String(fallbackSerial ?? 1).padStart(3, '0')} / 359!`,
             );
             soundFX.playChristmasJackpot();
           }
         }
       } else if (targetSegment === 1) {
-        updateProf((prev) => ({ ...prev, coins: prev.coins + 750 }));
-        setResultNotice('Won +750 CR Festive Jackpot!');
+        updateProf((prev) => ({ ...prev, coins: prev.coins + 300 }));
+        setResultNotice('Won +300 CR Festive Jackpot!');
         soundFX.playCaseWin('legendary');
       } else if (targetSegment === 2) {
-        updateProf((prev) => ({ ...prev, paintColor: '#ef4444' }));
-        setResultNotice('Won Candy Cane Flare (#ef4444) Paint Coat!');
+        const dupPaint = latestProfileRef.current.paintColor.toLowerCase() === '#ef4444';
+        if (dupPaint) {
+          updateProf((prev) => ({ ...prev, coins: prev.coins + 60 }));
+          setResultNotice('Duplicate Candy Cane Paint! Awarded +60 CR.');
+        } else {
+          updateProf((prev) => ({ ...prev, paintColor: '#ef4444' }));
+          setResultNotice('Won Candy Cane Flare (#ef4444) Paint Coat!');
+        }
         soundFX.playCaseWin('epic');
       } else if (targetSegment === 3) {
-        updateProf((prev) => ({ ...prev, coins: prev.coins + 350 }));
-        setResultNotice('Won +350 CR Holiday Purse!');
+        updateProf((prev) => ({ ...prev, coins: prev.coins + 150 }));
+        setResultNotice('Won +150 CR Holiday Purse!');
         soundFX.playCaseWin('rare');
       } else if (targetSegment === 4) {
-        updateProf((prev) => ({ ...prev, paintColor: '#2dd4bf' }));
-        setResultNotice('Won Frostbite Mint (#2dd4bf) Paint Coat!');
+        const dupMint = latestProfileRef.current.paintColor.toLowerCase() === '#2dd4bf';
+        if (dupMint) {
+          updateProf((prev) => ({ ...prev, coins: prev.coins + 60 }));
+          setResultNotice('Duplicate Frostbite Mint Paint! Awarded +60 CR.');
+        } else {
+          updateProf((prev) => ({ ...prev, paintColor: '#2dd4bf' }));
+          setResultNotice('Won Frostbite Mint (#2dd4bf) Paint Coat!');
+        }
         soundFX.playCaseWin('epic');
       } else if (targetSegment === 5) {
-        updateProf((prev) => ({ ...prev, coins: prev.coins + 200 }));
-        setResultNotice('Won +200 CR Pit Stipend.');
+        updateProf((prev) => ({ ...prev, coins: prev.coins + 90 }));
+        setResultNotice('Won +90 CR Pit Stipend.');
         soundFX.playCaseWin('rare');
       } else if (targetSegment === 6) {
-        updateProf((prev) => ({
-          ...prev,
-          customization: {
-            ...(prev.customization ?? { livery: 'none', rimFinish: 'titanium', underglowColor: '#00f0ff', trailEffect: 'none' }),
-            underglowColor: '#fbbf24',
-          },
-        }));
-        setResultNotice('Won Noel Gold (#fbbf24) Underglow Kit!');
+        const dupGlow = (latestProfileRef.current.customization?.underglowColor ?? '').toLowerCase() === '#fbbf24';
+        if (dupGlow) {
+          updateProf((prev) => ({ ...prev, coins: prev.coins + 50 }));
+          setResultNotice('Duplicate Noel Gold Underglow! Awarded +50 CR.');
+        } else {
+          updateProf((prev) => ({
+            ...prev,
+            customization: {
+              ...(prev.customization ?? { livery: 'none', rimFinish: 'titanium', underglowColor: '#00f0ff', trailEffect: 'none' }),
+              underglowColor: '#fbbf24',
+            },
+          }));
+          setResultNotice('Won Noel Gold (#fbbf24) Underglow Kit!');
+        }
         soundFX.playCaseWin('rare');
       } else {
-        updateProf((prev) => ({ ...prev, coins: prev.coins + 100 }));
-        setResultNotice('Won +100 CR Holiday Cash.');
+        updateProf((prev) => ({ ...prev, coins: prev.coins + 45 }));
+        setResultNotice('Won +45 CR Holiday Cash.');
         soundFX.playCaseWin('common');
       }
 
@@ -239,23 +262,25 @@ export const ChristmasWheelModal: React.FC<ChristmasWheelModalProps> = ({
       }));
     }
 
-    // 8 segments: Sleigh (rare), +750 CR, Candy Cane Paint, +350 CR, Mint Paint, +200 CR, Gold Underglow, +100 CR
+    // 8 segments: Sleigh (0.01% ultra-rare), +300 CR, Candy Cane Paint, +150 CR, Mint Paint, +90 CR, Gold Underglow, +45 CR
     const rand = Math.random();
     let targetSegment = 7;
-    if (supply.remaining > 0 && rand < 0.12) {
+    if (supply.remaining > 0 && rand < 0.0001) {
       targetSegment = 0;
-    } else if (rand < 0.32) {
+    } else if (rand < 0.12) {
       targetSegment = 1;
-    } else if (rand < 0.50) {
+    } else if (rand < 0.28) {
       targetSegment = 2;
-    } else if (rand < 0.68) {
+    } else if (rand < 0.46) {
       targetSegment = 3;
-    } else if (rand < 0.82) {
+    } else if (rand < 0.62) {
       targetSegment = 4;
-    } else if (rand < 0.92) {
+    } else if (rand < 0.78) {
       targetSegment = 5;
-    } else {
+    } else if (rand < 0.90) {
       targetSegment = 6;
+    } else {
+      targetSegment = 7;
     }
 
     spinIdCounterRef.current += 1;

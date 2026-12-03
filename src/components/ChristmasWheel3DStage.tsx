@@ -17,7 +17,7 @@ export interface WheelSegmentMeta {
 export const CHRISTMAS_WHEEL_SEGMENTS: WheelSegmentMeta[] = [
   {
     index: 0,
-    label: 'Crimson Noel Sleigh #/359',
+    label: 'Crimson Noel Sleigh #/359 (0.01%)',
     shortLabel: 'SLEIGH #/359',
     color: '#b91c1c',
     accent: '#fbbf24',
@@ -26,8 +26,8 @@ export const CHRISTMAS_WHEEL_SEGMENTS: WheelSegmentMeta[] = [
   },
   {
     index: 1,
-    label: '+750 CR Festive Jackpot',
-    shortLabel: '+750 CR',
+    label: '+300 CR Festive Jackpot',
+    shortLabel: '+300 CR',
     color: '#d97706',
     accent: '#fde68a',
     textColor: '#ffffff',
@@ -44,8 +44,8 @@ export const CHRISTMAS_WHEEL_SEGMENTS: WheelSegmentMeta[] = [
   },
   {
     index: 3,
-    label: '+350 CR Holiday Purse',
-    shortLabel: '+350 CR',
+    label: '+150 CR Holiday Purse',
+    shortLabel: '+150 CR',
     color: '#0369a1',
     accent: '#7dd3fc',
     textColor: '#ffffff',
@@ -62,8 +62,8 @@ export const CHRISTMAS_WHEEL_SEGMENTS: WheelSegmentMeta[] = [
   },
   {
     index: 5,
-    label: '+200 CR Pit Stipend',
-    shortLabel: '+200 CR',
+    label: '+90 CR Pit Stipend',
+    shortLabel: '+90 CR',
     color: '#1d4ed8',
     accent: '#93c5fd',
     textColor: '#ffffff',
@@ -80,8 +80,8 @@ export const CHRISTMAS_WHEEL_SEGMENTS: WheelSegmentMeta[] = [
   },
   {
     index: 7,
-    label: '+100 CR Holiday Cash',
-    shortLabel: '+100 CR',
+    label: '+45 CR Holiday Cash',
+    shortLabel: '+45 CR',
     color: '#047857',
     accent: '#6ee7b7',
     textColor: '#ffffff',

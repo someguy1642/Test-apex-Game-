@@ -26,7 +26,7 @@ import type {
   TuningConfig,
   UpgradeLevels,
 } from '../shared/types';
-import { computeCarStats, DEFAULT_CUSTOMIZATION, DEFAULT_TUNING, PODIUM_REWARDS, type ComputedCarStats } from './catalog';
+import { applyCreditEarnRate, computeCarStats, DEFAULT_CUSTOMIZATION, DEFAULT_TUNING, PODIUM_REWARDS, type ComputedCarStats } from './catalog';
 import { DEFAULT_TRACK_MAP_ID, getTrackMapConfig } from './maps';
 import { createProceduralTextures, type ProceduralTextureSet } from './materials';
 import { buildCarRig, preloadPublicCarModels, type CarRig } from './carMesh';
@@ -2739,7 +2739,7 @@ export class RaceSimulationEngine {
           this.driftBoosts++;
           soundFX.playNitroBoost();
           if (r.driftChain >= 2) {
-            const bonusCr = r.driftChain * 12;
+            const bonusCr = applyCreditEarnRate(r.driftChain * 12);
             this.raceCoinsEarned += bonusCr;
             this.addPopup(`CHAIN x${r.driftChain} +${bonusCr} CR`, '#d946ef', r.pos);
           }
@@ -3117,7 +3117,7 @@ export class RaceSimulationEngine {
           coin.active = false;
           coin.respawnTimer = 10.0;
           coin.mesh.visible = false;
-          this.raceCoinsEarned += 25;
+          this.raceCoinsEarned += applyCreditEarnRate(25);
           soundFX.playCoinPickup();
           this.effects.spawnBurst(coin.position, 8, 0xffd700, 7, 0.35, 0.7);
           this.addPopup('+25 COINS', '#ffd700', coin.position);
@@ -3240,7 +3240,7 @@ export class RaceSimulationEngine {
         if (other.pos.distanceTo(r.pos) < 17) {
           if (r.isPlayer) {
             this.combatHits++;
-            this.raceCoinsEarned += 35;
+            this.raceCoinsEarned += applyCreditEarnRate(35);
             this.addPopup('EMP HIT +35', '#00f0ff', other.pos);
           }
           if (other.body) {
@@ -3344,7 +3344,7 @@ export class RaceSimulationEngine {
               this.hitstopTimer = 0.045;
               this.cameraShake = Math.max(this.cameraShake, 0.45);
               this.combatHits++;
-              this.raceCoinsEarned += 50;
+              this.raceCoinsEarned += applyCreditEarnRate(50);
               this.addPopup('DIRECT HIT +50', '#ff3b5c', r.pos);
             }
             if (r.body) {
@@ -3392,7 +3392,7 @@ export class RaceSimulationEngine {
             soundFX.playCryoShatter();
             if (m.ownerId === this.playerId) {
               this.combatHits++;
-              this.raceCoinsEarned += 40;
+              this.raceCoinsEarned += applyCreditEarnRate(40);
               this.addPopup('CRYO TRAP +40', '#38bdf8', r.pos);
             }
             if (r.body) {
@@ -3440,7 +3440,7 @@ export class RaceSimulationEngine {
           if (r.pos.distanceTo(s.pos) < 8.5) {
             if (s.ownerId === this.playerId) {
               this.combatHits++;
-              this.raceCoinsEarned += 55;
+              this.raceCoinsEarned += applyCreditEarnRate(55);
               this.addPopup('ION STRIKE +55', '#e879f9', r.pos);
             }
             if (r.body) {
@@ -3887,7 +3887,7 @@ export class RaceSimulationEngine {
 
     const standings: PodiumEntry[] = sorted.map((r, idx) => {
       const place = idx + 1;
-      const baseReward = PODIUM_REWARDS[idx] ?? 50;
+      const baseReward = PODIUM_REWARDS[idx] ?? applyCreditEarnRate(50);
       const totalReward = r.isPlayer ? baseReward + this.raceCoinsEarned : baseReward;
       return {
         id: r.id,

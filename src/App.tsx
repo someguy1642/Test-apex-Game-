@@ -87,7 +87,10 @@ import {
   saveSelectedMapId,
   setActiveStorageScope,
   setInfiniteCoins,
+  loadUnlockedShopPaints,
+  unlockShopPaint,
 } from './game/storage';
+import { PAINT_OPTIONS } from './game/catalog';
 import {
   canAccessSleigh,
   getChristmasCountdown,
@@ -2725,9 +2728,26 @@ export default function App() {
   };
 
   const handleSelectPaint = (hex: string) => {
+    const hexLower = hex.toLowerCase();
+    const spec = PAINT_OPTIONS.find((p) => p.hex.toLowerCase() === hexLower);
+    const paintCost = spec?.cost ?? 0;
+    const current = profileRef.current;
+    const infinite = isAdmin && hasInfiniteCoins(current, authUser?.email ?? null);
+    const unlockedSet = new Set(loadUnlockedShopPaints(current.paintColor));
+    const alreadyOwned = paintCost <= 0 || unlockedSet.has(hexLower) || infinite;
+
+    if (!alreadyOwned && current.coins < paintCost) {
+      showAdminNoticeToast(`Need ${paintCost} CR to unlock ${spec?.name ?? 'this paint'}!`, 'warning');
+      return;
+    }
+
     soundFX.playUpgradeClick();
+    if (!alreadyOwned) {
+      unlockShopPaint(hexLower);
+    }
     setProfile((prev) => {
-      const next = { ...prev, paintColor: hex };
+      const nextCoins = alreadyOwned || infinite ? prev.coins : Math.max(0, prev.coins - paintCost);
+      const next = { ...prev, coins: nextCoins, paintColor: hex };
       saveProfile(next);
       syncProfileToCloud(next);
       return next;
@@ -3865,6 +3885,7 @@ export default function App() {
           isAdmin={isAdmin}
           userEmail={authUser?.email ?? null}
           onOpenAdmin={() => setAdminOpen(true)}
+          onOpenAdvent={() => setShowAdventCalendar(true)}
           onSelectPaint={handleSelectPaint}
           onSelectLivery={handleSelectLivery}
           onSelectRimFinish={handleSelectRimFinish}

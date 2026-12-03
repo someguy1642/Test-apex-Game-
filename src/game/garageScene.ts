@@ -134,10 +134,13 @@ export class GarageTurntableEngine {
     this.plinthGroup.add(floorMesh);
 
     const discGeo = new THREE.CylinderGeometry(3.75, 4.05, 0.14, 48);
-    const discMat = new THREE.MeshStandardMaterial({
-      color: 0x161d2e,
-      roughness: 0.28,
-      metalness: 0.75,
+    const discMat = new THREE.MeshPhysicalMaterial({
+      color: 0x141b2c,
+      roughness: 0.18,
+      metalness: 0.82,
+      clearcoat: 0.7,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.4,
     });
     const discMesh = new THREE.Mesh(discGeo, discMat);
     discMesh.position.y = -0.07;

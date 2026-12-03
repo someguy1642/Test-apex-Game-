@@ -173,6 +173,7 @@ export interface PaintOption {
   name: string;
   hex: string;
   accentHex: string;
+  cost?: number;
 }
 
 export interface Vec3Tuple {

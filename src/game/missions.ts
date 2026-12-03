@@ -1,3 +1,4 @@
+import { applyCreditEarnRate } from './catalog';
 import type { DailyMission, DailyMissionState, MissionMetric, RaceMissionStats } from '../shared/types';
 
 interface MissionTemplate {
@@ -14,56 +15,56 @@ const MISSION_POOL: MissionTemplate[] = [
     title: 'Podium Finish',
     description: 'Finish in the Top 3 in any race',
     target: 1,
-    rewardCoins: 220,
+    rewardCoins: applyCreditEarnRate(220),
   },
   {
     metric: 'win1',
     title: 'Circuit Champion',
     description: 'Win 1st Place in a race',
     target: 1,
-    rewardCoins: 380,
+    rewardCoins: applyCreditEarnRate(380),
   },
   {
     metric: 'coins',
     title: 'Risky Line Hunter',
     description: 'Collect 100 coins during races',
     target: 100,
-    rewardCoins: 240,
+    rewardCoins: applyCreditEarnRate(240),
   },
   {
     metric: 'powerups',
     title: 'Arsenal Operator',
     description: 'Use 5 power-ups in races',
     target: 5,
-    rewardCoins: 250,
+    rewardCoins: applyCreditEarnRate(250),
   },
   {
     metric: 'hits',
     title: 'Combat Enforcer',
     description: 'Land 3 Missile or EMP hits',
     target: 3,
-    rewardCoins: 300,
+    rewardCoins: applyCreditEarnRate(300),
   },
   {
     metric: 'drifts',
     title: 'Drift Specialist',
     description: 'Trigger 4 Drift Boosts',
     target: 4,
-    rewardCoins: 230,
+    rewardCoins: applyCreditEarnRate(230),
   },
   {
     metric: 'boostpads',
     title: 'Velocity Surge',
     description: 'Hit 6 Speed Boost Strips',
     target: 6,
-    rewardCoins: 210,
+    rewardCoins: applyCreditEarnRate(210),
   },
   {
     metric: 'laps',
     title: 'Endurance Runner',
     description: 'Complete 6 total laps',
     target: 6,
-    rewardCoins: 260,
+    rewardCoins: applyCreditEarnRate(260),
   },
 ];
 
