@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type {
   CarModelId,
   LiveryPattern,
@@ -47,7 +47,35 @@ export interface CarRig {
 THREE.Cache.enabled = true;
 const COLORMAP_URL = './assets/models/cars/Textures/colormap.png';
 const SHIELD_TEXTURE_URL = './assets/shield-emblem.png';
-const CAR_ASSET_SPECS = {
+interface CarAssetSpec {
+  url: string;
+  scale: number;
+  paintCell: [number, number];
+  width: number;
+  length: number;
+  wheelRadius: number;
+  wheelPositions: {
+    fl: [number, number, number];
+    fr: [number, number, number];
+    rl: [number, number, number];
+    rr: [number, number, number];
+  };
+  exhaustPositions: Array<[number, number, number]>;
+  brakeLightPositions: Array<[number, number, number, number]>;
+  headlightPositions: Array<[number, number, number, number]>;
+  frontSplitter: { z: number; y: number; width: number };
+  rearDiffuser: { z: number; y: number; width: number };
+  skirtRange: { x: number; y: number; zStart: number; zEnd: number };
+  roofAddon: string;
+  roofY: number;
+  flameColor: number;
+  accentHex: number;
+  preserveGltfMaterials?: boolean;
+  noWheels?: boolean;
+  targetLength?: number;
+}
+
+const CAR_ASSET_SPECS: Record<CarModelId, CarAssetSpec> = {
     viper: {
         url: './assets/models/cars/sedan-sports.glb',
         scale: 1.78,
@@ -349,19 +377,19 @@ const CAR_ASSET_SPECS = {
     },
 };
 const gltfLoader = new GLTFLoader();
-const gltfPromises = new Map();
-const resolvedGltfs = new Map();
-let colormapImagePromise = null;
-let loadedColormapImage = null;
-let sharedBaseColormapTexture = null;
-let sharedCarbonTexture = null;
+const gltfPromises = new Map<string, Promise<GLTF>>();
+const resolvedGltfs = new Map<string, GLTF>();
+let colormapImagePromise: Promise<HTMLImageElement> | null = null;
+let loadedColormapImage: HTMLImageElement | null = null;
+let sharedBaseColormapTexture: THREE.CanvasTexture | null = null;
+let sharedCarbonTexture: THREE.CanvasTexture | null = null;
 function getSharedCarbonTexture() {
     if (sharedCarbonTexture)
         return sharedCarbonTexture;
     const canvas = document.createElement('canvas');
     canvas.width = 64;
     canvas.height = 64;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d')!;
     ctx.fillStyle = '#11151e';
     ctx.fillRect(0, 0, 64, 64);
     for (let y = 0; y < 64; y += 8) {
@@ -404,7 +432,7 @@ function getSharedBaseColormapTexture() {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
     canvas.height = 512;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d')!;
     ctx.fillStyle = '#38383d';
     ctx.fillRect(0, 0, 512, 512);
     const tex = new THREE.CanvasTexture(canvas);
@@ -425,7 +453,7 @@ function getSharedBaseColormapTexture() {
     });
     return tex;
 }
-function loadPublicGltf(url) {
+function loadPublicGltf(url: string): Promise<GLTF> {
     const existing = resolvedGltfs.get(url);
     if (existing)
         return Promise.resolve(existing);
@@ -441,7 +469,7 @@ function loadPublicGltf(url) {
     }
     return promise;
 }
-let sharedShieldTexture = null;
+let sharedShieldTexture: THREE.Texture | null = null;
 function getSharedShieldTexture() {
     if (sharedShieldTexture)
         return sharedShieldTexture;
@@ -483,18 +511,18 @@ export function buildCarRig(options: {
     const root = new THREE.Group();
     const bodyGroup = new THREE.Group();
     root.add(bodyGroup);
-    const geometries = [];
-    const materials = [];
-    const textures = [];
-    const trackGeo = (g) => {
+    const geometries: THREE.BufferGeometry[] = [];
+    const materials: THREE.Material[] = [];
+    const textures: THREE.Texture[] = [];
+    const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
         geometries.push(g);
         return g;
     };
-    const trackMat = (m) => {
+    const trackMat = <T extends THREE.Material>(m: T): T => {
         materials.push(m);
         return m;
     };
-    const trackTex = (t) => {
+    const trackTex = <T extends THREE.Texture>(t: T): T => {
         textures.push(t);
         return t;
     };
@@ -502,7 +530,7 @@ export function buildCarRig(options: {
     const paintCanvas = document.createElement('canvas');
     paintCanvas.width = 512;
     paintCanvas.height = 512;
-    const paintCtx = paintCanvas.getContext('2d');
+    const paintCtx = paintCanvas.getContext('2d')!;
     paintCtx.fillStyle = '#38383d';
     paintCtx.fillRect(0, 0, 512, 512);
     const paintTex = trackTex(new THREE.CanvasTexture(paintCanvas));
@@ -513,7 +541,7 @@ export function buildCarRig(options: {
     paintTex.magFilter = THREE.LinearFilter;
     let currentPaintHex = paintColor;
     let disposed = false;
-    const proBlueprint = !spec.noWheels ? (PRO_CAR_BLUEPRINTS[carModel] ?? PRO_CAR_BLUEPRINTS.viper) : null;
+    const proBlueprint: any = !spec.noWheels ? ((PRO_CAR_BLUEPRINTS as Record<string, any>)[carModel] ?? PRO_CAR_BLUEPRINTS.viper) : null;
     const paintMaterial = trackMat(new THREE.MeshPhysicalMaterial({
         color: proBlueprint ? new THREE.Color(paintColor) : 0xffffff,
         map: proBlueprint ? null : paintTex,
@@ -540,11 +568,11 @@ export function buildCarRig(options: {
         metalness: 0.06,
     }));
     const rimFinish = customization?.rimFinish ?? 'titanium';
-    const rimColorHex = rimFinish === 'gold' ? 0xd4af37 : rimFinish === 'obsidian' ? 0x1e2430 : rimFinish === 'chrome' ? 0xe2e8f0 : 0x94a3b8;
+    const rimColorHex = rimFinish === 'bronze' ? 0xb47b38 : rimFinish === 'carbon' ? 0x1e2430 : rimFinish === 'neon' ? 0x00f0ff : 0xcbd5e1;
     const proRimMat = trackMat(new THREE.MeshStandardMaterial({
         color: rimColorHex,
         metalness: 0.92,
-        roughness: rimFinish === 'chrome' ? 0.12 : 0.22,
+        roughness: rimFinish === 'titanium' ? 0.16 : 0.22,
         envMapIntensity: 1.6,
     }));
     const proRimAccentMat = trackMat(new THREE.MeshStandardMaterial({
@@ -628,7 +656,7 @@ export function buildCarRig(options: {
         metalness: 0.15,
         roughness: 0.8,
     }));
-    const redrawPaintAtlas = (hex) => {
+    const redrawPaintAtlas = (hex: string) => {
         currentPaintHex = hex;
         fallbackPaintMat.color.set(hex);
         if (proBlueprint) {
@@ -665,19 +693,19 @@ export function buildCarRig(options: {
             .catch(() => { });
     }
     // Wheel pivots and spin groups
-    const wheelKeys = [
+    const wheelKeys: Array<{ key: 'fl' | 'fr' | 'rl' | 'rr'; gltfName: string; isFront: boolean }> = [
         { key: 'fl', gltfName: 'wheel-front-left', isFront: true },
         { key: 'fr', gltfName: 'wheel-front-right', isFront: true },
         { key: 'rl', gltfName: 'wheel-back-left', isFront: false },
         { key: 'rr', gltfName: 'wheel-back-right', isFront: false },
     ];
-    const wheels = [];
-    const frontPivots = [];
-    const wheelPivotsByName = new Map();
-    const preservedGltfMaterials = [];
+    const wheels: THREE.Group[] = [];
+    const frontPivots: THREE.Group[] = [];
+    const wheelPivotsByName = new Map<string, { pivot: THREE.Group; spin: THREE.Group }>();
+    const preservedGltfMaterials: THREE.Material[] = [];
     // Fallback placeholder silhouette while GLB loads asynchronously on cold start
     const fallbackChassisGroup = new THREE.Group();
-    const fallbackWheelMeshes = [];
+    const fallbackWheelMeshes: THREE.Object3D[] = [];
     if (spec.noWheels) {
         // Festive wooden sleigh silhouette placeholder while sleigh.glb loads
         const fbSleighHull = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(spec.width * 0.68, 0.72, spec.length * 0.76)), fallbackPaintMat);
@@ -854,7 +882,7 @@ export function buildCarRig(options: {
     const flameCoreGeo = trackGeo(new THREE.ConeGeometry(0.068, 0.88, 10));
     flameCoreGeo.rotateX(Math.PI / 2);
     flameCoreGeo.translate(0, 0, 0.45);
-    const nitroFlames = [];
+    const nitroFlames: THREE.Mesh[] = [];
     for (const [ex, ey, ez] of spec.exhaustPositions) {
         if (!spec.noWheels) {
             const barrel = new THREE.Mesh(barrelGeo, burntExhaustMat);
@@ -880,7 +908,7 @@ export function buildCarRig(options: {
         transparent: true,
         opacity: 0.94,
     }));
-    const brakeLights = [];
+    const brakeLights: THREE.Mesh[] = [];
     for (const [bx, by, bz, bw] of spec.brakeLightPositions) {
         if (!spec.noWheels) {
             const housing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bw + 0.06, 0.11, 0.04)), darkBoreMat);
@@ -905,8 +933,8 @@ export function buildCarRig(options: {
     // 7. Model-Specific & Upgrade-Responsive Roof / Aero Assemblies
     let policeRedMat = null;
     let policeBlueMat = null;
-    let sleighRocketGlowMat = null;
-    let sleighRocketCoreMat = null;
+    let sleighRocketGlowMat: THREE.MeshStandardMaterial | null = null;
+    let sleighRocketCoreMat: THREE.MeshStandardMaterial | null = null;
     const wingScale = 1 + (upgrades?.handling ?? 1) * 0.035;
     if (spec.roofAddon === 'sharkfin') {
         const sharkShape = new THREE.Shape();
@@ -1134,7 +1162,7 @@ export function buildCarRig(options: {
         side: THREE.DoubleSide,
         toneMapped: false,
     }));
-    const orbitShieldNodes = [];
+    const orbitShieldNodes: THREE.Group[] = [];
     for (let i = 0; i < 3; i++) {
         const angle = (i * Math.PI * 2) / 3;
         const orbitPivot = new THREE.Group();
@@ -1171,7 +1199,7 @@ export function buildCarRig(options: {
     lugRingGeo.rotateY(Math.PI / 2);
     const caliperGeo = trackGeo(new THREE.BoxGeometry(0.08, spec.wheelRadius * 0.36, spec.wheelRadius * 0.24));
     let gltfAttached = false;
-    const attachPublicGltf = (gltf) => {
+    const attachPublicGltf = (gltf: GLTF) => {
         if (disposed || gltfAttached)
             return;
         gltfAttached = true;
@@ -1194,12 +1222,12 @@ export function buildCarRig(options: {
             const fitScale = (spec.targetLength ?? 4.45) / Math.max(0.01, rawSize.z);
             chassisWrapper.scale.setScalar(fitScale);
             clonedRoot.position.set(-rawCenter.x, -rawBox.min.y + 0.04 / fitScale, -rawCenter.z);
-            clonedRoot.traverse((obj) => {
-                if (obj.isMesh) {
-                    const mesh = obj;
+            clonedRoot.traverse((obj: THREE.Object3D) => {
+                if ((obj as THREE.Mesh).isMesh) {
+                    const mesh = obj as THREE.Mesh;
                     const origMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-                    const clonedMats = origMats.map((m) => {
-                        const c = m.clone();
+                    const clonedMats = origMats.map((m: THREE.Material) => {
+                        const c = m.clone() as THREE.MeshStandardMaterial;
                         c.envMapIntensity = 1.25;
                         trackMat(c);
                         preservedGltfMaterials.push(c);
@@ -1217,8 +1245,8 @@ export function buildCarRig(options: {
         }
         chassisWrapper.scale.setScalar(spec.scale);
         // Extract wheel nodes into independent steering pivots & spin axles
-        const wheelNodes = [];
-        clonedRoot.traverse((child) => {
+        const wheelNodes: THREE.Object3D[] = [];
+        clonedRoot.traverse((child: THREE.Object3D) => {
             if (child.name.startsWith('wheel-')) {
                 wheelNodes.push(child);
             }
@@ -1234,9 +1262,9 @@ export function buildCarRig(options: {
             wNode.position.set(0, 0, 0);
             wNode.rotation.y += Math.PI;
             wNode.scale.multiplyScalar(spec.scale);
-            wNode.traverse((obj) => {
-                if (obj.isMesh) {
-                    const mesh = obj;
+            wNode.traverse((obj: THREE.Object3D) => {
+                if ((obj as THREE.Mesh).isMesh) {
+                    const mesh = obj as THREE.Mesh;
                     mesh.material = trimAndWheelMaterial;
                     mesh.castShadow = !isSoftwareGl;
                     mesh.receiveShadow = true;
@@ -1263,9 +1291,9 @@ export function buildCarRig(options: {
             slot.pivot.add(caliper);
         }
         // Assign dynamic paint material to body/spoiler, keep bull-bar grill neutral
-        clonedRoot.traverse((obj) => {
-            if (obj.isMesh) {
-                const mesh = obj;
+        clonedRoot.traverse((obj: THREE.Object3D) => {
+            if ((obj as THREE.Mesh).isMesh) {
+                const mesh = obj as THREE.Mesh;
                 const isGrill = mesh.name === 'grill' || mesh.parent?.name === 'grill';
                 mesh.material = isGrill ? trimAndWheelMaterial : paintMaterial;
                 mesh.castShadow = !isSoftwareGl;
