@@ -10,6 +10,29 @@ interface ParticleItem {
   color: THREE.Color;
 }
 
+interface SnowTrailItem {
+  active: boolean;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  scale: number;
+  rotSpeed: number;
+  color: THREE.Color;
+}
+
+interface TrailTreeItem {
+  active: boolean;
+  pos: THREE.Vector3;
+  yaw: number;
+  life: number;
+  maxLife: number;
+  baseScale: number;
+  withGift: boolean;
+  giftOffsetX: number;
+  giftColor: THREE.Color;
+}
+
 interface SkidItem {
   mesh: THREE.Mesh;
   life: number;
@@ -53,12 +76,35 @@ export interface IonStrikeActor {
 }
 
 const _dummy = new THREE.Object3D();
+const _vTemp = new THREE.Vector3();
+const _vRight = new THREE.Vector3();
+const _snowPalette = [0xffffff, 0xe0f2fe, 0xbae6fd, 0xf1f5f9];
+const _giftPalette = [0xdc2626, 0x16a34a, 0x2563eb, 0xd97706];
+const _ornamentColors = [new THREE.Color(0xef4444), new THREE.Color(0xfacc15), new THREE.Color(0x38bdf8)];
 
 export class RaceEffectsManager {
   private scene: THREE.Scene;
   private particles: ParticleItem[] = [];
   private particleMesh: THREE.InstancedMesh;
   private maxParticles = 240;
+
+  // Door #24 Custom Christmas Snow & Mini Christmas Tree Trail pools
+  private snowItems: SnowTrailItem[] = [];
+  private snowMesh: THREE.InstancedMesh;
+  private maxSnow = 260;
+  private snowCursor = 0;
+
+  private treeItems: TrailTreeItem[] = [];
+  private maxTrees = 42;
+  private treeCursor = 0;
+  private treeTrunkMesh: THREE.InstancedMesh;
+  private treeTier1Mesh: THREE.InstancedMesh;
+  private treeTier2Mesh: THREE.InstancedMesh;
+  private treeSnowCapMesh: THREE.InstancedMesh;
+  private treeStarMesh: THREE.InstancedMesh;
+  private treeOrnamentsMesh: THREE.InstancedMesh;
+  private giftBoxMesh: THREE.InstancedMesh;
+  private giftRibbonMesh: THREE.InstancedMesh;
 
   private skidPool: SkidItem[] = [];
   private skidGeo: THREE.PlaneGeometry;
@@ -120,6 +166,132 @@ export class RaceEffectsManager {
     if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
     this.scene.add(this.particleMesh);
 
+    // 1b. Door #24 Custom Snow Drift Plume + Pop-Up Mini Christmas Trees InstancedMeshes
+    const snowGeo = new THREE.IcosahedronGeometry(0.24, 1);
+    const snowMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.22,
+      roughness: 0.45,
+      metalness: 0.05,
+    });
+    this.snowMesh = new THREE.InstancedMesh(snowGeo, snowMat, this.maxSnow);
+    this.snowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.snowMesh.frustumCulled = false;
+
+    for (let i = 0; i < this.maxSnow; i++) {
+      this.snowItems.push({
+        active: false,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        life: 0,
+        maxLife: 1,
+        scale: 0,
+        rotSpeed: 1,
+        color: new THREE.Color(0xffffff),
+      });
+      _dummy.scale.set(0, 0, 0);
+      _dummy.updateMatrix();
+      this.snowMesh.setMatrixAt(i, _dummy.matrix);
+      this.snowMesh.setColorAt(i, new THREE.Color(0xffffff));
+    }
+    this.snowMesh.instanceMatrix.needsUpdate = true;
+    if (this.snowMesh.instanceColor) this.snowMesh.instanceColor.needsUpdate = true;
+    this.scene.add(this.snowMesh);
+
+    const trunkGeo = new THREE.CylinderGeometry(0.08, 0.11, 0.34, 8);
+    trunkGeo.translate(0, 0.17, 0);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.85 });
+
+    const tier1Geo = new THREE.ConeGeometry(0.48, 0.72, 10);
+    tier1Geo.translate(0, 0.64, 0);
+    const pineMat1 = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.68 });
+
+    const tier2Geo = new THREE.ConeGeometry(0.36, 0.62, 10);
+    tier2Geo.translate(0, 1.04, 0);
+    const pineMat2 = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.64 });
+
+    const snowCapGeo = new THREE.ConeGeometry(0.24, 0.34, 10);
+    snowCapGeo.translate(0, 1.24, 0);
+    const snowCapMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      emissive: 0xbae6fd,
+      emissiveIntensity: 0.2,
+      roughness: 0.35,
+    });
+
+    const starGeo = new THREE.OctahedronGeometry(0.13, 0);
+    starGeo.translate(0, 1.48, 0);
+    const starMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+
+    const ornamentGeo = new THREE.SphereGeometry(0.065, 8, 8);
+    const ornamentMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    const giftGeo = new THREE.BoxGeometry(0.36, 0.3, 0.36);
+    giftGeo.translate(0, 0.15, 0);
+    const giftMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.15 });
+
+    const ribbonGeo = new THREE.BoxGeometry(0.39, 0.32, 0.08);
+    ribbonGeo.translate(0, 0.15, 0);
+    const ribbonMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+
+    this.treeTrunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, this.maxTrees);
+    this.treeTier1Mesh = new THREE.InstancedMesh(tier1Geo, pineMat1, this.maxTrees);
+    this.treeTier2Mesh = new THREE.InstancedMesh(tier2Geo, pineMat2, this.maxTrees);
+    this.treeSnowCapMesh = new THREE.InstancedMesh(snowCapGeo, snowCapMat, this.maxTrees);
+    this.treeStarMesh = new THREE.InstancedMesh(starGeo, starMat, this.maxTrees);
+    this.treeOrnamentsMesh = new THREE.InstancedMesh(ornamentGeo, ornamentMat, this.maxTrees * 3);
+    this.giftBoxMesh = new THREE.InstancedMesh(giftGeo, giftMat, this.maxTrees);
+    this.giftRibbonMesh = new THREE.InstancedMesh(ribbonGeo, ribbonMat, this.maxTrees);
+
+    const treeMeshes = [
+      this.treeTrunkMesh,
+      this.treeTier1Mesh,
+      this.treeTier2Mesh,
+      this.treeSnowCapMesh,
+      this.treeStarMesh,
+      this.treeOrnamentsMesh,
+      this.giftBoxMesh,
+      this.giftRibbonMesh,
+    ];
+    for (const tm of treeMeshes) {
+      tm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      tm.frustumCulled = false;
+      this.scene.add(tm);
+    }
+
+    _dummy.scale.set(0, 0, 0);
+    _dummy.updateMatrix();
+    for (let i = 0; i < this.maxTrees; i++) {
+      this.treeItems.push({
+        active: false,
+        pos: new THREE.Vector3(),
+        yaw: 0,
+        life: 0,
+        maxLife: 2.2,
+        baseScale: 1,
+        withGift: false,
+        giftOffsetX: 0.42,
+        giftColor: new THREE.Color(0xdc2626),
+      });
+      this.treeTrunkMesh.setMatrixAt(i, _dummy.matrix);
+      this.treeTier1Mesh.setMatrixAt(i, _dummy.matrix);
+      this.treeTier2Mesh.setMatrixAt(i, _dummy.matrix);
+      this.treeSnowCapMesh.setMatrixAt(i, _dummy.matrix);
+      this.treeStarMesh.setMatrixAt(i, _dummy.matrix);
+      this.giftBoxMesh.setMatrixAt(i, _dummy.matrix);
+      this.giftBoxMesh.setColorAt(i, new THREE.Color(0xdc2626));
+      this.giftRibbonMesh.setMatrixAt(i, _dummy.matrix);
+      for (let j = 0; j < 3; j++) {
+        this.treeOrnamentsMesh.setMatrixAt(i * 3 + j, _dummy.matrix);
+        this.treeOrnamentsMesh.setColorAt(i * 3 + j, _ornamentColors[j]);
+      }
+    }
+    for (const tm of treeMeshes) {
+      tm.instanceMatrix.needsUpdate = true;
+      if (tm.instanceColor) tm.instanceColor.needsUpdate = true;
+    }
+
     // 2. Pooled Tire Skid Marks
     this.skidGeo = new THREE.PlaneGeometry(0.42, 1.35);
     this.skidMat = new THREE.MeshBasicMaterial({
@@ -143,7 +315,6 @@ export class RaceEffectsManager {
     this.empGeo.rotateX(-Math.PI / 2);
 
     // 4. Shared AGM Tactical Missile geometries/materials (nose-first along +Z)
-    // LatheGeometry revolves around +Y, so rotateX(Math.PI / 2) maps +Y -> +Z
     const fuselagePts = [
       new THREE.Vector2(0.145, -0.68),
       new THREE.Vector2(0.195, -0.52),
@@ -176,7 +347,6 @@ export class RaceEffectsManager {
     this.missileGeoNozzle = new THREE.LatheGeometry(nozzlePts, 14);
     this.missileGeoNozzle.rotateX(Math.PI / 2);
 
-    // Swept tail stabilizer fin in XY plane -> rotated onto +Z axis
     const finShape = new THREE.Shape();
     finShape.moveTo(-0.66, 0.17);
     finShape.lineTo(-0.26, 0.19);
@@ -193,7 +363,6 @@ export class RaceEffectsManager {
     this.missileGeoTailFin.translate(0, 0, -0.016);
     this.missileGeoTailFin.rotateY(-Math.PI / 2);
 
-    // Forward guidance canard
     const canardShape = new THREE.Shape();
     canardShape.moveTo(0.28, 0.19);
     canardShape.lineTo(0.47, 0.19);
@@ -279,6 +448,69 @@ export class RaceEffectsManager {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
+  }
+
+  public spawnChristmasTrail(
+    origin: THREE.Vector3,
+    forward: THREE.Vector3,
+    right: THREE.Vector3,
+    nitroActive: boolean,
+    spawnTree: boolean,
+  ): void {
+    // 1. Emit swirling powdery winter snow clouds from rear wheel wakes
+    const puffCount = nitroActive ? 4 : 2;
+    for (let k = 0; k < puffCount; k++) {
+      const s = this.snowItems[this.snowCursor];
+      this.snowCursor = (this.snowCursor + 1) % this.maxSnow;
+      const side = k % 2 === 0 ? -1 : 1;
+      s.active = true;
+      s.pos
+        .copy(origin)
+        .addScaledVector(forward, -2.05 - Math.random() * 0.4)
+        .addScaledVector(right, side * (0.65 + Math.random() * 0.38));
+      s.pos.y += 0.24 + Math.random() * 0.18;
+      s.vel
+        .copy(forward)
+        .multiplyScalar(-2.4 - Math.random() * 2.2)
+        .addScaledVector(right, side * (0.9 + Math.random() * 1.4));
+      s.vel.y = 1.6 + Math.random() * 2.4;
+      s.maxLife = nitroActive ? 0.95 : 0.78;
+      s.life = s.maxLife * (0.8 + Math.random() * 0.35);
+      s.scale = (nitroActive ? 1.45 : 1.1) * (0.75 + Math.random() * 0.55);
+      s.rotSpeed = (Math.random() - 0.5) * 8;
+      s.color.setHex(_snowPalette[Math.floor(Math.random() * _snowPalette.length)]);
+    }
+
+    // Subtle holiday gold & crimson glints inside the snow plume
+    if (Math.random() < (nitroActive ? 0.72 : 0.42)) {
+      _vTemp
+        .copy(origin)
+        .addScaledVector(forward, -2.2)
+        .addScaledVector(right, (Math.random() - 0.5) * 1.6);
+      _vTemp.y += 0.45;
+      const glintHex = Math.random() < 0.55 ? 0xfbbf24 : Math.random() < 0.5 ? 0xff3b5c : 0x38bdf8;
+      this.spawnBurst(_vTemp, 1, glintHex, 2.2, 0.38, 0.68);
+    }
+
+    // 2. Pop up miniature decorated 3D Christmas Trees & festive gift boxes along the snow path
+    if (spawnTree) {
+      const idx = this.treeCursor;
+      this.treeCursor = (this.treeCursor + 1) % this.maxTrees;
+      const tree = this.treeItems[idx];
+      const laneSide = idx % 2 === 0 ? -1 : 1;
+      tree.active = true;
+      tree.pos
+        .copy(origin)
+        .addScaledVector(forward, -2.45)
+        .addScaledVector(right, laneSide * (0.85 + Math.random() * 0.45));
+      tree.yaw = Math.random() * Math.PI * 2;
+      tree.maxLife = 2.25;
+      tree.life = tree.maxLife;
+      tree.baseScale = 0.85 + Math.random() * 0.35;
+      tree.withGift = idx % 3 === 0;
+      tree.giftOffsetX = -laneSide * 0.46;
+      tree.giftColor.setHex(_giftPalette[idx % _giftPalette.length]);
+    }
   }
 
   public spawnBurst(
@@ -418,6 +650,131 @@ export class RaceEffectsManager {
       if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
     }
 
+    // Update Door #24 Snow Plume instances
+    let snowChanged = false;
+    for (let i = 0; i < this.maxSnow; i++) {
+      const s = this.snowItems[i];
+      if (!s.active) continue;
+      snowChanged = true;
+      s.life -= dt;
+      if (s.life <= 0) {
+        s.active = false;
+        _dummy.scale.set(0, 0, 0);
+        _dummy.updateMatrix();
+        this.snowMesh.setMatrixAt(i, _dummy.matrix);
+        continue;
+      }
+      s.vel.y -= 4.2 * dt;
+      s.vel.multiplyScalar(1 - 0.8 * dt);
+      s.pos.addScaledVector(s.vel, dt);
+      const age = 1 - s.life / s.maxLife;
+      const billowScale = s.scale * (age < 0.25 ? 0.65 + age * 2.0 : Math.max(0.01, (1 - age) / 0.75 * 1.15));
+      _dummy.position.copy(s.pos);
+      _dummy.rotation.set(s.life * s.rotSpeed, s.life * s.rotSpeed * 0.7, 0);
+      _dummy.scale.set(billowScale, billowScale * 0.85, billowScale);
+      _dummy.updateMatrix();
+      this.snowMesh.setMatrixAt(i, _dummy.matrix);
+      this.snowMesh.setColorAt(i, s.color);
+    }
+    if (snowChanged) {
+      this.snowMesh.instanceMatrix.needsUpdate = true;
+      if (this.snowMesh.instanceColor) this.snowMesh.instanceColor.needsUpdate = true;
+    }
+
+    // Update Door #24 Pop-Up Mini Decorated Christmas Trees & Gift Boxes
+    let treesChanged = false;
+    for (let i = 0; i < this.maxTrees; i++) {
+      const t = this.treeItems[i];
+      if (!t.active) continue;
+      treesChanged = true;
+      t.life -= dt;
+      if (t.life <= 0) {
+        t.active = false;
+        _dummy.scale.set(0, 0, 0);
+        _dummy.updateMatrix();
+        this.treeTrunkMesh.setMatrixAt(i, _dummy.matrix);
+        this.treeTier1Mesh.setMatrixAt(i, _dummy.matrix);
+        this.treeTier2Mesh.setMatrixAt(i, _dummy.matrix);
+        this.treeSnowCapMesh.setMatrixAt(i, _dummy.matrix);
+        this.treeStarMesh.setMatrixAt(i, _dummy.matrix);
+        this.giftBoxMesh.setMatrixAt(i, _dummy.matrix);
+        this.giftRibbonMesh.setMatrixAt(i, _dummy.matrix);
+        for (let j = 0; j < 3; j++) {
+          this.treeOrnamentsMesh.setMatrixAt(i * 3 + j, _dummy.matrix);
+        }
+        continue;
+      }
+
+      const elapsed = t.maxLife - t.life;
+      let spring = 1;
+      if (elapsed < 0.22) {
+        const p = elapsed / 0.22;
+        spring = p < 0.7 ? (p / 0.7) * 1.16 : 1.16 - ((p - 0.7) / 0.3) * 0.16;
+      } else if (t.life < 0.38) {
+        spring = Math.max(0.001, t.life / 0.38);
+      }
+      const sc = t.baseScale * spring;
+      const sway = Math.sin(elapsed * 5.5 + i) * 0.04;
+
+      _dummy.position.copy(t.pos);
+      _dummy.rotation.set(sway, t.yaw, sway * 0.5);
+      _dummy.scale.setScalar(sc);
+      _dummy.updateMatrix();
+
+      this.treeTrunkMesh.setMatrixAt(i, _dummy.matrix);
+      this.treeTier1Mesh.setMatrixAt(i, _dummy.matrix);
+      this.treeTier2Mesh.setMatrixAt(i, _dummy.matrix);
+      this.treeSnowCapMesh.setMatrixAt(i, _dummy.matrix);
+
+      // Slowly spin the golden star topper
+      _dummy.rotation.set(0, t.yaw + elapsed * 3.5, 0);
+      _dummy.updateMatrix();
+      this.treeStarMesh.setMatrixAt(i, _dummy.matrix);
+
+      // 3 ornament baubles arranged around tree tiers
+      for (let j = 0; j < 3; j++) {
+        const oa = t.yaw + (j * Math.PI * 2) / 3;
+        const radius = j === 2 ? 0.22 * sc : 0.31 * sc;
+        const height = j === 2 ? 0.92 * sc : 0.58 * sc;
+        _dummy.position.set(
+          t.pos.x + Math.cos(oa) * radius,
+          t.pos.y + height,
+          t.pos.z + Math.sin(oa) * radius,
+        );
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.setScalar(sc);
+        _dummy.updateMatrix();
+        this.treeOrnamentsMesh.setMatrixAt(i * 3 + j, _dummy.matrix);
+      }
+
+      if (t.withGift) {
+        _vRight.set(Math.cos(t.yaw), 0, Math.sin(t.yaw));
+        _dummy.position.copy(t.pos).addScaledVector(_vRight, t.giftOffsetX * sc);
+        _dummy.rotation.set(0, t.yaw + 0.5, 0);
+        _dummy.scale.setScalar(sc);
+        _dummy.updateMatrix();
+        this.giftBoxMesh.setMatrixAt(i, _dummy.matrix);
+        this.giftBoxMesh.setColorAt(i, t.giftColor);
+        this.giftRibbonMesh.setMatrixAt(i, _dummy.matrix);
+      } else {
+        _dummy.scale.set(0, 0, 0);
+        _dummy.updateMatrix();
+        this.giftBoxMesh.setMatrixAt(i, _dummy.matrix);
+        this.giftRibbonMesh.setMatrixAt(i, _dummy.matrix);
+      }
+    }
+    if (treesChanged) {
+      this.treeTrunkMesh.instanceMatrix.needsUpdate = true;
+      this.treeTier1Mesh.instanceMatrix.needsUpdate = true;
+      this.treeTier2Mesh.instanceMatrix.needsUpdate = true;
+      this.treeSnowCapMesh.instanceMatrix.needsUpdate = true;
+      this.treeStarMesh.instanceMatrix.needsUpdate = true;
+      this.treeOrnamentsMesh.instanceMatrix.needsUpdate = true;
+      this.giftBoxMesh.instanceMatrix.needsUpdate = true;
+      if (this.giftBoxMesh.instanceColor) this.giftBoxMesh.instanceColor.needsUpdate = true;
+      this.giftRibbonMesh.instanceMatrix.needsUpdate = true;
+    }
+
     for (const skid of this.skidPool) {
       if (!skid.mesh.visible) continue;
       skid.life -= dt;
@@ -446,6 +803,24 @@ export class RaceEffectsManager {
     this.scene.remove(this.particleMesh);
     this.particleMesh.geometry.dispose();
     (this.particleMesh.material as THREE.Material).dispose();
+
+    const trailMeshes = [
+      this.snowMesh,
+      this.treeTrunkMesh,
+      this.treeTier1Mesh,
+      this.treeTier2Mesh,
+      this.treeSnowCapMesh,
+      this.treeStarMesh,
+      this.treeOrnamentsMesh,
+      this.giftBoxMesh,
+      this.giftRibbonMesh,
+    ];
+    for (const tm of trailMeshes) {
+      this.scene.remove(tm);
+      tm.geometry.dispose();
+      (tm.material as THREE.Material).dispose();
+    }
+
     this.skidPool.forEach((s) => this.scene.remove(s.mesh));
     this.skidGeo.dispose();
     this.skidMat.dispose();

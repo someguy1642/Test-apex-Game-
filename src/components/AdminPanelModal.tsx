@@ -37,6 +37,7 @@ import type {
   TrollActionType,
 } from '../shared/types';
 import { CAR_MODELS } from '../game/catalog';
+import { isChristmasReleased } from '../game/christmasEvent';
 import { hasInfiniteCoins, isKingAdmin } from '../game/storage';
 
 interface AdminPanelModalProps {
@@ -785,24 +786,32 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
             {/* Unlock Controls */}
             <div className="border-t border-white/10 pt-4 space-y-2.5">
-              <div className="text-xs font-semibold text-slate-300">Garage Unlocks &amp; Christmas Early Access</div>
+              <div className="text-xs font-semibold text-slate-300">Garage Unlocks &amp; Christmas Update</div>
 
-              {onEquipAdminSleigh && (
-                <button
-                  type="button"
-                  onClick={onEquipAdminSleigh}
-                  className={`w-full rounded-md px-4 py-2.5 text-xs font-bold flex items-center justify-center gap-2 transition-colors border cursor-pointer ${
-                    profile.carModel === 'sleigh'
-                      ? 'bg-emerald-500/18 border-emerald-400/50 text-emerald-200'
-                      : 'bg-amber-500/18 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
-                  }`}
-                >
-                  <Gift className="w-4 h-4 text-amber-300" />
-                  {profile.carModel === 'sleigh'
-                    ? `Sleigh Equipped (#${String(profile.sleighSerial ?? 1).padStart(3, '0')}/359)`
-                    : 'Equip Sleigh #001/359 (Early Admin Access)'}
-                </button>
-              )}
+              {onEquipAdminSleigh && (() => {
+                const christmasLive = isChristmasReleased();
+                return (
+                  <button
+                    type="button"
+                    disabled={!christmasLive}
+                    onClick={onEquipAdminSleigh}
+                    className={`w-full rounded-md px-4 py-2.5 text-xs font-bold flex items-center justify-center gap-2 transition-colors border ${
+                      !christmasLive
+                        ? 'bg-white/5 border-white/10 text-slate-400 cursor-not-allowed'
+                        : profile.carModel === 'sleigh'
+                          ? 'bg-emerald-500/18 border-emerald-400/50 text-emerald-200 cursor-pointer'
+                          : 'bg-amber-500/18 hover:bg-amber-500/30 border-amber-400/50 text-amber-200 cursor-pointer'
+                    }`}
+                  >
+                    <Gift className="w-4 h-4 text-amber-300" />
+                    {!christmasLive
+                      ? 'Sleigh Unlocks at Countdown (00:00:00)'
+                      : profile.carModel === 'sleigh'
+                        ? `Sleigh Equipped (#${String(profile.sleighSerial ?? 1).padStart(3, '0')}/359)`
+                        : 'Equip Sleigh #001/359'}
+                  </button>
+                );
+              })()}
 
               <button
                 type="button"

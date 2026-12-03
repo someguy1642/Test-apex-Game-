@@ -63,6 +63,12 @@ function isAdminIdentity(name: string | undefined, email?: string | null): boole
   return isAdminName(name) || (email ?? '').trim().toLowerCase() === CREATOR_ADMIN_EMAIL;
 }
 
+const CHRISTMAS_TARGET_MS = Date.parse('2026-12-03T01:22:00-08:00');
+
+function isChristmasReleasedServer(nowMs = Date.now()): boolean {
+  return nowMs >= CHRISTMAS_TARGET_MS;
+}
+
 const VALID_TRACK_MAPS = new Set<TrackMapId>(['christmas', 'canyon', 'voxel', 'sakura', 'orbital', 'glacier', 'foundry']);
 const VALID_MODES = new Set<GameMode>(['gp', 'knockout', 'time_trial', 'cup']);
 const VALID_DIFFICULTIES = new Set<AiDifficulty>(['rookie', 'pro', 'ace']);
@@ -93,7 +99,7 @@ interface ArenaInternalState {
 const arena: ArenaInternalState = {
   phase: 'idle',
   activeRoomId: null,
-  mapId: 'christmas',
+  mapId: isChristmasReleasedServer() ? 'christmas' : 'canyon',
   mode: 'gp',
   aiDifficulty: 'pro',
   cupState: null,
@@ -109,11 +115,22 @@ const arena: ArenaInternalState = {
   safetyCapTimer: null,
 };
 
-function sanitizeMapId(raw: unknown): TrackMapId {
+function sanitizeMapId(raw: unknown, allowEarly = false): TrackMapId {
   if (typeof raw === 'string' && VALID_TRACK_MAPS.has(raw as TrackMapId)) {
+    if (raw === 'christmas' && !isChristmasReleasedServer() && !allowEarly) {
+      return 'canyon';
+    }
     return raw as TrackMapId;
   }
   return 'canyon';
+}
+
+function sanitizeCarModelServer(raw: unknown, allowEarly = false): CarModelId {
+  const model = (typeof raw === 'string' && raw ? raw : 'viper') as CarModelId;
+  if (model === 'sleigh' && !isChristmasReleasedServer() && !allowEarly) {
+    return 'viper';
+  }
+  return model;
 }
 
 function sanitizeMode(raw: unknown): GameMode {
@@ -132,6 +149,10 @@ function sanitizeDifficulty(raw: unknown): AiDifficulty {
 
 const ALL_MAP_IDS: TrackMapId[] = ['christmas', 'canyon', 'voxel', 'sakura', 'orbital', 'glacier', 'foundry'];
 
+function getPlayableMapIds(): TrackMapId[] {
+  return isChristmasReleasedServer() ? ALL_MAP_IDS : ALL_MAP_IDS.filter((id) => id !== 'christmas');
+}
+
 function computeMapVoteSummary(): {
   mapVotes: Record<TrackMapId, number>;
   playerMapVotes: Record<string, TrackMapId>;
@@ -149,6 +170,7 @@ function computeMapVoteSummary(): {
   const playerMapVotes: Record<string, TrackMapId> = {};
   let total = 0;
   for (const [sockId, vote] of arena.mapVotes.entries()) {
+    if (vote === 'christmas' && !isChristmasReleasedServer()) continue;
     if (counts[vote] !== undefined) {
       counts[vote] += 1;
       playerMapVotes[sockId] = vote;
@@ -160,21 +182,23 @@ function computeMapVoteSummary(): {
 
 function resolveLeadingVotedMap(randomOnTie = false): TrackMapId {
   const { mapVotes, totalMapVotes } = computeMapVoteSummary();
+  const playableMaps = getPlayableMapIds();
+  const fallbackMap = sanitizeMapId(arena.mapId);
   if (totalMapVotes === 0) {
-    return arena.mapId;
+    return fallbackMap;
   }
   let maxVotes = 0;
-  for (const id of ALL_MAP_IDS) {
+  for (const id of playableMaps) {
     if (mapVotes[id] > maxVotes) maxVotes = mapVotes[id];
   }
-  const topMaps = ALL_MAP_IDS.filter((id) => mapVotes[id] === maxVotes);
+  const topMaps = playableMaps.filter((id) => mapVotes[id] === maxVotes);
   if (topMaps.length === 1) {
     return topMaps[0];
   }
   if (randomOnTie) {
     return topMaps[Math.floor(Math.random() * topMaps.length)];
   }
-  return topMaps.includes(arena.mapId) ? arena.mapId : topMaps[0];
+  return topMaps.includes(fallbackMap) ? fallbackMap : (topMaps[0] ?? 'canyon');
 }
 
 const rooms = new Map<string, RoomData>();
@@ -294,7 +318,7 @@ function getOrCreateRoom(roomId: string): RoomData {
       roomId: cleanId,
       status: 'waiting',
       hostId: null,
-      mapId: arena.mapId,
+      mapId: sanitizeMapId(arena.mapId),
       mode: arena.mode,
       aiDifficulty: arena.aiDifficulty,
       cupState: null,
@@ -316,7 +340,7 @@ function serializeLobby(room: RoomData): LobbyRoomState {
     roomId: room.roomId,
     status: room.status,
     hostId: room.hostId,
-    mapId: room.mapId,
+    mapId: sanitizeMapId(room.mapId),
     mode: room.mode,
     aiDifficulty: room.aiDifficulty,
     cupState: room.cupState,
@@ -330,7 +354,7 @@ function serializeArenaState(): ArenaStatePayload {
   return {
     phase: arena.phase,
     activeRoomId: arena.activeRoomId,
-    mapId: arena.mapId,
+    mapId: sanitizeMapId(arena.mapId),
     mode: arena.mode,
     aiDifficulty: arena.aiDifficulty,
     cupState: arena.cupState,
@@ -504,9 +528,9 @@ function startGlobalRoomRace(
   if (room.mode === 'cup') {
     if (cupContinuation) {
       room.cupState = cupContinuation;
-      chosenMap = cupContinuation.mapOrder[cupContinuation.round - 1] ?? chosenMap;
+      chosenMap = sanitizeMapId(cupContinuation.mapOrder[cupContinuation.round - 1] ?? chosenMap);
     } else {
-      const rest = ALL_MAP_IDS.filter((id) => id !== chosenMap);
+      const rest = getPlayableMapIds().filter((id) => id !== chosenMap);
       const mapOrder: TrackMapId[] = [chosenMap, rest[0] ?? 'glacier', rest[1] ?? 'foundry'];
       room.cupState = {
         active: true,
@@ -537,7 +561,11 @@ function startGlobalRoomRace(
   const humanList = Array.from(room.players.values())
     .filter((p) => !spectatorSet.has(p.id) && !skipWaiterIds?.has(p.id))
     .slice(0, MAX_ROOM_PLAYERS);
-  const roster: LobbyPlayer[] = humanList.map((p, idx) => ({ ...p, gridSlot: idx }));
+  const roster: LobbyPlayer[] = humanList.map((p, idx) => ({
+    ...p,
+    carModel: sanitizeCarModelServer(p.carModel, Boolean(p.isAdmin)),
+    gridSlot: idx,
+  }));
 
   if (room.mode !== 'time_trial') {
     let botIndex = 0;
@@ -942,14 +970,15 @@ async function startServer() {
         if (isHost) room.hostId = socket.id;
 
         const cleanName = (payload.playerName || 'RACER').slice(0, 14);
+        const playerIsAdmin = isAdminIdentity(cleanName, entry?.email);
         const player: LobbyPlayer = {
           id: socket.id,
           name: cleanName,
           isBot: false,
           isHost,
-          isAdmin: isAdminIdentity(cleanName, entry?.email),
+          isAdmin: playerIsAdmin,
           gridSlot: room.players.size,
-          carModel: payload.carModel || 'viper',
+          carModel: sanitizeCarModelServer(payload.carModel, playerIsAdmin),
           paintColor: payload.paintColor || '#ff3b5c',
           upgrades: payload.upgrades || { engine: 1, turbo: 1, handling: 1, armor: 1 },
           tuning: payload.tuning,
@@ -1044,18 +1073,21 @@ async function startServer() {
         playerName?: string;
       }) => {
         const entry = onlinePlayers.get(socket.id);
+        const senderName = payload.playerName ? payload.playerName.slice(0, 14) : entry?.playerName;
+        const senderIsAdmin = isAdminIdentity(senderName, entry?.email);
+        const safeCarModel = sanitizeCarModelServer(payload.carModel, senderIsAdmin);
         if (entry) {
-          entry.carModel = payload.carModel;
+          entry.carModel = safeCarModel;
           entry.paintColor = payload.paintColor;
           if (payload.playerName) {
             entry.playerName = payload.playerName.slice(0, 14);
-            entry.isAdmin = isAdminIdentity(entry.playerName, entry.email);
+            entry.isAdmin = senderIsAdmin;
           }
         }
 
         const queued = arena.nextRaceRoster.get(socket.id);
         if (queued) {
-          queued.carModel = payload.carModel;
+          queued.carModel = safeCarModel;
           queued.paintColor = payload.paintColor;
           queued.upgrades = payload.upgrades;
           if (payload.tuning) queued.tuning = payload.tuning;
@@ -1076,7 +1108,7 @@ async function startServer() {
         if (!room) return;
         const player = room.players.get(socket.id);
         if (!player) return;
-        player.carModel = payload.carModel;
+        player.carModel = safeCarModel;
         player.paintColor = payload.paintColor;
         player.upgrades = payload.upgrades;
         if (payload.tuning) player.tuning = payload.tuning;
@@ -1109,7 +1141,14 @@ async function startServer() {
         });
         return;
       }
-      const votedMap = sanitizeMapId(payload?.mapId);
+      if (payload?.mapId === 'christmas' && !isChristmasReleasedServer() && !isSenderAdmin()) {
+        socket.emit('arena:notice', {
+          text: 'North Pole Express GP unlocks when the Christmas countdown hits 00:00:00!',
+          tone: 'warning',
+        });
+        return;
+      }
+      const votedMap = sanitizeMapId(payload?.mapId, isSenderAdmin());
       arena.mapVotes.set(socket.id, votedMap);
       const leadingMap = resolveLeadingVotedMap(false);
       arena.mapId = leadingMap;
@@ -1185,16 +1224,17 @@ async function startServer() {
         const joinedRoomId = socketRoomMap.get(socket.id);
         const roomPlayer = joinedRoomId ? rooms.get(joinedRoomId)?.players.get(socket.id) : undefined;
         const cleanName = (payload?.playerName || roomPlayer?.name || entry?.playerName || 'RACER').slice(0, 14);
+        const racerIsAdmin = isAdminIdentity(cleanName, entry?.email);
 
         arena.nextRaceRoster.set(socket.id, {
           socketId: socket.id,
           playerName: cleanName,
-          carModel: payload?.carModel || roomPlayer?.carModel || entry?.carModel || 'viper',
+          carModel: sanitizeCarModelServer(payload?.carModel || roomPlayer?.carModel || entry?.carModel, racerIsAdmin),
           paintColor: payload?.paintColor || roomPlayer?.paintColor || entry?.paintColor || '#ff3b5c',
           upgrades: payload?.upgrades || roomPlayer?.upgrades || { engine: 1, turbo: 1, handling: 1, armor: 1 },
           tuning: payload?.tuning || roomPlayer?.tuning,
           customization: payload?.customization || roomPlayer?.customization,
-          isAdmin: isAdminIdentity(cleanName, entry?.email),
+          isAdmin: racerIsAdmin,
         });
         broadcastArenaState(io);
       },
@@ -1296,7 +1336,7 @@ async function startServer() {
       const mapChoice = arena.mapVotes.size > 0
         ? resolveLeadingVotedMap(true)
         : payload?.mapId
-          ? sanitizeMapId(payload.mapId)
+          ? sanitizeMapId(payload.mapId, true)
           : arena.mapId;
       launchRoomRace(room, spectatorIds, mapChoice);
     });

@@ -717,6 +717,91 @@ class ProceduralAudioEngine {
       osc.stop(st + 0.38);
     });
   }
+
+  public playGiftSentChime(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const master = this.masterGain;
+    const t = ctx.currentTime;
+    const notes = [587.33, 783.99, 1174.66];
+    notes.forEach((freq, idx) => {
+      const st = t + idx * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, st);
+      gain.gain.setValueAtTime(0.16, st);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.28);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(st);
+      osc.stop(st + 0.3);
+    });
+  }
+
+  public playGiftUnwrapAnticipation(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const master = this.masterGain;
+    const t = ctx.currentTime;
+
+    // Satin ribbon untie shimmer
+    const notes = [523.25, 659.25, 783.99, 987.77];
+    notes.forEach((freq, idx) => {
+      const st = t + idx * 0.09;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, st);
+      gain.gain.setValueAtTime(0.13, st);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.25);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(st);
+      osc.stop(st + 0.27);
+    });
+  }
+
+  public playGiftOpenBurst(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const master = this.masterGain;
+    const t = ctx.currentTime;
+
+    // Warm lid pop whoosh + jubilant celebratory chord + shimmering coin cascade
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(360, t);
+      bp.frequency.exponentialRampToValueAtTime(2400, t + 0.22);
+      bp.Q.value = 1.4;
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.22, t);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(master);
+      src.start(t);
+      src.stop(t + 0.34);
+    }
+
+    const chord = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98];
+    chord.forEach((freq, idx) => {
+      const st = t + idx * 0.055;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx < 3 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, st);
+      gain.gain.setValueAtTime(0.16, st);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.55);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(st);
+      osc.stop(st + 0.58);
+    });
+  }
 }
 
 export const soundFX = new ProceduralAudioEngine();

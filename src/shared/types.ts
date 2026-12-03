@@ -36,11 +36,13 @@ export interface TuningConfig {
 
 export type RimFinish = 'titanium' | 'bronze' | 'carbon' | 'neon';
 export type LiveryPattern = 'none' | 'stripes' | 'carbon_hood' | 'two_tone';
+export type TrailEffectId = 'none' | 'aurora_holiday';
 
 export interface PlayerCustomization {
   livery: LiveryPattern;
   rimFinish: RimFinish;
   underglowColor: string;
+  trailEffect?: TrailEffectId;
 }
 
 export type GameMode = 'gp' | 'knockout' | 'time_trial' | 'cup';
@@ -101,6 +103,7 @@ export interface PlayerProfile {
   upgrades: UpgradeLevels;
   tuning?: TuningConfig;
   customization?: PlayerCustomization;
+  unlockedTrails?: TrailEffectId[];
   wins: number;
   racesPlayed?: number;
   cupsWon?: number;
@@ -112,6 +115,7 @@ export interface PlayerProfile {
   infiniteCoins?: boolean;
   dailyMissions?: DailyMissionState;
   loginStreak?: LoginStreakState;
+  adventClaims?: Record<number, boolean>;
 }
 
 export interface LeaderboardEntry {
@@ -124,6 +128,32 @@ export interface LeaderboardEntry {
   wins: number;
   cupsWon?: number;
   racesPlayed: number;
+}
+
+export type GiftWrapStyle = 'crimson_gold' | 'frost_emerald' | 'royal_obsidian' | 'candy_stripe';
+export type GiftStatus = 'pending' | 'claimed';
+
+export interface RacerDirectoryEntry {
+  uid: string;
+  playerName: string;
+  carModel: CarModelId;
+  paintColor: string;
+  updatedAtMs?: number;
+}
+
+export interface MoneyGiftRecord {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  senderColor: string;
+  recipientUid: string;
+  recipientName: string;
+  amount: number;
+  wrapStyle: GiftWrapStyle;
+  message: string;
+  status: GiftStatus;
+  createdAtMs: number;
+  claimedAtMs: number | null;
 }
 
 export interface CarModelSpec {

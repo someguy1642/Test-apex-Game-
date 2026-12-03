@@ -45,6 +45,7 @@ import { TrollMenu } from './TrollMenu';
 import { NitroSpeedOverlay } from './NitroSpeedOverlay';
 import { TrackOverviewMap } from './TrackOverviewMap';
 import { TRACK_MAPS, getTrackMapConfig } from '../game/maps';
+import { isChristmasReleased, isTrackMapUnlocked } from '../game/christmasEvent';
 import { formatStreakMultiplier } from '../game/streak';
 
 export type TouchActionKey = 'drift' | 'item' | 'jetClimb' | 'jetDive';
@@ -379,6 +380,18 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
   const [divePressed, setDivePressed] = useState(false);
   const [adminQuickOpen, setAdminQuickOpen] = useState(false);
   const [trackWaitBarCollapsed, setTrackWaitBarCollapsed] = useState(false);
+  const [christmasReleased, setChristmasReleased] = useState(() => isChristmasReleased());
+
+  useEffect(() => {
+    const sync = () => setChristmasReleased(isChristmasReleased());
+    sync();
+    const timer = window.setInterval(sync, 1000);
+    window.addEventListener('apex:christmas_state', sync);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('apex:christmas_state', sync);
+    };
+  }, []);
 
   useEffect(() => {
     if (isPaused || !joystickEnabled) {
@@ -495,7 +508,13 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
         {/* Top Row: Telemetry Strip (Left) + Action Controls & Minimap (Right) */}
         <div className="flex items-start justify-between gap-2">
           {/* Top-Left: Slim Telemetry Strip */}
-          <div className="min-w-0 max-w-full flex flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-1 rounded-lg bg-[#071118]/84 border border-amber-400/25 px-2.5 sm:px-3.5 py-1.5 sm:py-2">
+          <div
+            className={`min-w-0 max-w-full flex flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-1 rounded-lg border px-2.5 sm:px-3.5 py-1.5 sm:py-2 ${
+              christmasReleased
+                ? 'bg-[#071118]/84 border-amber-400/25'
+                : 'bg-[#090b10]/76 border-white/12'
+            }`}
+          >
             {hud.isSpectating ? (
               <>
                 <div className="flex items-center gap-1.5 font-display text-xs font-bold text-sky-300 whitespace-nowrap">
@@ -756,10 +775,14 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
               }}
               title={trackMapOpen ? 'Close Track Overview (M)' : 'Expand Track Overview (M)'}
               aria-label="Toggle Track Overview Map"
-              className={`pointer-events-auto relative rounded-lg bg-[#071118]/80 border p-1 cursor-pointer transition-colors shrink-0 ${
+              className={`pointer-events-auto relative rounded-lg border p-1 cursor-pointer transition-colors shrink-0 ${
+                christmasReleased ? 'bg-[#071118]/80' : 'bg-[#090b10]/76'
+              } ${
                 trackMapOpen
                   ? 'border-sky-400/65'
-                  : 'border-amber-400/25 hover:border-amber-300/55'
+                  : christmasReleased
+                    ? 'border-amber-400/25 hover:border-amber-300/55'
+                    : 'border-white/12 hover:border-white/30'
               }`}
             >
               <svg viewBox="0 0 88 88" className="block w-[68px] h-[68px] sm:w-[88px] sm:h-[88px]">
@@ -828,7 +851,11 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
           const canVote = arenaState.phase !== 'racing' && Boolean(onVoteMap);
           return (
             <div
-              className="pointer-events-auto self-center w-full max-w-md rounded-lg bg-[#071118]/90 border border-amber-400/30 px-3 py-2 shadow-xl space-y-1.5"
+              className={`pointer-events-auto self-center w-full max-w-md rounded-lg border px-3 py-2 shadow-xl space-y-1.5 ${
+                christmasReleased
+                  ? 'bg-[#071118]/90 border-amber-400/30'
+                  : 'bg-[#090b10]/86 border-white/15'
+              }`}
               onPointerDown={(e) => e.stopPropagation()}
             >
               {arenaState.phase === 'racing' ? (
@@ -932,6 +959,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
               {canVote && !trackWaitBarCollapsed && (
                 <div className="grid grid-cols-4 gap-1">
                   {TRACK_MAPS.map((map) => {
+                    const mapUnlocked = isTrackMapUnlocked(map.id) || christmasReleased;
                     const votes = arenaState.mapVotes[map.id] ?? 0;
                     const isMyVote = myVote === map.id;
                     const isLead = totalVotes > 0 && arenaState.mapId === map.id;
@@ -939,20 +967,30 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                       <button
                         key={map.id}
                         type="button"
+                        disabled={!mapUnlocked}
+                        title={!mapUnlocked ? 'Unlocks at Christmas countdown' : map.name}
                         onClick={(e) => {
                           e.currentTarget.blur();
+                          if (!mapUnlocked) return;
                           onVoteMap?.(map.id);
                         }}
-                        className={`rounded border px-1.5 py-1 text-[10px] font-semibold flex items-center justify-between gap-1 cursor-pointer transition-colors ${
-                          isMyVote
-                            ? 'bg-sky-500/25 border-sky-400/75 text-white'
-                            : isLead
-                              ? 'bg-white/12 border-white/45 text-white'
-                              : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 text-slate-300'
+                        className={`rounded border px-1.5 py-1 text-[10px] font-semibold flex items-center justify-between gap-1 transition-colors ${
+                          !mapUnlocked
+                            ? 'bg-white/[0.02] border-white/10 text-slate-500 opacity-60 cursor-not-allowed'
+                            : isMyVote
+                              ? 'bg-sky-500/25 border-sky-400/75 text-white cursor-pointer'
+                              : isLead
+                                ? 'bg-white/12 border-white/45 text-white cursor-pointer'
+                                : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 text-slate-300 cursor-pointer'
                         }`}
                       >
-                        <span className="truncate">{map.shortName}</span>
-                        <span className="font-mono text-[9px] text-slate-200 tabular-nums shrink-0">{votes}v</span>
+                        <span className="flex items-center gap-1 truncate">
+                          {!mapUnlocked && <Lock className="w-2.5 h-2.5 text-amber-300 shrink-0" />}
+                          <span className="truncate">{map.shortName}</span>
+                        </span>
+                        <span className="font-mono text-[9px] text-slate-200 tabular-nums shrink-0">
+                          {!mapUnlocked ? 'Soon' : `${votes}v`}
+                        </span>
                       </button>
                     );
                   })}

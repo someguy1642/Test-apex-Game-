@@ -5,6 +5,7 @@ import type {
   PaintOption,
   PlayerCustomization,
   RimFinish,
+  TrailEffectId,
   TuningConfig,
   UpgradeKey,
   UpgradeLevels,
@@ -124,7 +125,18 @@ export const DEFAULT_CUSTOMIZATION: PlayerCustomization = {
   livery: 'none',
   rimFinish: 'titanium',
   underglowColor: '#00f0ff',
+  trailEffect: 'none',
 };
+
+export const TRAIL_OPTIONS: Array<{ id: TrailEffectId; label: string; desc: string; swatch: string }> = [
+  { id: 'none', label: 'Factory Exhaust', desc: 'Clean standard boost flame', swatch: '#64748b' },
+  {
+    id: 'aurora_holiday',
+    label: 'Christmas Snow & Trees',
+    desc: 'Door 24 Advent Special — powdery winter snow wake with pop-up mini Christmas trees & festive gifts',
+    swatch: '#fbbf24',
+  },
+];
 
 export const LIVERY_PATTERNS: Array<{ id: LiveryPattern; label: string; desc: string }> = [
   { id: 'none', label: 'Factory Gloss', desc: 'Clean metallic coat' },

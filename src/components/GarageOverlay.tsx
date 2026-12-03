@@ -1,9 +1,19 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowLeft, ChevronDown, ChevronUp, Coins, Crown, Infinity as InfinityIcon, Play, Check, Lock } from 'lucide-react';
-import type { CarModelId, PlayerProfile, UpgradeKey } from '../shared/types';
-import { CAR_MODELS, PAINT_OPTIONS, UPGRADE_META, computeCarStats, getUpgradeCost } from '../game/catalog';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, ChevronDown, ChevronUp, Coins, Crown, Infinity as InfinityIcon, Play, Check, Lock, Sparkles } from 'lucide-react';
+import type { CarModelId, LiveryPattern, PlayerProfile, RimFinish, TrailEffectId, UpgradeKey } from '../shared/types';
+import {
+  CAR_MODELS,
+  DEFAULT_CUSTOMIZATION,
+  LIVERY_PATTERNS,
+  PAINT_OPTIONS,
+  RIM_FINISHES,
+  TRAIL_OPTIONS,
+  UPGRADE_META,
+  computeCarStats,
+  getUpgradeCost,
+} from '../game/catalog';
 import { hasInfiniteCoins, loadUnlockedCasePaints } from '../game/storage';
-import { canAccessSleigh, getChristmasCountdown, isChristmasReleased } from '../game/christmasEvent';
+import { canAccessSleigh, getChristmasCountdown, isChristmasEarlyAccess, type ChristmasCountdownSnapshot } from '../game/christmasEvent';
 
 interface GarageOverlayProps {
   profile: PlayerProfile;
@@ -11,6 +21,9 @@ interface GarageOverlayProps {
   userEmail?: string | null;
   onOpenAdmin: () => void;
   onSelectPaint: (hex: string) => void;
+  onSelectLivery?: (livery: LiveryPattern) => void;
+  onSelectRimFinish?: (rim: RimFinish) => void;
+  onSelectTrail?: (trailId: TrailEffectId) => void;
   onSelectOrUnlockCar: (carId: CarModelId) => void;
   onUpgrade: (key: UpgradeKey) => void;
   onCameraPreset: (preset: 'hero' | 'front' | 'rear') => void;
@@ -24,6 +37,9 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
   userEmail = null,
   onOpenAdmin,
   onSelectPaint,
+  onSelectLivery,
+  onSelectRimFinish,
+  onSelectTrail,
   onSelectOrUnlockCar,
   onUpgrade,
   onCameraPreset,
@@ -33,7 +49,22 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
   const [tab, setTab] = useState<'upgrades' | 'paint' | 'chassis'>('upgrades');
   const [collapsed, setCollapsed] = useState(false);
   const [activePreset, setActivePreset] = useState<'hero' | 'front' | 'rear'>('hero');
+  const [countdown, setCountdown] = useState<ChristmasCountdownSnapshot>(() => getChristmasCountdown());
   const infiniteTokens = isAdmin && hasInfiniteCoins(profile, userEmail);
+  const christmasReleased = countdown.released;
+  const holidayActive = christmasReleased || isChristmasEarlyAccess(userEmail, profile.playerName, isAdmin);
+  const sleighAccessible = canAccessSleigh(userEmail, profile.playerName, isAdmin);
+
+  useEffect(() => {
+    const sync = () => setCountdown(getChristmasCountdown());
+    sync();
+    const timer = window.setInterval(sync, 1000);
+    window.addEventListener('apex:christmas_state', sync);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('apex:christmas_state', sync);
+    };
+  }, []);
 
   const allPaints = useMemo(() => {
     const baseHexes = new Set(PAINT_OPTIONS.map((p) => p.hex.toLowerCase()));
@@ -76,7 +107,11 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
           <button
             type="button"
             onClick={onBack}
-            className="rounded-md bg-[#08131a]/82 border border-amber-400/25 hover:border-amber-300/55 px-3 py-2 text-xs font-medium text-slate-100 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
+            className={`rounded-md px-3 py-2 text-xs font-medium text-slate-100 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors border ${
+              christmasReleased
+                ? 'bg-[#08131a]/82 border-amber-400/25 hover:border-amber-300/55'
+                : 'bg-[#090b10]/78 border-white/12 hover:border-white/30'
+            }`}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Back
@@ -85,7 +120,9 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
             <div className="font-display text-base sm:text-lg font-extrabold tracking-tight text-white leading-tight">
               {activeSpec.name}
             </div>
-            <div className="text-[11px] text-amber-200/80">Winter Holiday Garage · Drag to orbit</div>
+            <div className={`text-[11px] ${christmasReleased ? 'text-amber-200/80' : 'text-slate-300/80'}`}>
+              {christmasReleased ? 'Winter Holiday Garage · Drag to orbit' : '3D Performance Garage · Drag to orbit'}
+            </div>
           </div>
         </div>
 
@@ -135,7 +172,11 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
           <button
             type="button"
             onClick={onStartRace}
-            className="rounded-md bg-[#dc2638] hover:bg-[#ef4444] text-white px-4 sm:px-5 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shadow-[0_4px_16px_rgba(220,38,56,0.35)]"
+            className={`rounded-md text-white px-4 sm:px-5 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+              christmasReleased
+                ? 'bg-[#dc2638] hover:bg-[#ef4444] shadow-[0_4px_16px_rgba(220,38,56,0.35)]'
+                : 'bg-[#ff3b1f] hover:bg-[#ff5138]'
+            }`}
           >
             <Play className="w-3.5 h-3.5 fill-current" />
             Race Now
@@ -153,13 +194,23 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
           <button
             type="button"
             onClick={() => setCollapsed((c) => !c)}
-            className="rounded-t-md bg-[#08131a]/92 border border-b-0 border-amber-400/30 px-3.5 py-1 text-[11px] font-medium text-amber-100 hover:text-white flex items-center gap-1.5 cursor-pointer"
+            className={`rounded-t-md border border-b-0 px-3.5 py-1 text-[11px] font-medium hover:text-white flex items-center gap-1.5 cursor-pointer ${
+              christmasReleased
+                ? 'bg-[#08131a]/92 border-amber-400/30 text-amber-100'
+                : 'bg-[#090b10]/88 border-white/12 text-slate-300'
+            }`}
           >
             {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             {collapsed ? 'Show Garage' : 'Hide'}
           </button>
 
-          <div className="w-full rounded-lg bg-[#08131a]/94 border border-amber-400/25 px-4 py-3 shadow-2xl">
+          <div
+            className={`w-full rounded-lg border px-4 py-3 shadow-2xl ${
+              christmasReleased
+                ? 'bg-[#08131a]/94 border-amber-400/25'
+                : 'bg-[#090b10]/88 border-white/12'
+            }`}
+          >
             {/* Flush Underline Tabs + Live Spec Summary */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-0 mb-3">
               <div className="flex items-center gap-5">
@@ -259,42 +310,159 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
               )}
 
               {tab === 'paint' && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
-                  {allPaints.map((p) => {
-                    const selected = profile.paintColor.toLowerCase() === p.hex.toLowerCase();
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => onSelectPaint(p.hex)}
-                        className={`rounded-md p-2.5 border text-left flex items-center gap-2.5 cursor-pointer transition-colors ${
-                          selected
-                            ? 'bg-white/[0.09] border-white/45'
-                            : 'bg-white/[0.03] border-white/8 hover:border-white/25'
-                        }`}
-                      >
-                        <span
-                          className="w-6 h-6 rounded shrink-0 border border-white/25"
-                          style={{ backgroundColor: p.hex }}
-                        />
-                        <span className="text-xs font-medium text-slate-100 leading-tight">{p.name}</span>
-                      </button>
-                    );
-                  })}
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
+                    {allPaints.map((p) => {
+                      const selected = profile.paintColor.toLowerCase() === p.hex.toLowerCase();
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => onSelectPaint(p.hex)}
+                          className={`rounded-md p-2.5 border text-left flex items-center gap-2.5 cursor-pointer transition-colors ${
+                            selected
+                              ? 'bg-white/[0.09] border-white/45'
+                              : 'bg-white/[0.03] border-white/8 hover:border-white/25'
+                          }`}
+                        >
+                          <span
+                            className="w-6 h-6 rounded shrink-0 border border-white/25"
+                            style={{ backgroundColor: p.hex }}
+                          />
+                          <span className="text-xs font-medium text-slate-100 leading-tight">{p.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Livery & Alloy Rim Finish */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-white/10 pt-3">
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-2">
+                        Body Livery
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {LIVERY_PATTERNS.map((liv) => {
+                          const activeLiv = (profile.customization ?? DEFAULT_CUSTOMIZATION).livery;
+                          const selected = activeLiv === liv.id;
+                          return (
+                            <button
+                              key={liv.id}
+                              type="button"
+                              onClick={() => onSelectLivery?.(liv.id)}
+                              className={`rounded-md p-2 border text-left transition-colors cursor-pointer ${
+                                selected
+                                  ? 'bg-white/[0.11] border-white/45 text-white'
+                                  : 'bg-white/[0.03] border-white/8 hover:border-white/25 text-slate-300'
+                              }`}
+                            >
+                              <div className="text-xs font-semibold leading-tight">{liv.label}</div>
+                              <div className="text-[10px] text-slate-400 truncate">{liv.desc}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-2">
+                        Forged Wheel Finish
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {RIM_FINISHES.map((rim) => {
+                          const activeRim = (profile.customization ?? DEFAULT_CUSTOMIZATION).rimFinish;
+                          const selected = activeRim === rim.id;
+                          return (
+                            <button
+                              key={rim.id}
+                              type="button"
+                              onClick={() => onSelectRimFinish?.(rim.id)}
+                              className={`rounded-md p-2 border text-left flex items-center gap-2 transition-colors cursor-pointer ${
+                                selected
+                                  ? 'bg-white/[0.11] border-white/45 text-white'
+                                  : 'bg-white/[0.03] border-white/8 hover:border-white/25 text-slate-300'
+                              }`}
+                            >
+                              <span
+                                className="w-4 h-4 rounded-full shrink-0 border border-white/25"
+                                style={{ backgroundColor: rim.swatch }}
+                              />
+                              <span className="text-xs font-semibold truncate">{rim.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Special Trails Selector (Door 24 Advent Reward) */}
+                  <div className="border-t border-white/10 pt-3">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-amber-200 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                        Special Trails
+                      </span>
+                      <span className="text-[10px] text-slate-400">Visible in races & free drive</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {TRAIL_OPTIONS.map((trail) => {
+                        const activeTrail = (profile.customization ?? DEFAULT_CUSTOMIZATION).trailEffect ?? 'none';
+                        const isAurora = trail.id === 'aurora_holiday';
+                        const unlockedTrail =
+                          !isAurora ||
+                          Boolean(profile.unlockedTrails?.includes('aurora_holiday') || profile.adventClaims?.[24]);
+                        const selected = activeTrail === trail.id && unlockedTrail;
+                        return (
+                          <button
+                            key={trail.id}
+                            type="button"
+                            disabled={!unlockedTrail}
+                            onClick={() => unlockedTrail && onSelectTrail?.(trail.id)}
+                            className={`rounded-md p-2.5 border text-left flex items-center justify-between gap-2.5 transition-colors ${
+                              selected
+                                ? 'bg-amber-400/15 border-amber-400/65 text-white cursor-default'
+                                : unlockedTrail
+                                  ? 'bg-white/[0.035] border-white/10 hover:border-amber-300/45 text-slate-100 cursor-pointer'
+                                  : 'bg-white/[0.02] border-white/6 text-slate-500 cursor-not-allowed opacity-75'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className="w-6 h-6 rounded shrink-0 border border-white/25"
+                                style={{
+                                  background: isAurora
+                                    ? 'linear-gradient(135deg, #fbbf24 0%, #38bdf8 50%, #ff3b5c 100%)'
+                                    : trail.swatch,
+                                }}
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold truncate">{trail.label}</div>
+                                <div className="text-[10px] text-slate-400 truncate">
+                                  {unlockedTrail ? trail.desc : 'Unlock: Adventskalender Door #24'}
+                                </div>
+                              </div>
+                            </div>
+                            {selected ? (
+                              <Check className="w-4 h-4 text-amber-300 shrink-0" />
+                            ) : !unlockedTrail ? (
+                              <Lock className="w-3.5 h-3.5 text-amber-300/80 shrink-0" />
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               )}
 
               {tab === 'chassis' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {CAR_MODELS.map((spec) => {
-                    const unlocked = profile.unlockedCars.includes(spec.id);
-                    const active = profile.carModel === spec.id;
                     const isSleigh = spec.id === 'sleigh';
-                    const sleighEarlyOrReleased = canAccessSleigh(userEmail, profile.playerName, isAdmin);
-                    const countdown = isSleigh ? getChristmasCountdown() : null;
-                    const canAdminEarlyEquip = isSleigh && isAdmin;
+                    const unlocked = profile.unlockedCars.includes(spec.id) && (!isSleigh || sleighAccessible);
+                    const active = profile.carModel === spec.id && (!isSleigh || sleighAccessible);
                     const canAfford = spec.wheelOnly
-                      ? canAdminEarlyEquip
+                      ? false
                       : infiniteTokens || profile.coins >= spec.cost;
 
                     return (
@@ -326,14 +494,14 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
 
                         <button
                           type="button"
-                          disabled={active || (!unlocked && !canAfford)}
+                          disabled={active || (!unlocked && !canAfford && !(isSleigh && sleighAccessible))}
                           onClick={() => onSelectOrUnlockCar(spec.id)}
                           className={`w-full py-1.5 rounded text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                             active
                               ? 'bg-white/10 text-white border border-white/15 cursor-default'
                               : unlocked
                                 ? 'bg-white/12 hover:bg-white/20 text-white cursor-pointer'
-                                : canAfford
+                                : canAfford || (isSleigh && sleighAccessible)
                                   ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer'
                                   : 'bg-white/5 text-slate-500 cursor-not-allowed'
                           }`}
@@ -346,11 +514,9 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
                                 ? `Select (#${String(profile.sleighSerial).padStart(3, '0')})`
                                 : 'Select'
                               : isSleigh
-                                ? canAdminEarlyEquip
-                                  ? 'Early Admin Equip (#001)'
-                                  : sleighEarlyOrReleased && isChristmasReleased()
-                                    ? 'Holiday Wheel (359 Copies)'
-                                    : `Releases in ${countdown?.formatted ?? '24:00:00'}`
+                                ? sleighAccessible || holidayActive
+                                  ? 'Holiday Wheel (359 Copies)'
+                                  : `Releases in ${countdown.formatted}`
                                 : infiniteTokens
                                   ? 'Unlock · Free'
                                   : `Unlock · ${spec.cost} CR`}

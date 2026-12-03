@@ -51,7 +51,11 @@
         },
         "customization": {
           "type": "object",
-          "description": "Visual trims ({ livery, rimFinish, underglowColor })."
+          "description": "Visual trims ({ livery, rimFinish, underglowColor, trailEffect })."
+        },
+        "unlockedTrails": {
+          "type": "array",
+          "description": "List of unlocked special trail effect IDs (max 4)."
         },
         "wins": {
           "type": "integer",
@@ -89,6 +93,10 @@
         "infiniteCoins": {
           "type": "boolean",
           "description": "Admin infinite token mode flag for king347."
+        },
+        "adventClaims": {
+          "type": "object",
+          "description": "Claimed Advent Calendar door flags keyed by door number '1'..'24'."
         },
         "dailyMissions": {
           "type": "object",
@@ -239,6 +247,130 @@
         }
       },
       "required": ["uid", "playerName", "serialNumber", "claimedAt"]
+    },
+    "RacerDirectoryEntry": {
+      "title": "RacerDirectoryEntry",
+      "description": "Public non-PII racer card enabling signed-in players to discover recipients for coin transfers.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the racer.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "description": "Driver callsign.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "carModel": {
+          "type": "string",
+          "description": "Equipped car chassis ID.",
+          "enum": ["viper", "interceptor", "titan", "phantom", "volt", "valkyrie", "kurogane", "blockster", "nebula", "sleigh"],
+          "maxLength": 20
+        },
+        "paintColor": {
+          "type": "string",
+          "description": "Equipped paint hex color.",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile sync."
+        }
+      },
+      "required": ["uid", "playerName", "carModel", "paintColor", "updatedAt"]
+    },
+    "MoneyGift": {
+      "title": "MoneyGift",
+      "description": "Atomic player-to-player coin transfer presented as an interactive 3D wrapped gift.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique gift document identifier.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the sender.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Sender driver callsign at send time.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "senderColor": {
+          "type": "string",
+          "description": "Sender accent paint color hex.",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "recipientUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the gift recipient.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientName": {
+          "type": "string",
+          "description": "Recipient driver callsign at send time.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Gift coin amount (10..100000)."
+        },
+        "wrapStyle": {
+          "type": "string",
+          "description": "3D gift box wrap theme.",
+          "enum": ["crimson_gold", "frost_emerald", "royal_obsidian", "candy_stripe"],
+          "maxLength": 24
+        },
+        "message": {
+          "type": "string",
+          "description": "Optional festive note attached to the present.",
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "description": "Gift lifecycle state.",
+          "enum": ["pending", "claimed"],
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when gift was sent."
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when gift was unwrapped and claimed, or null while pending."
+        }
+      },
+      "required": [
+        "id",
+        "senderUid",
+        "senderName",
+        "senderColor",
+        "recipientUid",
+        "recipientName",
+        "amount",
+        "wrapStyle",
+        "message",
+        "status",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -253,6 +385,18 @@
         "$ref": "#/entities/LeaderboardEntry"
       },
       "description": "Public signed-in readable lap-time leaderboard split from private account state."
+    },
+    "/racers/{userId}": {
+      "schema": {
+        "$ref": "#/entities/RacerDirectoryEntry"
+      },
+      "description": "Public non-PII racer card directory for selecting recipients when sending gifts."
+    },
+    "/gifts/{giftId}": {
+      "schema": {
+        "$ref": "#/entities/MoneyGift"
+      },
+      "description": "Atomic player-to-player coin gifts delivered with interactive 3D present unwrapping."
     },
     "/events/{eventId}": {
       "schema": {

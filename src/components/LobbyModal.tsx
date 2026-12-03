@@ -25,6 +25,7 @@ import {
   Clock,
   Lock,
   Car,
+  Gift,
 } from 'lucide-react';
 import type {
   ArenaStatePayload,
@@ -35,6 +36,7 @@ import type {
   TrackMapId,
 } from '../shared/types';
 import { TRACK_MAPS, getTrackMapConfig } from '../game/maps';
+import { getChristmasCountdown, isTrackMapUnlocked, type ChristmasCountdownSnapshot } from '../game/christmasEvent';
 import { RoomChatInline } from './ChatPanel';
 import { ChristmasCountdownBanner } from './ChristmasCountdownBanner';
 
@@ -81,6 +83,7 @@ interface LobbyModalProps {
   onAdminKickPlayer?: (targetId: string) => void;
   onAdminAnnounce?: (text: string) => void;
   onOpenChristmasWheel?: () => void;
+  onOpenSendMoney?: (recipientName?: string) => void;
   onClose: () => void;
 }
 
@@ -117,6 +120,7 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   onAdminKickPlayer,
   onAdminAnnounce,
   onOpenChristmasWheel,
+  onOpenSendMoney,
   onClose,
 }) => {
   const [roomInput, setRoomInput] = useState(roomState?.roomId ?? 'APEX-1');
@@ -127,8 +131,21 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
   const [editingServer, setEditingServer] = useState(false);
   const [lanIp, setLanIp] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [christmasCountdown, setChristmasCountdown] = useState<ChristmasCountdownSnapshot>(() => getChristmasCountdown());
+  const christmasReleased = christmasCountdown.released;
   const linkInputRef = useRef<HTMLInputElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const sync = () => setChristmasCountdown(getChristmasCountdown());
+    sync();
+    const timer = window.setInterval(sync, 1000);
+    window.addEventListener('apex:christmas_state', sync);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('apex:christmas_state', sync);
+    };
+  }, []);
 
   useEffect(() => {
     if (roomState?.roomId) {
@@ -385,8 +402,8 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
         {/* Circuit / Map Voting */}
         <div className="border-t border-white/10 pt-3.5 space-y-2">
           <div className="flex items-center justify-between text-xs">
-            <span className="flex items-center gap-1.5 font-semibold text-amber-200">
-              <MapPin className="w-3.5 h-3.5 text-rose-400" />
+            <span className={`flex items-center gap-1.5 font-semibold ${christmasReleased ? 'text-amber-200' : 'text-slate-200'}`}>
+              <MapPin className={`w-3.5 h-3.5 ${christmasReleased ? 'text-rose-400' : 'text-[#ff3b1f]'}`} />
               {connected ? 'Vote Circuit' : 'Select Circuit'}
             </span>
             <span className="text-[11px] text-slate-400">
@@ -401,6 +418,8 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
           </div>
           <div className="grid grid-cols-2 gap-2">
             {TRACK_MAPS.map((map) => {
+              const mapUnlocked = isTrackMapUnlocked(map.id) || christmasReleased;
+              const tileDisabled = arenaIsRacing || !mapUnlocked;
               const voteCount = connected && arenaState ? (arenaState.mapVotes[map.id] ?? 0) : 0;
               const votePct = totalMapVotes > 0 ? Math.round((voteCount / totalMapVotes) * 100) : 0;
               const isMyVote = connected ? myVotedMapId === map.id : false;
@@ -409,27 +428,40 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                 <button
                   key={map.id}
                   type="button"
-                  disabled={arenaIsRacing}
+                  disabled={tileDisabled}
                   onClick={() => onSelectMap(map.id)}
+                  title={!mapUnlocked ? `Unlocks in ${christmasCountdown.formatted}` : map.name}
                   className={`rounded-md border px-3 py-2 text-left transition-colors ${
-                    arenaIsRacing ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'
+                    tileDisabled ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'
                   } ${
-                    isMyVote
-                      ? 'bg-sky-500/[0.15] border-sky-400/75 text-white'
-                      : isLeading
-                        ? 'bg-[#0d1f29]/90 border-amber-400/55 text-white'
-                        : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/10 text-slate-300'
+                    !mapUnlocked
+                      ? 'bg-white/[0.02] border-amber-400/20 text-slate-400'
+                      : isMyVote
+                        ? 'bg-sky-500/[0.15] border-sky-400/75 text-white'
+                        : isLeading
+                          ? christmasReleased
+                            ? 'bg-[#0d1f29]/90 border-amber-400/55 text-white'
+                            : 'bg-white/[0.1] border-white/45 text-white'
+                          : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/10 text-slate-300'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="flex items-center gap-1.5 text-xs font-semibold truncate">
-                      <span
-                        className="w-2 h-2 rounded-xs shrink-0"
-                        style={{ backgroundColor: map.accentHex }}
-                      />
+                      {!mapUnlocked ? (
+                        <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+                      ) : (
+                        <span
+                          className="w-2 h-2 rounded-xs shrink-0"
+                          style={{ backgroundColor: map.accentHex }}
+                        />
+                      )}
                       <span className="truncate">{map.shortName}</span>
                     </span>
-                    {connected ? (
+                    {!mapUnlocked ? (
+                      <span className="font-mono text-[10px] text-amber-300 tabular-nums shrink-0">
+                        {christmasCountdown.formatted}
+                      </span>
+                    ) : connected ? (
                       <span className="font-mono text-[10px] font-bold text-slate-200 tabular-nums shrink-0">
                         {voteCount} {voteCount === 1 ? 'vote' : 'votes'}
                       </span>
@@ -438,14 +470,14 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                     )}
                   </div>
                   <div className="flex items-center justify-between gap-1.5 text-[10px] text-slate-400 mt-0.5">
-                    <span className="truncate">{map.difficulty}</span>
-                    {connected && (isMyVote || isLeading) && (
+                    <span className="truncate">{!mapUnlocked ? 'Christmas Release' : map.difficulty}</span>
+                    {mapUnlocked && connected && (isMyVote || isLeading) && (
                       <span className={`font-semibold shrink-0 ${isMyVote ? 'text-sky-300' : 'text-amber-300'}`}>
                         {isMyVote && isLeading ? 'Voted · Lead' : isMyVote ? 'Your Vote' : 'Leading'}
                       </span>
                     )}
                   </div>
-                  {connected && (
+                  {mapUnlocked && connected && (
                     <div className="mt-1.5 h-1 w-full rounded-full bg-white/10 overflow-hidden">
                       <div
                         className="h-full transition-all duration-200"
@@ -782,6 +814,18 @@ export const LobbyModal: React.FC<LobbyModalProps> = ({
                         </span>
                       ) : (
                         <span className="font-mono text-[10px] text-slate-500">No room</span>
+                      )}
+
+                      {!isSelf && onOpenSendMoney && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenSendMoney(p.playerName)}
+                          className="rounded bg-amber-500/18 hover:bg-amber-500/32 border border-amber-400/45 px-2 py-1 text-[10px] font-semibold text-amber-200 flex items-center gap-1 cursor-pointer transition-colors"
+                          title={`Send CR gift to ${p.playerName}`}
+                        >
+                          <Gift className="w-3 h-3" />
+                          Send CR
+                        </button>
                       )}
 
                       {canJoinTargetRoom && p.roomId && (

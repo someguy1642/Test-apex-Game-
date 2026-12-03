@@ -76,7 +76,7 @@ service cloud.firestore {
     function isValidCustomization(c) {
       return c is map &&
         c.keys().hasAll(['livery', 'rimFinish', 'underglowColor']) &&
-        c.keys().hasOnly(['livery', 'rimFinish', 'underglowColor']) &&
+        c.keys().hasOnly(['livery', 'rimFinish', 'underglowColor', 'trailEffect']) &&
         c.livery is string &&
         c.livery.size() >= 1 &&
         c.livery.size() <= 20 &&
@@ -87,7 +87,30 @@ service cloud.firestore {
         c.rimFinish in ['titanium', 'bronze', 'carbon', 'neon'] &&
         c.underglowColor is string &&
         c.underglowColor.size() <= 16 &&
-        c.underglowColor.matches('^#[0-9a-fA-F]{6}$');
+        c.underglowColor.matches('^#[0-9a-fA-F]{6}$') &&
+        (!('trailEffect' in c) || (
+          c.trailEffect is string &&
+          c.trailEffect.size() >= 1 &&
+          c.trailEffect.size() <= 24 &&
+          c.trailEffect in ['none', 'aurora_holiday']
+        ));
+    }
+
+    function isValidUnlockedTrails(ut) {
+      return ut is list &&
+        ut.size() <= 4 &&
+        (ut.size() == 0 || (ut[0] is string && ut[0].size() >= 1 && ut[0].size() <= 24)) &&
+        ut.hasOnly(['none', 'aurora_holiday']);
+    }
+
+    function isValidAdventClaims(ac) {
+      return ac is map &&
+        ac.keys().size() <= 24 &&
+        ac.keys().hasOnly([
+          '1', '2', '3', '4', '5', '6', '7', '8',
+          '9', '10', '11', '12', '13', '14', '15', '16',
+          '17', '18', '19', '20', '21', '22', '23', '24'
+        ]);
     }
 
     function isValidLapValue(v) {
@@ -146,10 +169,9 @@ service cloud.firestore {
         ));
     }
 
-    function isValidUserProfile(data, userId) {
+    function isValidUserProfileFields(data, userId) {
       return data is map &&
         data.keys().hasAll([
-          'uid',
           'playerName',
           'nameChosen',
           'coins',
@@ -159,37 +181,9 @@ service cloud.firestore {
           'upgrades',
           'wins',
           'racesPlayed',
-          'createdAt',
           'updatedAt'
         ]) &&
-        data.keys().hasOnly([
-          'uid',
-          'playerName',
-          'nameChosen',
-          'coins',
-          'carModel',
-          'paintColor',
-          'unlockedCars',
-          'upgrades',
-          'tuning',
-          'customization',
-          'wins',
-          'racesPlayed',
-          'cupsWon',
-          'knockoutWins',
-          'bestLapMs',
-          'bestLapsByMap',
-          'sleighSerial',
-          'lastFreeSpinDateKey',
-          'infiniteCoins',
-          'dailyMissions',
-          'loginStreak',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        data.uid is string &&
-        isValidId(data.uid) &&
-        data.uid == userId &&
+        (!('uid' in data) || data.uid == null || (data.uid is string && isValidId(data.uid) && data.uid == userId)) &&
         data.playerName is string &&
         data.playerName.size() >= 1 &&
         data.playerName.size() <= 14 &&
@@ -219,6 +213,7 @@ service cloud.firestore {
         isValidUpgrades(data.upgrades) &&
         (!('tuning' in data) || isValidTuning(data.tuning)) &&
         (!('customization' in data) || isValidCustomization(data.customization)) &&
+        (!('unlockedTrails' in data) || isValidUnlockedTrails(data.unlockedTrails)) &&
         data.wins is int &&
         data.wins >= 0 &&
         data.racesPlayed is int &&
@@ -233,10 +228,57 @@ service cloud.firestore {
           (data.lastFreeSpinDateKey == '' || (data.lastFreeSpinDateKey.size() == 10 && data.lastFreeSpinDateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')))
         )) &&
         (!('infiniteCoins' in data) || data.infiniteCoins is bool) &&
+        (!('adventClaims' in data) || isValidAdventClaims(data.adventClaims)) &&
         (!('dailyMissions' in data) || isValidDailyMissions(data.dailyMissions)) &&
         (!('loginStreak' in data) || isValidLoginStreak(data.loginStreak)) &&
-        data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return isValidUserProfileFields(data, userId) &&
+        data.keys().hasAll([
+          'uid',
+          'playerName',
+          'nameChosen',
+          'coins',
+          'carModel',
+          'paintColor',
+          'unlockedCars',
+          'upgrades',
+          'wins',
+          'racesPlayed',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'playerName',
+          'nameChosen',
+          'coins',
+          'carModel',
+          'paintColor',
+          'unlockedCars',
+          'upgrades',
+          'tuning',
+          'customization',
+          'unlockedTrails',
+          'wins',
+          'racesPlayed',
+          'cupsWon',
+          'knockoutWins',
+          'bestLapMs',
+          'bestLapsByMap',
+          'sleighSerial',
+          'lastFreeSpinDateKey',
+          'infiniteCoins',
+          'adventClaims',
+          'dailyMissions',
+          'loginStreak',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        data.createdAt is timestamp;
     }
 
     function isStarterUserProfile(data) {
@@ -249,6 +291,8 @@ service cloud.firestore {
         (!('bestLapsByMap' in data) || data.bestLapsByMap.keys().size() == 0) &&
         (!('sleighSerial' in data) || data.sleighSerial == null) &&
         (!('lastFreeSpinDateKey' in data) || data.lastFreeSpinDateKey == '') &&
+        (!('adventClaims' in data) || data.adventClaims.keys().size() == 0) &&
+        (!('unlockedTrails' in data) || data.unlockedTrails.size() == 0) &&
         data.carModel == 'viper' &&
         data.unlockedCars.size() == 1 &&
         data.unlockedCars[0] == 'viper' &&
@@ -297,6 +341,20 @@ service cloud.firestore {
           next.bestLapMs == null ||
           next.bestLapMs >= 4000 ||
           (('bestLapMs' in prev) && prev.bestLapMs != null && next.bestLapMs == prev.bestLapMs)
+        ) &&
+        (
+          !('adventClaims' in prev) ||
+          ('adventClaims' in next && next.adventClaims.keys().hasAll(prev.adventClaims.keys()))
+        ) &&
+        (
+          !('unlockedTrails' in prev) ||
+          ('unlockedTrails' in next && next.unlockedTrails.hasAll(prev.unlockedTrails))
+        ) &&
+        (
+          !('unlockedTrails' in next) ||
+          !('aurora_holiday' in next.unlockedTrails) ||
+          ('unlockedTrails' in prev && 'aurora_holiday' in prev.unlockedTrails) ||
+          ('adventClaims' in next && '24' in next.adventClaims && next.adventClaims['24'] == true)
         ) &&
         (
           !('loginStreak' in prev)
@@ -384,6 +442,87 @@ service cloud.firestore {
         data.claimedAt is timestamp;
     }
 
+    function isValidRacerDirectoryEntry(data, userId) {
+      return data is map &&
+        data.keys().hasAll(['uid', 'playerName', 'carModel', 'paintColor', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'playerName', 'carModel', 'paintColor', 'updatedAt']) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.playerName is string &&
+        data.playerName.size() >= 1 &&
+        data.playerName.size() <= 14 &&
+        isValidCarId(data.carModel) &&
+        data.paintColor is string &&
+        data.paintColor.size() <= 16 &&
+        data.paintColor.matches('^#[0-9a-fA-F]{6}$') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMoneyGift(data, giftId) {
+      return data is map &&
+        data.keys().hasAll([
+          'id',
+          'senderUid',
+          'senderName',
+          'senderColor',
+          'recipientUid',
+          'recipientName',
+          'amount',
+          'wrapStyle',
+          'message',
+          'status',
+          'createdAt',
+          'claimedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'senderUid',
+          'senderName',
+          'senderColor',
+          'recipientUid',
+          'recipientName',
+          'amount',
+          'wrapStyle',
+          'message',
+          'status',
+          'createdAt',
+          'claimedAt'
+        ]) &&
+        data.id is string &&
+        isValidId(data.id) &&
+        data.id == giftId &&
+        data.senderUid is string &&
+        isValidId(data.senderUid) &&
+        data.recipientUid is string &&
+        isValidId(data.recipientUid) &&
+        data.senderUid != data.recipientUid &&
+        data.senderName is string &&
+        data.senderName.size() >= 1 &&
+        data.senderName.size() <= 14 &&
+        data.senderColor is string &&
+        data.senderColor.size() <= 16 &&
+        data.senderColor.matches('^#[0-9a-fA-F]{6}$') &&
+        data.recipientName is string &&
+        data.recipientName.size() >= 1 &&
+        data.recipientName.size() <= 14 &&
+        data.amount is int &&
+        data.amount >= 10 &&
+        data.amount <= 100000 &&
+        data.wrapStyle is string &&
+        data.wrapStyle.size() >= 1 &&
+        data.wrapStyle.size() <= 24 &&
+        data.wrapStyle in ['crimson_gold', 'frost_emerald', 'royal_obsidian', 'candy_stripe'] &&
+        data.message is string &&
+        data.message.size() <= 80 &&
+        data.status is string &&
+        data.status.size() >= 1 &&
+        data.status.size() <= 16 &&
+        data.status in ['pending', 'claimed'] &&
+        data.createdAt is timestamp &&
+        (data.claimedAt == null || data.claimedAt is timestamp);
+    }
+
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -399,38 +538,40 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
         isValidId(userId) &&
-        isValidUserProfile(incoming(), userId) &&
-        incoming().uid == existing().uid &&
-        incoming().createdAt == existing().createdAt &&
+        isValidUserProfileFields(incoming(), userId) &&
+        (!('uid' in existing()) || incoming().uid == existing().uid) &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
         incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'playerName',
+          'nameChosen',
+          'coins',
+          'carModel',
+          'paintColor',
+          'unlockedCars',
+          'upgrades',
+          'tuning',
+          'customization',
+          'unlockedTrails',
+          'wins',
+          'racesPlayed',
+          'cupsWon',
+          'knockoutWins',
+          'bestLapMs',
+          'bestLapsByMap',
+          'sleighSerial',
+          'lastFreeSpinDateKey',
+          'infiniteCoins',
+          'adventClaims',
+          'dailyMissions',
+          'loginStreak',
+          'updatedAt'
+        ]) &&
         (
           isAdmin() ||
           (
             isOwner(userId) &&
-            isSafeOwnerUserUpdate(incoming(), existing()) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'playerName',
-              'nameChosen',
-              'coins',
-              'carModel',
-              'paintColor',
-              'unlockedCars',
-              'upgrades',
-              'tuning',
-              'customization',
-              'wins',
-              'racesPlayed',
-              'cupsWon',
-              'knockoutWins',
-              'bestLapMs',
-              'bestLapsByMap',
-              'sleighSerial',
-              'lastFreeSpinDateKey',
-              'infiniteCoins',
-              'dailyMissions',
-              'loginStreak',
-              'updatedAt'
-            ])
+            isSafeOwnerUserUpdate(incoming(), existing())
           )
         );
 
@@ -524,6 +665,92 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isAdmin() && isValidId(eventId) && isValidId(userId);
       }
+    }
+
+    match /racers/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() &&
+        resource.data.uid is string &&
+        resource.data.playerName is string &&
+        resource.data.playerName.size() >= 1 &&
+        request.query.limit <= 50;
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidRacerDirectoryEntry(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidRacerDirectoryEntry(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'playerName',
+          'carModel',
+          'paintColor',
+          'updatedAt'
+        ]) &&
+        (isAdmin() || isOwner(userId));
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /gifts/{giftId} {
+      allow get: if isSignedIn() &&
+        isValidId(giftId) &&
+        (
+          existing().recipientUid == request.auth.uid ||
+          existing().senderUid == request.auth.uid ||
+          isAdmin()
+        );
+
+      allow list: if isSignedIn() &&
+        (
+          resource.data.recipientUid == request.auth.uid ||
+          resource.data.senderUid == request.auth.uid ||
+          isAdmin()
+        ) &&
+        request.query.limit <= 50;
+
+      allow create: if isSignedIn() &&
+        isValidId(giftId) &&
+        isValidMoneyGift(incoming(), giftId) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().claimedAt == null &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        exists(/databases/$(database)/documents/users/$(incoming().recipientUid)) &&
+        (
+          (
+            isAdmin() &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.infiniteCoins == true
+          ) ||
+          getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins ==
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins - incoming().amount
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(giftId) &&
+        isValidMoneyGift(incoming(), giftId) &&
+        existing().status == 'pending' &&
+        incoming().status == 'claimed' &&
+        incoming().recipientUid == request.auth.uid &&
+        incoming().id == existing().id &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().amount == existing().amount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().claimedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedAt']) &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins ==
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins + existing().amount;
+
+      allow delete: if isAdmin() && isValidId(giftId);
     }
   }
 }

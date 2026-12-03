@@ -27,6 +27,7 @@ import {
   Car,
   Gift,
   Snowflake,
+  Sparkles,
 } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
@@ -45,8 +46,10 @@ import type {
   DailyMission,
   HudSnapshot,
   LeaderboardEntry,
+  LiveryPattern,
   LobbyPlayer,
   LobbyRoomState,
+  MoneyGiftRecord,
   OnlinePlayerInfo,
   OnlineScreenState,
   PlayerProfile,
@@ -56,7 +59,9 @@ import type {
   RaceReplayData,
   RacerNetState,
   ReplayHudState,
+  RimFinish,
   TrackMapId,
+  TrailEffectId,
   TrollActionType,
   TrollEventPayload,
   UpgradeKey,
@@ -83,7 +88,15 @@ import {
   setActiveStorageScope,
   setInfiniteCoins,
 } from './game/storage';
-import { canAccessSleigh } from './game/christmasEvent';
+import {
+  canAccessSleigh,
+  getChristmasCountdown,
+  isChristmasEarlyAccess,
+  isTrackMapUnlocked,
+  sanitizePlayableCarModel,
+  sanitizePlayableMapId,
+  type ChristmasCountdownSnapshot,
+} from './game/christmasEvent';
 import { auth, googleProvider } from './firebase';
 import {
   clearCloudSyncCache,
@@ -91,7 +104,9 @@ import {
   fetchGlobalTop10,
   loadCloudProfile,
   saveCloudProfile,
+  subscribeIncomingGifts,
   syncLeaderboardEntry,
+  syncRacerDirectoryEntry,
 } from './game/accountSync';
 import { applyRaceStatsToMissions, ensureTodayMissions } from './game/missions';
 import {
@@ -136,6 +151,9 @@ import { LoginStreakCard } from './components/LoginStreakCard';
 import { LoginStreakHistoryModal } from './components/LoginStreakHistoryModal';
 import { ChristmasCountdownBanner } from './components/ChristmasCountdownBanner';
 import { ChristmasWheelModal } from './components/ChristmasWheelModal';
+import { AdventCalendarModal } from './components/AdventCalendarModal';
+import { SendMoneyModal } from './components/SendMoneyModal';
+import { PresentOpeningModal } from './components/PresentOpeningModal';
 import { SnowfallOverlay } from './components/SnowfallOverlay';
 import {
   AuthGateModal,
@@ -264,6 +282,13 @@ export default function App() {
   const [adminOpen, setAdminOpen] = useState(false);
   const [showCases, setShowCases] = useState(false);
   const [showChristmasWheel, setShowChristmasWheel] = useState(false);
+  const [showAdventCalendar, setShowAdventCalendar] = useState(false);
+  const [showSendMoney, setShowSendMoney] = useState(false);
+  const [sendMoneyRecipientName, setSendMoneyRecipientName] = useState<string | null>(null);
+  const [incomingGifts, setIncomingGifts] = useState<MoneyGiftRecord[]>([]);
+  const [activePresentModalOpen, setActivePresentModalOpen] = useState(false);
+  const seenGiftIdsRef = useRef<Set<string>>(new Set());
+  const pendingPresentAutoOpenRef = useRef<boolean>(false);
   const [showWelcomeModal, setShowWelcomeModal] = useState(false);
   const [showStreakHistory, setShowStreakHistory] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
@@ -276,6 +301,8 @@ export default function App() {
   const [bannedCount, setBannedCount] = useState<number>(0);
   const [adminToast, setAdminToast] = useState<{ text: string; tone: 'warning' | 'info' | 'gift' } | null>(null);
   const [adminBypassAuth, setAdminBypassAuth] = useState<boolean>(false);
+  const [christmasCountdown, setChristmasCountdown] = useState<ChristmasCountdownSnapshot>(() => getChristmasCountdown());
+  const christmasReleased = christmasCountdown.released;
 
   const authModalVisible = !adminBypassAuth && (showAuthModal || Boolean(authUser && needsProfileSetup));
   const accountLocked = authModalVisible;
@@ -375,6 +402,9 @@ export default function App() {
   const showChristmasWheelRef = useRef(showChristmasWheel);
   showChristmasWheelRef.current = showChristmasWheel;
 
+  const showAdventCalendarRef = useRef(showAdventCalendar);
+  showAdventCalendarRef.current = showAdventCalendar;
+
   const showAuthModalRef = useRef(showAuthModal);
   showAuthModalRef.current = showAuthModal;
 
@@ -414,6 +444,7 @@ export default function App() {
   const lastLeaderboardFetchAtRef = useRef<number>(0);
   const pendingForcedAuthErrorRef = useRef<AuthErrorInfo | null>(null);
   const adminToastTimerRef = useRef<number | null>(null);
+  const wasChristmasReleasedRef = useRef<boolean>(christmasReleased);
 
   const showAdminNoticeToast = useCallback((text: string, tone: 'warning' | 'info' | 'gift' = 'info') => {
     setAdminToast({ text, tone });
@@ -426,6 +457,55 @@ export default function App() {
     }, 5500);
     raceEngineRef.current?.showAdminBanner(text);
   }, []);
+
+  useEffect(() => {
+    const syncChristmas = () => {
+      const snap = getChristmasCountdown();
+      setChristmasCountdown(snap);
+      document.title = snap.released
+        ? 'Apex Overdrive — North Pole Winter Grand Prix'
+        : 'Apex Overdrive — 3D Arcade Combat Racing';
+
+      const earlyAccess = isChristmasEarlyAccess(
+        authUserRef.current?.email,
+        profileRef.current.playerName,
+        isKingAdmin(profileRef.current.playerName, authUserRef.current?.email),
+      );
+      if (!snap.released && !earlyAccess) {
+        if (profileRef.current.carModel === 'sleigh') {
+          const safeProfile: PlayerProfile = {
+            ...profileRef.current,
+            carModel: 'viper',
+          };
+          profileRef.current = safeProfile;
+          saveProfile(safeProfile);
+          setProfile(safeProfile);
+        }
+        if (selectedMapIdRef.current === 'christmas') {
+          saveSelectedMapId('canyon');
+          setSelectedMapId('canyon');
+          setActiveRaceMapId('canyon');
+          if (raceEngineRef.current && !raceEngineRef.current.isReplayActive()) {
+            setMinimapPath(raceEngineRef.current.setTrackMap('canyon'));
+          }
+        }
+      } else if (snap.released && !wasChristmasReleasedRef.current) {
+        wasChristmasReleasedRef.current = true;
+        showAdminNoticeToast(
+          'Christmas Update is LIVE! North Pole Express GP, 3D Holiday Wheel, Sleigh & New Power-Ups unlocked!',
+          'gift',
+        );
+      }
+    };
+
+    syncChristmas();
+    const timer = window.setInterval(syncChristmas, 1000);
+    window.addEventListener('apex:christmas_state', syncChristmas);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('apex:christmas_state', syncChristmas);
+    };
+  }, [showAdminNoticeToast]);
 
   const maybeAnnounceDailyStreak = useCallback(
     (streak: NonNullable<PlayerProfile['loginStreak']>, streakBroken: boolean) => {
@@ -487,6 +567,7 @@ export default function App() {
       await saveCloudProfile(pending.uid, pending.profile).catch((err) => {
         console.warn('Cloud profile sync failed (saved locally):', err);
       });
+      void syncRacerDirectoryEntry(pending.uid, pending.profile).catch(() => {});
       if (pending.profile.bestLapMs !== null && pending.profile.bestLapMs > 0) {
         await syncLeaderboardEntry(pending.uid, pending.profile)
           .then((didSync) => {
@@ -544,7 +625,25 @@ export default function App() {
       spectator = false,
       mapIdOverride?: TrackMapId,
     ) => {
-      const chosenMap = mapIdOverride ?? selectedMapIdRef.current ?? DEFAULT_TRACK_MAP_ID;
+      const email = authUserRef.current?.email;
+      const adminFlag = isKingAdmin(profileRef.current.playerName, email);
+      const chosenMap = sanitizePlayableMapId(
+        mapIdOverride ?? selectedMapIdRef.current ?? DEFAULT_TRACK_MAP_ID,
+        Date.now(),
+        email,
+        profileRef.current.playerName,
+        adminFlag,
+      );
+      const safeProfile: PlayerProfile = {
+        ...profileRef.current,
+        carModel: sanitizePlayableCarModel(
+          profileRef.current.carModel,
+          Date.now(),
+          email,
+          profileRef.current.playerName,
+          adminFlag,
+        ),
+      };
       if (isTrackWaitRef.current && !useSocket && socketRef.current?.connected) {
         socketRef.current.emit('wait:leave');
       }
@@ -571,7 +670,7 @@ export default function App() {
         isHost,
         socket: useSocket ? socketRef.current : null,
         startTimeMs,
-        profile: profileRef.current,
+        profile: safeProfile,
         spectator,
         mapId: chosenMap,
       };
@@ -596,10 +695,17 @@ export default function App() {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    const targetMap =
+    const email = authUserRef.current?.email;
+    const adminFlag = isKingAdmin(profileRef.current.playerName, email);
+    const targetMap = sanitizePlayableMapId(
       socketRef.current?.connected && arenaStateRef.current?.mapId
         ? arenaStateRef.current.mapId
-        : (selectedMapIdRef.current ?? DEFAULT_TRACK_MAP_ID);
+        : (selectedMapIdRef.current ?? DEFAULT_TRACK_MAP_ID),
+      Date.now(),
+      email,
+      profileRef.current.playerName,
+      adminFlag,
+    );
     const localId =
       socketRef.current?.connected && socketRef.current.id ? socketRef.current.id : 'local-player';
 
@@ -654,6 +760,13 @@ export default function App() {
         const streakSync = syncLoginStreak(cloud.loginStreak);
         const hydrated: PlayerProfile = {
           ...cloud,
+          carModel: sanitizePlayableCarModel(
+            cloud.carModel,
+            Date.now(),
+            user.email,
+            cloud.playerName,
+            isKingAdmin(cloud.playerName, user.email),
+          ),
           dailyMissions: ensureTodayMissions(cloud.dailyMissions),
           loginStreak: streakSync.streak,
         };
@@ -667,6 +780,7 @@ export default function App() {
             console.warn('Cloud streak sync failed (saved locally):', err);
           });
         }
+        void syncRacerDirectoryEntry(user.uid, hydrated).catch(() => {});
         maybeAnnounceDailyStreak(streakSync.streak, streakSync.streakBroken);
         if (hydrated.bestLapMs !== null && hydrated.bestLapMs > 0) {
           void syncLeaderboardEntry(user.uid, hydrated)
@@ -735,6 +849,49 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [authChecking, accountLocked, authUser?.uid, maybeAnnounceDailyStreak, syncProfileToCloud]);
+
+  // Real-time Firestore listener for incoming player-to-player coin presents
+  useEffect(() => {
+    if (!authUser || needsProfileSetup || adminBypassAuth) {
+      setIncomingGifts([]);
+      seenGiftIdsRef.current.clear();
+      pendingPresentAutoOpenRef.current = false;
+      return;
+    }
+
+    const unsubscribe = subscribeIncomingGifts(authUser.uid, (gifts) => {
+      setIncomingGifts(gifts);
+      const pending = gifts.filter((g) => g.status === 'pending');
+      let hasNewPending = false;
+      for (const g of pending) {
+        if (!seenGiftIdsRef.current.has(g.id)) {
+          seenGiftIdsRef.current.add(g.id);
+          hasNewPending = true;
+        }
+      }
+      if (hasNewPending) {
+        soundFX.playChatPing();
+        if (screenRef.current === 'playing' || screenRef.current === 'paused') {
+          pendingPresentAutoOpenRef.current = true;
+        } else {
+          setActivePresentModalOpen(true);
+        }
+      }
+    });
+
+    return () => unsubscribe();
+  }, [authUser, needsProfileSetup, adminBypassAuth]);
+
+  // Trigger queued 3D present unboxing once a race ends
+  useEffect(() => {
+    if (!pendingPresentAutoOpenRef.current) return;
+    if (screen === 'playing' || screen === 'paused') return;
+    const hasPending = incomingGifts.some((g) => g.status === 'pending');
+    pendingPresentAutoOpenRef.current = false;
+    if (hasPending) {
+      setActivePresentModalOpen(true);
+    }
+  }, [screen, incomingGifts]);
 
   // Live 45-second post-race join window countdown ticker
   useEffect(() => {
@@ -1034,14 +1191,23 @@ export default function App() {
         serverClockOffsetRef.current = state.serverNow - Date.now();
         setArenaState(state);
         if (state.mapId) {
-          saveSelectedMapId(state.mapId);
-          setSelectedMapId(state.mapId);
+          const email = authUserRef.current?.email;
+          const pName = profileRef.current.playerName;
+          const safeMapId = sanitizePlayableMapId(
+            state.mapId,
+            Date.now(),
+            email,
+            pName,
+            isKingAdmin(pName, email),
+          );
+          saveSelectedMapId(safeMapId);
+          setSelectedMapId(safeMapId);
           const onTitleOrWait =
             screenRef.current === 'title' ||
             (isTrackWaitRef.current && (screenRef.current === 'playing' || screenRef.current === 'paused'));
           if (onTitleOrWait && raceEngineRef.current && !raceEngineRef.current.isReplayActive()) {
-            setActiveRaceMapId(state.mapId);
-            setMinimapPath(raceEngineRef.current.setTrackMap(state.mapId));
+            setActiveRaceMapId(safeMapId);
+            setMinimapPath(raceEngineRef.current.setTrackMap(safeMapId));
           }
         }
       });
@@ -1109,7 +1275,15 @@ export default function App() {
           const spectator = Boolean(payload.spectatorIds?.includes(myId));
           const localStartTime =
             typeof payload.countdownMs === 'number' ? Date.now() + payload.countdownMs : payload.startTime;
-          const mapId = payload.mapId ?? selectedMapIdRef.current;
+          const email = authUserRef.current?.email;
+          const pName = profileRef.current.playerName;
+          const mapId = sanitizePlayableMapId(
+            payload.mapId ?? selectedMapIdRef.current,
+            Date.now(),
+            email,
+            pName,
+            isKingAdmin(pName, email),
+          );
           launchSimulation(payload.racers, myId, isHost, localStartTime, true, spectator, mapId);
         },
       );
@@ -1467,7 +1641,11 @@ export default function App() {
       return;
     }
 
-    engine.setTrackMap(selectedMapIdRef.current);
+    const initEmail = authUserRef.current?.email;
+    const initName = profileRef.current.playerName;
+    const initAdmin = isKingAdmin(initName, initEmail);
+    const safeInitialMap = sanitizePlayableMapId(selectedMapIdRef.current, Date.now(), initEmail, initName, initAdmin);
+    engine.setTrackMap(safeInitialMap);
     setMinimapPath(engine.getMinimapPath());
     raceEngineRef.current = engine;
 
@@ -1483,10 +1661,15 @@ export default function App() {
       }
     } else if (pendingTrackWaitRef.current) {
       pendingTrackWaitRef.current = false;
-      const targetMap =
+      const targetMap = sanitizePlayableMapId(
         socketRef.current?.connected && arenaStateRef.current?.mapId
           ? arenaStateRef.current.mapId
-          : (selectedMapIdRef.current ?? DEFAULT_TRACK_MAP_ID);
+          : (selectedMapIdRef.current ?? DEFAULT_TRACK_MAP_ID),
+        Date.now(),
+        initEmail,
+        initName,
+        initAdmin,
+      );
       const localId =
         socketRef.current?.connected && socketRef.current.id ? socketRef.current.id : 'local-player';
       engine.startTrackWait({
@@ -1525,9 +1708,16 @@ export default function App() {
     const p = profileRef.current;
     let garage: GarageTurntableEngine;
     try {
-      garage = new GarageTurntableEngine(garageMountRef.current, p.carModel, p.paintColor, p.upgrades, () => {
-        setWebglError('WebGL graphics context was lost. Click Retry 3D Engine to recover.');
-      });
+      garage = new GarageTurntableEngine(
+        garageMountRef.current,
+        p.carModel,
+        p.paintColor,
+        p.upgrades,
+        () => {
+          setWebglError('WebGL graphics context was lost. Click Retry 3D Engine to recover.');
+        },
+        p.customization,
+      );
       setWebglError(null);
     } catch (err) {
       const msg =
@@ -1548,7 +1738,7 @@ export default function App() {
   // Sync Garage 3D car & Lobby server state whenever profile changes
   useEffect(() => {
     if (garageEngineRef.current) {
-      garageEngineRef.current.updateCar(profile.carModel, profile.paintColor, profile.upgrades);
+      garageEngineRef.current.updateCar(profile.carModel, profile.paintColor, profile.upgrades, profile.customization);
     }
     if (screen === 'title' && raceEngineRef.current && !raceEngineRef.current.isReplayActive()) {
       raceEngineRef.current.setTitleShowcase(profile);
@@ -1558,6 +1748,7 @@ export default function App() {
         carModel: profile.carModel,
         paintColor: profile.paintColor,
         upgrades: profile.upgrades,
+        customization: profile.customization,
         playerName: profile.playerName,
       });
     }
@@ -1577,6 +1768,7 @@ export default function App() {
       carModel: p.carModel,
       paintColor: p.paintColor,
       upgrades: p.upgrades,
+      customization: p.customization,
     });
   }, []);
 
@@ -1586,6 +1778,15 @@ export default function App() {
 
   const handleSelectMap = useCallback(
     (mapId: TrackMapId) => {
+      const email = authUserRef.current?.email;
+      const pName = profileRef.current.playerName;
+      if (!isTrackMapUnlocked(mapId, Date.now(), email, pName, isKingAdmin(pName, email))) {
+        showAdminNoticeToast(
+          'North Pole Express GP unlocks when the Christmas countdown hits 00:00:00!',
+          'warning',
+        );
+        return;
+      }
       if (socketRef.current?.connected) {
         if (arenaStateRef.current?.phase === 'racing') {
           showAdminNoticeToast('Wait until the current race finishes before voting for the next map.', 'warning');
@@ -1716,6 +1917,7 @@ export default function App() {
           carModel: p.carModel,
           paintColor: p.paintColor,
           upgrades: p.upgrades,
+          customization: p.customization,
         },
         ...BOT_FALLBACK_ROSTER.map((b, i) => ({
           id: `bot-${i + 1}`,
@@ -1792,6 +1994,7 @@ export default function App() {
         !adminOpenRef.current &&
         !showCasesRef.current &&
         !showChristmasWheelRef.current &&
+        !showAdventCalendarRef.current &&
         !showAuthModalRef.current &&
         !showWelcomeModalRef.current &&
         !showStreakHistoryRef.current &&
@@ -1810,6 +2013,10 @@ export default function App() {
         if (showWelcomeModalRef.current) {
           markWelcomeGuideSeen();
           setShowWelcomeModal(false);
+          return;
+        }
+        if (showAdventCalendarRef.current) {
+          setShowAdventCalendar(false);
           return;
         }
         if (showChristmasWheelRef.current) {
@@ -1864,6 +2071,7 @@ export default function App() {
         !showLobbyRef.current &&
         !showCasesRef.current &&
         !showChristmasWheelRef.current &&
+        !showAdventCalendarRef.current &&
         !showNamePickerRef.current &&
         !showStreakHistoryRef.current
       ) {
@@ -2398,6 +2606,7 @@ export default function App() {
     setAuthError(null);
     try {
       const created = await createCloudProfile(user.uid, base);
+      void syncRacerDirectoryEntry(user.uid, created).catch(() => {});
       if (created.bestLapMs !== null && created.bestLapMs > 0) {
         void syncLeaderboardEntry(user.uid, created)
           .then(() => loadLeaderboard(true))
@@ -2525,18 +2734,101 @@ export default function App() {
     });
   };
 
+  const handleSelectTrail = useCallback(
+    (trailId: TrailEffectId) => {
+      const current = profileRef.current;
+      if (
+        trailId !== 'none' &&
+        !current.unlockedTrails?.includes(trailId) &&
+        !current.adventClaims?.[24]
+      ) {
+        showAdminNoticeToast('Unlock the Aurora Noel Trail by opening Door #24 in the Adventskalender!', 'warning');
+        return;
+      }
+      soundFX.playUpgradeClick();
+      const baseCustom = current.customization ?? {
+        livery: 'none',
+        rimFinish: 'titanium',
+        underglowColor: '#00f0ff',
+        trailEffect: 'none',
+      };
+      const next: PlayerProfile = {
+        ...current,
+        customization: {
+          ...baseCustom,
+          trailEffect: trailId,
+        },
+      };
+      profileRef.current = next;
+      saveProfile(next);
+      syncProfileToCloud(next, true);
+      setProfile(next);
+    },
+    [showAdminNoticeToast, syncProfileToCloud],
+  );
+
+  const handleSelectLivery = useCallback(
+    (livery: LiveryPattern) => {
+      soundFX.playUpgradeClick();
+      const current = profileRef.current;
+      const baseCustom = current.customization ?? {
+        livery: 'none',
+        rimFinish: 'titanium',
+        underglowColor: '#00f0ff',
+        trailEffect: 'none',
+      };
+      const next: PlayerProfile = {
+        ...current,
+        customization: {
+          ...baseCustom,
+          livery,
+        },
+      };
+      profileRef.current = next;
+      saveProfile(next);
+      syncProfileToCloud(next, true);
+      setProfile(next);
+    },
+    [syncProfileToCloud],
+  );
+
+  const handleSelectRimFinish = useCallback(
+    (rimFinish: RimFinish) => {
+      soundFX.playUpgradeClick();
+      const current = profileRef.current;
+      const baseCustom = current.customization ?? {
+        livery: 'none',
+        rimFinish: 'titanium',
+        underglowColor: '#00f0ff',
+        trailEffect: 'none',
+      };
+      const next: PlayerProfile = {
+        ...current,
+        customization: {
+          ...baseCustom,
+          rimFinish,
+        },
+      };
+      profileRef.current = next;
+      saveProfile(next);
+      syncProfileToCloud(next, true);
+      setProfile(next);
+    },
+    [syncProfileToCloud],
+  );
+
   const handleSelectOrUnlockCar = (carId: CarModelId) => {
     soundFX.ensureUnlocked();
     const email = authUserRef.current?.email;
-    const sleighAccessible = canAccessSleigh(email, profileRef.current.playerName, isAdmin);
-    if (carId === 'sleigh' && !profileRef.current.unlockedCars.includes('sleigh') && !sleighAccessible) {
+    const adminFlag = isKingAdmin(profileRef.current.playerName, email);
+    if (carId === 'sleigh' && !canAccessSleigh(email, profileRef.current.playerName, adminFlag)) {
       showAdminNoticeToast(
-        'Crimson Noel Sleigh & Holiday Wheel unlock when the 24h Christmas countdown hits 00:00:00!',
+        'Crimson Noel Sleigh & Holiday Wheel unlock when the Christmas countdown hits 00:00:00!',
         'warning',
       );
       return;
     }
-    const next = purchaseOrSelectCar(profileRef.current, carId, isAdmin, email);
+    const next = purchaseOrSelectCar(profileRef.current, carId, adminFlag, email);
     if (next) {
       soundFX.playPowerUpChime();
       setProfile(next);
@@ -2674,6 +2966,11 @@ export default function App() {
   };
 
   const handleEquipAdminSleigh = useCallback(() => {
+    const email = authUserRef.current?.email;
+    if (!canAccessSleigh(email, profileRef.current.playerName, true)) {
+      showAdminNoticeToast('Crimson Noel Sleigh unlocks when the Christmas countdown hits 00:00:00!', 'warning');
+      return;
+    }
     const next = equipAdminSleigh(profileRef.current, authUserRef.current?.email);
     if (!next) return;
     soundFX.playPowerUpChime();
@@ -2682,7 +2979,7 @@ export default function App() {
     syncProfileToCloud(next, true);
     setProfile(next);
     showAdminNoticeToast(
-      `Crimson Noel Sleigh #${String(next.sleighSerial ?? 1).padStart(3, '0')}/359 equipped (Early Admin Access)!`,
+      `Crimson Noel Sleigh #${String(next.sleighSerial ?? 1).padStart(3, '0')}/359 equipped!`,
       'gift',
     );
   }, [showAdminNoticeToast, syncProfileToCloud]);
@@ -2952,15 +3249,17 @@ export default function App() {
         />
       )}
 
-      {/* Subtle GPU Snowfall on Title & Garage Screens */}
-      {(screen === 'title' || screen === 'garage') && <SnowfallOverlay />}
+      {/* Subtle GPU Snowfall on Title & Garage Screens once Christmas update releases */}
+      {christmasReleased && (screen === 'title' || screen === 'garage') && <SnowfallOverlay />}
 
       {/* TITLE SCREEN OVERLAY — perimeter motorsport layout keeping center 3D car open */}
       {screen === 'title' && !replayHud.active && (() => {
         const todayMissions = ensureTodayMissions(profile.dailyMissions);
         return (
         <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-5 sm:p-7 md:p-9 overflow-y-auto">
-          <div className="xmas-candy-bar fixed inset-x-0 top-0 h-[3px] z-30 opacity-90" aria-hidden="true" />
+          {christmasReleased && (
+            <div className="xmas-candy-bar fixed inset-x-0 top-0 h-[3px] z-30 opacity-90" aria-hidden="true" />
+          )}
           {/* Minimal Unboxed Top Bar */}
           <div className="flex items-center justify-between shrink-0 gap-4">
             <div className="pointer-events-auto flex items-center gap-2.5 text-xs font-medium text-slate-300 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
@@ -3030,14 +3329,49 @@ export default function App() {
                   </>
                 )}
               </div>
+              {(christmasReleased || isChristmasEarlyAccess(authUser?.email, profile.playerName, isAdmin)) && (
+                <>
+                  <button
+                    onClick={handleOpenChristmasWheel}
+                    className="h-9 px-3.5 rounded-md bg-rose-500/20 border border-rose-400/55 hover:bg-rose-500/35 text-rose-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_2px_12px_rgba(244,63,94,0.28)] whitespace-nowrap"
+                    title="Holiday Wheel & Sleigh Countdown (359 Copies)"
+                  >
+                    <Gift className="w-4 h-4 text-rose-300" />
+                    Holiday Wheel
+                  </button>
+                  <button
+                    onClick={() => setShowAdventCalendar(true)}
+                    className="h-9 px-3.5 rounded-md bg-red-500/20 border border-red-400/55 hover:bg-red-500/35 text-red-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_2px_12px_rgba(239,68,68,0.28)] whitespace-nowrap"
+                    title="Weihnachts-Adventskalender (24 Türchen)"
+                  >
+                    <CalendarDays className="w-4 h-4 text-red-300" />
+                    Adventskalender
+                  </button>
+                </>
+              )}
               <button
-                onClick={handleOpenChristmasWheel}
-                className="h-9 px-3.5 rounded-md bg-rose-500/20 border border-rose-400/55 hover:bg-rose-500/35 text-rose-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_2px_12px_rgba(244,63,94,0.28)] whitespace-nowrap"
-                title="Holiday Wheel & Sleigh Countdown (359 Copies)"
+                type="button"
+                onClick={() => {
+                  setSendMoneyRecipientName(null);
+                  setShowSendMoney(true);
+                }}
+                className="h-9 px-3 rounded-md bg-amber-400/15 border border-amber-400/45 hover:bg-amber-400/25 text-amber-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                title="Send CR Coins & 3D Presents to Other Racers"
               >
-                <Gift className="w-4 h-4 text-rose-300" />
-                Holiday Wheel
+                <Gift className="w-3.5 h-3.5 text-amber-300" />
+                Send CR
               </button>
+              {incomingGifts.some((g) => g.status === 'pending') && (
+                <button
+                  type="button"
+                  onClick={() => setActivePresentModalOpen(true)}
+                  className="h-9 px-3 rounded-md bg-emerald-500/22 border border-emerald-400/60 hover:bg-emerald-500/35 text-emerald-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                  title="Open Waiting 3D Presents"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                  Presents ({incomingGifts.filter((g) => g.status === 'pending').length})
+                </button>
+              )}
               <button
                 onClick={() => setShowCases(true)}
                 className="h-9 px-3.5 rounded-md bg-amber-500/25 border border-amber-400/60 hover:bg-amber-500/40 text-amber-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_2px_12px_rgba(245,158,11,0.3)]"
@@ -3100,19 +3434,31 @@ export default function App() {
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mt-auto pt-6">
             <div className="space-y-4 max-w-md">
               <div className="drop-shadow-[0_6px_22px_rgba(0,0,0,0.88)] select-none" aria-label="Apex Overdrive">
-                <div className="flex items-center gap-2 mb-1">
-                  <Snowflake className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
-                  <span className="font-display text-[11px] font-bold tracking-[0.22em] text-amber-200 uppercase">
-                    Winter Holiday Grand Prix
-                  </span>
-                </div>
+                {christmasReleased && (
+                  <div className="flex items-center gap-2 mb-1">
+                    <Snowflake className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
+                    <span className="font-display text-[11px] font-bold tracking-[0.22em] text-amber-200 uppercase">
+                      Winter Holiday Grand Prix
+                    </span>
+                  </div>
+                )}
                 <div className="font-display font-extrabold italic tracking-tight leading-[0.88] text-5xl sm:text-6xl text-white">
                   APEX
                 </div>
-                <div className="font-display font-bold italic tracking-[0.14em] leading-none text-2xl sm:text-3xl text-amber-100 mt-1">
+                <div
+                  className={`font-display font-bold italic tracking-[0.14em] leading-none text-2xl sm:text-3xl mt-1 ${
+                    christmasReleased ? 'text-amber-100' : 'text-white/90'
+                  }`}
+                >
                   OVERDRIVE
                 </div>
-                <div className="mt-2.5 h-[2px] w-48 bg-gradient-to-r from-[#e11d48] via-[#fbbf24] to-emerald-400/30" />
+                <div
+                  className={
+                    christmasReleased
+                      ? 'mt-2.5 h-[2px] w-48 bg-gradient-to-r from-[#e11d48] via-[#fbbf24] to-emerald-400/30'
+                      : 'mt-2.5 h-[2px] w-44 bg-[#ff3b1f]'
+                  }
+                />
               </div>
 
               {/* Compact 4-Map Voting / Selector Strip */}
@@ -3146,33 +3492,48 @@ export default function App() {
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       {TRACK_MAPS.map((map) => {
+                        const mapUnlocked =
+                          isTrackMapUnlocked(map.id, Date.now(), authUser?.email, profile.playerName, isAdmin) ||
+                          christmasReleased;
                         const voteCount = socketConnected && arenaState ? (arenaState.mapVotes[map.id] ?? 0) : 0;
                         const votePct = totalVotes > 0 ? Math.round((voteCount / totalVotes) * 100) : 0;
                         const isMyVote = socketConnected ? myVote === map.id : false;
                         const isLeading = socketConnected
                           ? totalVotes > 0 && leadingMapId === map.id
                           : selectedMapId === map.id;
-                        const locked = socketConnected && arenaState?.phase === 'racing';
+                        const locked = !mapUnlocked || (socketConnected && arenaState?.phase === 'racing');
                         return (
                           <button
                             key={map.id}
                             type="button"
                             disabled={locked}
                             onClick={() => handleSelectMap(map.id)}
-                            title={`${map.name} · ${map.difficulty} (${map.lengthLabel})`}
+                            title={
+                              !mapUnlocked
+                                ? `${map.name} · Unlocks in ${christmasCountdown.formatted}`
+                                : `${map.name} · ${map.difficulty} (${map.lengthLabel})`
+                            }
                             className={`rounded-md border px-2.5 py-1.5 text-left transition-colors ${
                               locked ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'
                             } ${
-                              isMyVote
-                                ? 'bg-sky-500/[0.2] border-sky-300/80 text-white shadow-[0_2px_10px_rgba(56,189,248,0.22)]'
-                                : isLeading
-                                  ? 'bg-[#091821]/92 border-amber-400/65 text-white shadow-[0_2px_12px_rgba(251,191,36,0.18)]'
-                                  : 'bg-[#08131a]/78 hover:bg-[#0e1f29]/92 border-white/14 text-slate-200'
+                              !mapUnlocked
+                                ? 'bg-[#090b10]/65 border-amber-400/20 text-slate-400'
+                                : isMyVote
+                                  ? 'bg-sky-500/[0.2] border-sky-300/80 text-white shadow-[0_2px_10px_rgba(56,189,248,0.22)]'
+                                  : isLeading
+                                    ? christmasReleased
+                                      ? 'bg-[#091821]/92 border-amber-400/65 text-white shadow-[0_2px_12px_rgba(251,191,36,0.18)]'
+                                      : 'bg-[#0b1220]/90 border-white/45 text-white'
+                                    : christmasReleased
+                                      ? 'bg-[#08131a]/78 hover:bg-[#0e1f29]/92 border-white/14 text-slate-200'
+                                      : 'bg-[#090b10]/76 hover:bg-[#121722]/90 border-white/12 text-slate-300'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1 text-[11px] font-semibold">
                               <span className="flex items-center gap-1.5 truncate">
-                                {map.id === 'christmas' ? (
+                                {!mapUnlocked ? (
+                                  <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+                                ) : map.id === 'christmas' ? (
                                   <Snowflake className="w-3 h-3 text-sky-300 shrink-0" />
                                 ) : (
                                   <span
@@ -3182,13 +3543,19 @@ export default function App() {
                                 )}
                                 <span className="truncate">{map.shortName}</span>
                               </span>
-                              {socketConnected && (
-                                <span className="font-mono text-[10px] text-slate-200 tabular-nums shrink-0">
-                                  {voteCount}v
+                              {!mapUnlocked ? (
+                                <span className="font-mono text-[9px] text-amber-300 tabular-nums shrink-0">
+                                  Soon
                                 </span>
+                              ) : (
+                                socketConnected && (
+                                  <span className="font-mono text-[10px] text-slate-200 tabular-nums shrink-0">
+                                    {voteCount}v
+                                  </span>
+                                )
                               )}
                             </div>
-                            {socketConnected && (
+                            {mapUnlocked && socketConnected && (
                               <>
                                 <div className="mt-1 h-0.5 w-full rounded-full bg-white/10 overflow-hidden">
                                   <div
@@ -3278,8 +3645,10 @@ export default function App() {
                               ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-100 hover:bg-emerald-500/35'
                               : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold shadow-[0_6px_20px_rgba(16,185,129,0.28)]'
                             : needsMapVote
-                              ? 'bg-[#08131a]/88 border border-amber-400/55 text-amber-200 hover:bg-amber-500/15'
-                              : 'bg-[#dc2638] hover:bg-[#ef4444] text-white shadow-[0_6px_22px_rgba(220,38,56,0.36)]'
+                              ? 'bg-[#090b10]/88 border border-amber-400/55 text-amber-200 hover:bg-amber-500/15'
+                              : christmasReleased
+                                ? 'bg-[#dc2638] hover:bg-[#ef4444] text-white shadow-[0_6px_22px_rgba(220,38,56,0.36)]'
+                                : 'bg-[#ff3b1f] hover:bg-[#ff5138] text-white'
                       }`}
                     >
                       {racingLock ? (
@@ -3348,6 +3717,18 @@ export default function App() {
                 >
                   <Package className="w-4 h-4 text-amber-400" />
                   Loot Cases
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatOpen(false);
+                    setShowAdventCalendar(true);
+                  }}
+                  className="rounded-md bg-gradient-to-r from-red-600/30 to-amber-500/25 hover:from-red-600/45 hover:to-amber-500/40 border border-red-400/55 text-red-100 px-4 py-3 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-all shadow-[0_4px_15px_rgba(220,38,38,0.25)] whitespace-nowrap"
+                >
+                  <Gift className="w-4 h-4 text-amber-300" />
+                  Adventskalender
                 </button>
 
                 <button
@@ -3422,13 +3803,23 @@ export default function App() {
               />
 
               {/* Compact Single-Surface Daily Missions Ledger */}
-              <div className="pointer-events-auto w-full rounded-lg bg-[#08131a]/84 border border-amber-400/25 px-4 py-3">
+              <div
+                className={`pointer-events-auto w-full rounded-lg border px-4 py-3 ${
+                  christmasReleased
+                    ? 'bg-[#08131a]/84 border-amber-400/25'
+                    : 'bg-[#090b10]/82 border-white/12'
+                }`}
+              >
                 <div className="flex items-center justify-between pb-2 border-b border-white/10">
                   <div className="flex items-center gap-1.5">
-                    <Target className="w-3.5 h-3.5 text-amber-300" />
-                    <span className="font-display text-xs font-bold tracking-wide text-white">Holiday Missions</span>
+                    <Target className={`w-3.5 h-3.5 ${christmasReleased ? 'text-amber-300' : 'text-[#ff3b1f]'}`} />
+                    <span className="font-display text-xs font-bold tracking-wide text-white">
+                      {christmasReleased ? 'Holiday Missions' : 'Daily Missions'}
+                    </span>
                   </div>
-                  <span className="font-mono text-[10px] text-amber-200/75 tabular-nums">{todayMissions.dateKey}</span>
+                  <span className={`font-mono text-[10px] tabular-nums ${christmasReleased ? 'text-amber-200/75' : 'text-slate-400'}`}>
+                    {todayMissions.dateKey}
+                  </span>
                 </div>
 
                 <div className="divide-y divide-white/8">
@@ -3475,6 +3866,9 @@ export default function App() {
           userEmail={authUser?.email ?? null}
           onOpenAdmin={() => setAdminOpen(true)}
           onSelectPaint={handleSelectPaint}
+          onSelectLivery={handleSelectLivery}
+          onSelectRimFinish={handleSelectRimFinish}
+          onSelectTrail={handleSelectTrail}
           onSelectOrUnlockCar={handleSelectOrUnlockCar}
           onUpgrade={handleUpgrade}
           onCameraPreset={(p) => garageEngineRef.current?.setCameraPreset(p)}
@@ -3633,6 +4027,11 @@ export default function App() {
           onAdminKickPlayer={handleAdminKickPlayer}
           onAdminAnnounce={handleAdminAnnounce}
           onOpenChristmasWheel={handleOpenChristmasWheel}
+          onOpenSendMoney={(recipientName) => {
+            setShowLobby(false);
+            setSendMoneyRecipientName(recipientName ?? null);
+            setShowSendMoney(true);
+          }}
           onClose={() => setShowLobby(false)}
         />
       )}
@@ -3688,6 +4087,69 @@ export default function App() {
           onClose={handleCloseChristmasWheel}
         />
       )}
+
+      {/* CHRISTMAS ADVENT CALENDAR MODAL (24 Daily Holiday Doors) */}
+      {!accountLocked && showAdventCalendar && (
+        <AdventCalendarModal
+          profile={profile}
+          onUpdateProfile={(updater) => {
+            const next = typeof updater === 'function' ? updater(profileRef.current) : updater;
+            profileRef.current = next;
+            saveProfile(next);
+            syncProfileToCloud(next, true);
+            setProfile(next);
+          }}
+          onClose={() => setShowAdventCalendar(false)}
+        />
+      )}
+
+      {/* SEND MONEY & PRESENTS MODAL */}
+      {!accountLocked && showSendMoney && (
+        <SendMoneyModal
+          authUid={authUser?.uid ?? null}
+          profile={profile}
+          infiniteCoins={infiniteTokens}
+          onlinePlayers={publicOnlinePlayers}
+          incomingGifts={incomingGifts}
+          initialRecipientName={sendMoneyRecipientName}
+          onUpdateProfile={(next) => {
+            profileRef.current = next;
+            saveProfile(next);
+            setProfile(next);
+          }}
+          onOpenPresent={() => {
+            setShowSendMoney(false);
+            setActivePresentModalOpen(true);
+          }}
+          onOpenSignIn={() => {
+            setShowSendMoney(false);
+            setAuthError(null);
+            setAuthNotice(null);
+            setShowAuthModal(true);
+          }}
+          onClose={() => setShowSendMoney(false)}
+        />
+      )}
+
+      {/* LIVE 3D PRESENT UNBOXING MODAL (When another racer sends you CR) */}
+      {!accountLocked && activePresentModalOpen && authUser && (() => {
+        const unopened = incomingGifts.filter((g) => g.status === 'pending');
+        if (unopened.length === 0) return null;
+        return (
+          <PresentOpeningModal
+            gifts={unopened}
+            authUid={authUser.uid}
+            profile={profile}
+            onClaimedProfile={(nextProfile, _giftId, amount) => {
+              profileRef.current = nextProfile;
+              saveProfile(nextProfile);
+              setProfile(nextProfile);
+              showAdminNoticeToast(`Unwrapped +${amount.toLocaleString()} CR gift!`, 'gift');
+            }}
+            onClose={() => setActivePresentModalOpen(false)}
+          />
+        );
+      })()}
 
       {/* Floating Admin Notice / Reward Banner outside active racing */}
       {!accountLocked && adminToast && screen !== 'playing' && screen !== 'paused' && (

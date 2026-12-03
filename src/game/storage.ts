@@ -5,11 +5,13 @@ import type {
   PlayerProfile,
   RimFinish,
   TrackMapId,
+  TrailEffectId,
   TuningConfig,
   UpgradeKey,
 } from '../shared/types';
 import { CAR_MODELS, DEFAULT_CUSTOMIZATION, DEFAULT_TUNING, getUpgradeCost } from './catalog';
 import { DEFAULT_TRACK_MAP_ID, VALID_TRACK_MAP_IDS } from './maps';
+import { canAccessSleigh, isTrackMapUnlocked, sanitizePlayableCarModel } from './christmasEvent';
 import { ensureTodayMissions } from './missions';
 import { syncLoginStreak } from './streak';
 
@@ -113,7 +115,7 @@ export function markDailyLoginRewardClaimed(dateKey: string): void {
 export function loadSelectedMapId(): TrackMapId {
   try {
     const raw = window.localStorage.getItem(SELECTED_MAP_KEY);
-    if (raw && VALID_TRACK_MAP_IDS.has(raw)) {
+    if (raw && VALID_TRACK_MAP_IDS.has(raw) && isTrackMapUnlocked(raw)) {
       return raw as TrackMapId;
     }
   } catch {
@@ -144,6 +146,7 @@ export function clearStoredProfile(): void {
 
 const VALID_LIVERIES: ReadonlySet<LiveryPattern> = new Set(['none', 'stripes', 'carbon_hood', 'two_tone']);
 const VALID_RIMS: ReadonlySet<RimFinish> = new Set(['titanium', 'bronze', 'carbon', 'neon']);
+const VALID_TRAILS: ReadonlySet<TrailEffectId> = new Set(['none', 'aurora_holiday']);
 
 function sanitizeTuneVal(v: unknown): number {
   if (typeof v !== 'number' || Number.isNaN(v)) return 0;
@@ -169,7 +172,11 @@ export function sanitizeCustomization(raw: Partial<PlayerCustomization> | undefi
     typeof raw?.underglowColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.underglowColor.trim())
       ? raw.underglowColor.trim()
       : DEFAULT_CUSTOMIZATION.underglowColor;
-  return { livery, rimFinish, underglowColor };
+  const trailEffect =
+    typeof raw?.trailEffect === 'string' && VALID_TRAILS.has(raw.trailEffect as TrailEffectId)
+      ? (raw.trailEffect as TrailEffectId)
+      : 'none';
+  return { livery, rimFinish, underglowColor, trailEffect };
 }
 
 function sanitizeBestLapsByMap(raw: unknown): Partial<Record<TrackMapId, number>> {
@@ -181,6 +188,33 @@ function sanitizeBestLapsByMap(raw: unknown): Partial<Record<TrackMapId, number>
     }
   }
   return clean;
+}
+
+function sanitizeAdventClaims(raw: unknown): Record<number, boolean> {
+  const clean: Record<number, boolean> = {};
+  if (!raw || typeof raw !== 'object') return clean;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const day = Number(k);
+    if (Number.isInteger(day) && day >= 1 && day <= 24 && Boolean(v)) {
+      clean[day] = true;
+    }
+  }
+  return clean;
+}
+
+function sanitizeUnlockedTrails(raw: unknown, adventClaims?: Record<number, boolean>): TrailEffectId[] {
+  const set = new Set<TrailEffectId>();
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && VALID_TRAILS.has(item as TrailEffectId) && item !== 'none') {
+        set.add(item as TrailEffectId);
+      }
+    }
+  }
+  if (adventClaims?.[24]) {
+    set.add('aurora_holiday');
+  }
+  return Array.from(set);
 }
 
 const DEFAULT_PROFILE: PlayerProfile = {
@@ -198,6 +232,7 @@ const DEFAULT_PROFILE: PlayerProfile = {
   },
   tuning: { ...DEFAULT_TUNING },
   customization: { ...DEFAULT_CUSTOMIZATION },
+  unlockedTrails: [],
   wins: 0,
   racesPlayed: 0,
   cupsWon: 0,
@@ -217,7 +252,9 @@ export function createFreshDefaultProfile(playerName = 'APEX-01'): PlayerProfile
     upgrades: { ...DEFAULT_PROFILE.upgrades },
     tuning: { ...DEFAULT_TUNING },
     customization: { ...DEFAULT_CUSTOMIZATION },
+    unlockedTrails: [],
     bestLapsByMap: {},
+    adventClaims: {},
     dailyMissions: ensureTodayMissions(),
     loginStreak: syncLoginStreak().streak,
   };
@@ -277,7 +314,7 @@ export function loadProfile(): PlayerProfile {
           ),
         )
       : [];
-    const carModel: CarModelId =
+    const rawCarModel: CarModelId =
       typeof parsed.carModel === 'string' && VALID_CAR_MODELS.has(parsed.carModel)
         ? (parsed.carModel as CarModelId)
         : 'viper';
@@ -285,6 +322,7 @@ export function loadProfile(): PlayerProfile {
       typeof parsed.playerName === 'string' && parsed.playerName.trim()
         ? parsed.playerName.slice(0, 14)
         : DEFAULT_PROFILE.playerName;
+    const carModel: CarModelId = sanitizePlayableCarModel(rawCarModel, Date.now(), null, playerName);
     const syncedStreak = syncLoginStreak(parsed.loginStreak);
     const sleighSerial =
       typeof parsed.sleighSerial === 'number' &&
@@ -297,6 +335,12 @@ export function loadProfile(): PlayerProfile {
       typeof parsed.lastFreeSpinDateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.lastFreeSpinDateKey)
         ? parsed.lastFreeSpinDateKey
         : '';
+    const adventClaims = sanitizeAdventClaims(parsed.adventClaims);
+    const unlockedTrails = sanitizeUnlockedTrails(parsed.unlockedTrails, adventClaims);
+    const custom = sanitizeCustomization(parsed.customization);
+    if (custom.trailEffect && custom.trailEffect !== 'none' && !unlockedTrails.includes(custom.trailEffect)) {
+      custom.trailEffect = 'none';
+    }
 
     const result: PlayerProfile = {
       playerName,
@@ -312,7 +356,8 @@ export function loadProfile(): PlayerProfile {
         armor: clampLevel(parsed.upgrades?.armor),
       },
       tuning: sanitizeTuning(parsed.tuning),
-      customization: sanitizeCustomization(parsed.customization),
+      customization: custom,
+      unlockedTrails,
       wins: typeof parsed.wins === 'number' && parsed.wins >= 0 ? Math.floor(parsed.wins) : 0,
       racesPlayed:
         typeof parsed.racesPlayed === 'number' && parsed.racesPlayed >= 0 ? Math.floor(parsed.racesPlayed) : 0,
@@ -324,6 +369,7 @@ export function loadProfile(): PlayerProfile {
       sleighSerial,
       lastFreeSpinDateKey,
       infiniteCoins: isKingAdmin(playerName) ? Boolean(parsed.infiniteCoins) : false,
+      adventClaims,
       dailyMissions: ensureTodayMissions(parsed.dailyMissions),
       loginStreak: syncedStreak.streak,
     };
@@ -383,9 +429,12 @@ export function purchaseUpgrade(
 export function purchaseOrSelectCar(
   profile: PlayerProfile,
   carId: CarModelId,
-  allowEarlySleigh = false,
+  _allowEarlySleigh = false,
   userEmail?: string | null,
 ): PlayerProfile | null {
+  if (carId === 'sleigh' && !canAccessSleigh(userEmail, profile.playerName, _allowEarlySleigh)) {
+    return null;
+  }
   if (profile.unlockedCars.includes(carId)) {
     const next = { ...profile, carModel: carId };
     saveProfile(next);
@@ -394,9 +443,6 @@ export function purchaseOrSelectCar(
   const spec = CAR_MODELS.find((c) => c.id === carId);
   if (!spec) return null;
   if (spec.wheelOnly) {
-    if (carId === 'sleigh' && allowEarlySleigh && isKingAdmin(profile.playerName, userEmail)) {
-      return equipAdminSleigh(profile, userEmail);
-    }
     return null;
   }
   const infinite = hasInfiniteCoins(profile, userEmail);
@@ -416,6 +462,7 @@ export function equipAdminSleigh(
   userEmail?: string | null,
 ): PlayerProfile | null {
   if (!isKingAdmin(profile.playerName, userEmail)) return null;
+  if (!canAccessSleigh(userEmail, profile.playerName, true)) return null;
   const unlockedCars = profile.unlockedCars.includes('sleigh')
     ? profile.unlockedCars
     : ([...profile.unlockedCars, 'sleigh'] as CarModelId[]);

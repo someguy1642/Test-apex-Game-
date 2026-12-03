@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { ArenaStatePayload, DailyMission, PodiumEntry, TrackMapId } from '../shared/types';
 import { TRACK_MAPS, getTrackMapConfig } from '../game/maps';
+import { isChristmasReleased, isTrackMapUnlocked } from '../game/christmasEvent';
 import { formatStreakMultiplier } from '../game/streak';
 
 function formatTime(ms: number | null): string {
@@ -332,6 +333,7 @@ export const PodiumModal: React.FC<PodiumModalProps> = ({
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {TRACK_MAPS.map((map) => {
+                    const mapUnlocked = isTrackMapUnlocked(map.id) || isChristmasReleased();
                     const votes = arenaState.mapVotes[map.id] ?? 0;
                     const isMyVote = myVotedMapId === map.id;
                     const isLeading = totalMapVotes > 0 && arenaState.mapId === map.id;
@@ -339,28 +341,36 @@ export const PodiumModal: React.FC<PodiumModalProps> = ({
                       <button
                         key={map.id}
                         type="button"
+                        disabled={!mapUnlocked}
                         onClick={() => onVoteMap(map.id)}
-                        className={`rounded border px-2 py-1.5 text-left cursor-pointer transition-colors ${
-                          isMyVote
-                            ? 'bg-sky-500/20 border-sky-400/75 text-white'
-                            : isLeading
-                              ? 'bg-white/[0.1] border-white/45 text-white'
-                              : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-slate-300'
+                        title={!mapUnlocked ? 'Unlocks when the Christmas countdown ends' : map.name}
+                        className={`rounded border px-2 py-1.5 text-left transition-colors ${
+                          !mapUnlocked
+                            ? 'bg-white/[0.02] border-white/10 text-slate-500 opacity-60 cursor-not-allowed'
+                            : isMyVote
+                              ? 'bg-sky-500/20 border-sky-400/75 text-white cursor-pointer'
+                              : isLeading
+                                ? 'bg-white/[0.1] border-white/45 text-white cursor-pointer'
+                                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-slate-300 cursor-pointer'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1 text-[10px] font-semibold">
                           <span className="flex items-center gap-1 truncate">
-                            <span
-                              className="w-1.5 h-1.5 rounded-xs shrink-0"
-                              style={{ backgroundColor: map.accentHex }}
-                            />
+                            {!mapUnlocked ? (
+                              <Lock className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                            ) : (
+                              <span
+                                className="w-1.5 h-1.5 rounded-xs shrink-0"
+                                style={{ backgroundColor: map.accentHex }}
+                              />
+                            )}
                             <span className="truncate">{map.shortName}</span>
                           </span>
                           <span className="font-mono text-[10px] text-slate-200 tabular-nums shrink-0">
-                            {votes}v
+                            {!mapUnlocked ? 'Soon' : `${votes}v`}
                           </span>
                         </div>
-                        {isMyVote && (
+                        {mapUnlocked && isMyVote && (
                           <div className="text-[9px] font-semibold text-sky-300 mt-0.5">Your Vote</div>
                         )}
                       </button>

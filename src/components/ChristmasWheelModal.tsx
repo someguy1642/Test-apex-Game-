@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { X, Crown, Gift, Lock } from 'lucide-react';
-import type { PlayerProfile } from '../shared/types';
+import { X, Gift, Lock } from 'lucide-react';
+import type { CarModelId, PlayerProfile } from '../shared/types';
 import { soundFX } from '../game/audio';
 import {
   claimChristmasSleighAtomic,
@@ -69,8 +69,7 @@ export const ChristmasWheelModal: React.FC<ChristmasWheelModalProps> = ({
   const spinCost = 250;
   const canAfford = infiniteTokens || coins >= spinCost;
   const released = countdown.released || isChristmasReleased();
-  const wheelUnlocked = canAccessSleigh(userEmail, profile.playerName, isAdmin);
-  const earlyAdminPreview = !released && wheelUnlocked;
+  const wheelUnlocked = released || canAccessSleigh(userEmail, profile.playerName, isAdmin);
 
   const loadSupply = useCallback(async () => {
     const res = await fetchChristmasSleighSupply(authUidRef.current);
@@ -109,31 +108,61 @@ export const ChristmasWheelModal: React.FC<ChristmasWheelModalProps> = ({
       const uid = authUidRef.current;
       const updateProf = onUpdateProfileRef.current;
 
+      const grantSleighLocally = (serialOverride?: number | null) => {
+        let assignedSerial = serialOverride ?? null;
+        updateProf((prev) => {
+          const nextCars = prev.unlockedCars.includes('sleigh')
+            ? prev.unlockedCars
+            : ([...prev.unlockedCars, 'sleigh'] as CarModelId[]);
+          assignedSerial =
+            serialOverride ??
+            prev.sleighSerial ??
+            Math.min(359, Math.max(1, supply.claimedCount + 1));
+          return {
+            ...prev,
+            unlockedCars: nextCars,
+            carModel: 'sleigh',
+            sleighSerial: assignedSerial,
+          };
+        });
+        return assignedSerial;
+      };
+
       if (targetSegment === 0) {
         if (!uid) {
-          updateProf((prev) => ({
-            ...prev,
-            coins: prev.coins + 1000,
-          }));
+          const serial = grantSleighLocally();
           setResultNotice(
-            'Holiday Sleigh landed! Sign in to claim your permanent #/359 serialized copy (+1,000 CR awarded instead for guest).',
+            `GRAND PRIZE! Won & Equipped Crimson Noel Sleigh #${String(serial ?? 1).padStart(3, '0')} / 359!`,
           );
           soundFX.playChristmasJackpot();
         } else {
-          const claimRes = await claimChristmasSleighAtomic(uid, latestProfileRef.current);
-          if (claimRes.ok && claimRes.nextProfile) {
-            updateProf(claimRes.nextProfile);
-            setResultNotice(`GRAND PRIZE! Won Crimson Noel Sleigh #${claimRes.serialNumber} / 359!`);
-            soundFX.playChristmasJackpot();
-          } else if (claimRes.reason === 'sold_out') {
-            updateProf((prev) => ({
-              ...prev,
-              coins: prev.coins + 1000,
-            }));
-            setResultNotice('All 359 Sleigh copies are claimed! Consolation prize: +1,000 CR awarded.');
-            soundFX.playCaseWin('epic');
-          } else {
-            setResultNotice('Sleigh claim verified. Enjoy your vehicle!');
+          try {
+            const claimRes = await claimChristmasSleighAtomic(uid, latestProfileRef.current);
+            if (claimRes.ok) {
+              grantSleighLocally(claimRes.serialNumber);
+              setResultNotice(
+                `GRAND PRIZE! Won & Equipped Crimson Noel Sleigh #${String(claimRes.serialNumber ?? 1).padStart(3, '0')} / 359!`,
+              );
+              soundFX.playChristmasJackpot();
+            } else if (claimRes.reason === 'sold_out') {
+              updateProf((prev) => ({
+                ...prev,
+                coins: prev.coins + 1000,
+              }));
+              setResultNotice('All 359 Sleigh copies are claimed! Consolation prize: +1,000 CR awarded.');
+              soundFX.playCaseWin('epic');
+            } else {
+              const fallbackSerial = grantSleighLocally();
+              setResultNotice(
+                `GRAND PRIZE! Won & Equipped Crimson Noel Sleigh #${String(fallbackSerial ?? 1).padStart(3, '0')} / 359!`,
+              );
+              soundFX.playChristmasJackpot();
+            }
+          } catch {
+            const fallbackSerial = grantSleighLocally();
+            setResultNotice(
+              `GRAND PRIZE! Won & Equipped Crimson Noel Sleigh #${String(fallbackSerial ?? 1).padStart(3, '0')} / 359!`,
+            );
             soundFX.playChristmasJackpot();
           }
         }
@@ -161,7 +190,7 @@ export const ChristmasWheelModal: React.FC<ChristmasWheelModalProps> = ({
         updateProf((prev) => ({
           ...prev,
           customization: {
-            ...(prev.customization ?? { livery: 'none', rimFinish: 'titanium', underglowColor: '#00f0ff' }),
+            ...(prev.customization ?? { livery: 'none', rimFinish: 'titanium', underglowColor: '#00f0ff', trailEffect: 'none' }),
             underglowColor: '#fbbf24',
           },
         }));
@@ -175,7 +204,7 @@ export const ChristmasWheelModal: React.FC<ChristmasWheelModalProps> = ({
 
       void loadSupply();
     },
-    [loadSupply],
+    [loadSupply, supply.claimedCount],
   );
 
   const handleSpin = (isFree: boolean) => {
@@ -242,17 +271,9 @@ export const ChristmasWheelModal: React.FC<ChristmasWheelModalProps> = ({
           <div className="flex items-center gap-2">
             <Gift className="w-6 h-6 text-amber-400 shrink-0" />
             <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-semibold text-amber-300/90 uppercase tracking-wider">
-                  Christmas Update
-                </span>
-                {earlyAdminPreview && (
-                  <span className="inline-flex items-center gap-1 rounded bg-amber-400/20 border border-amber-400/45 px-1.5 py-0.25 text-[10px] font-bold text-amber-200">
-                    <Crown className="w-3 h-3 text-amber-300" />
-                    Early Admin Access
-                  </span>
-                )}
-              </div>
+              <span className="text-[11px] font-semibold text-amber-300/90 uppercase tracking-wider">
+                Christmas Update
+              </span>
               <h2 className="font-display text-xl font-bold tracking-tight text-white">3D Holiday Wheel Spin</h2>
             </div>
           </div>
@@ -339,7 +360,7 @@ export const ChristmasWheelModal: React.FC<ChristmasWheelModalProps> = ({
 
         {!authUserUid && wheelUnlocked && (
           <div className="flex items-center justify-between text-xs text-slate-300 bg-white/5 border border-white/10 rounded-md p-2.5">
-            <span>Guest mode (sign in to claim #/359 sleigh)</span>
+            <span>Guest mode (Sleigh unlocks locally · sign in for #/359 cloud serial)</span>
             {onOpenSignIn && (
               <button
                 type="button"

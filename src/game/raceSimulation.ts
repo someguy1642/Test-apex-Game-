@@ -121,6 +121,7 @@ interface RacerEntity {
   botLaneOffset: number;
   botItemDelay: number;
   skidAccum: number;
+  trailAccum?: number;
   vehicleMode: 'car' | 'jet';
   remoteJetRig: MilitaryJetRig | null;
   reverseTimer: number;
@@ -590,7 +591,7 @@ export class RaceSimulationEngine {
 
   public setTitleShowcase(profile: PlayerProfile): void {
     const custom = { ...DEFAULT_CUSTOMIZATION, ...(profile.customization ?? {}) };
-    const key = `${profile.carModel}:${profile.paintColor}:${profile.upgrades.engine}-${profile.upgrades.turbo}-${profile.upgrades.handling}-${profile.upgrades.armor}:${custom.livery}:${custom.rimFinish}:${custom.underglowColor}`;
+    const key = `${profile.carModel}:${profile.paintColor}:${profile.upgrades.engine}-${profile.upgrades.turbo}-${profile.upgrades.handling}-${profile.upgrades.armor}:${custom.livery}:${custom.rimFinish}:${custom.underglowColor}:${custom.trailEffect ?? 'none'}`;
     if (this.mode === 'title' && this.titleCarRig && this.titleCarKey === key) {
       return;
     }
@@ -2221,6 +2222,31 @@ export class RaceSimulationEngine {
           const sparkColor = r.driftCharge >= 1 ? 0xd946ef : r.driftCharge >= 0.7 ? 0xff9f1c : 0x00f0ff;
           this.effects.spawnBurst(_v1, 1, sparkColor, 4.5, 0.28, 0.65);
           this.effects.spawnBurst(_v2, 1, sparkColor, 4.5, 0.28, 0.65);
+        }
+      }
+
+      // Sleigh twin Aurora Jet Booster plume & Door 24 Custom Winter Snow + Mini Christmas Tree Trail
+      const hasChristmasTrail = r.customization.trailEffect === 'aurora_holiday';
+      const isSleigh = r.carModel === 'sleigh';
+      if ((hasChristmasTrail || isSleigh) && Math.abs(r.speed) > 4) {
+        _forward.set(0, 0, -1).applyQuaternion(r.quat);
+        _right.set(1, 0, 0).applyQuaternion(r.quat);
+
+        if (hasChristmasTrail) {
+          r.trailAccum = (r.trailAccum ?? 0) + dt * (1 + Math.min(1.4, Math.abs(r.speed) / 48));
+          const treeInterval = r.nitroTimer > 0 ? 0.14 : 0.19;
+          const spawnTree = r.trailAccum >= treeInterval;
+          if (spawnTree) {
+            r.trailAccum = 0;
+          }
+          if (spawnTree || Math.random() < (r.nitroTimer > 0 ? 0.92 : 0.72)) {
+            this.effects.spawnChristmasTrail(r.pos, _forward, _right, r.nitroTimer > 0, spawnTree);
+          }
+        } else if (Math.random() < (r.nitroTimer > 0 ? 0.78 : 0.34)) {
+          // Sleigh jet thruster golden/cyan exhaust glow
+          _v1.copy(r.pos).addScaledVector(_forward, -2.15).addScaledVector(_right, Math.random() < 0.5 ? -0.44 : 0.44);
+          _v1.y += 0.38;
+          this.effects.spawnBurst(_v1, 1, r.nitroTimer > 0 ? 0xffd700 : 0x38f9ff, 2.8, 0.26, 0.65);
         }
       }
     }

@@ -36,7 +36,7 @@ export interface TrackMapConfig {
   waypoints: ReadonlyArray<readonly [number, number, number]>;
 }
 
-export const DEFAULT_TRACK_MAP_ID: TrackMapId = 'christmas';
+export const DEFAULT_TRACK_MAP_ID: TrackMapId = 'canyon';
 
 export const TRACK_MAPS: TrackMapConfig[] = [
   {

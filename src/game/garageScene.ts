@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import type { CarModelId, UpgradeLevels } from '../shared/types';
+import type { CarModelId, PlayerCustomization, UpgradeLevels } from '../shared/types';
 import { buildCarRig, preloadPublicCarModels, type CarRig } from './carMesh';
 import { createConfiguredRenderer, scheduleSoftwareFrame } from './glUtils';
 
@@ -25,6 +25,7 @@ export class GarageTurntableEngine {
   private renderDirty = false;
   private currentModel: CarModelId | null = null;
   private currentUpgradesKey = '';
+  private currentCustomKey = '';
   private envTexture: THREE.Texture | null = null;
   private clock = new THREE.Clock();
   private presetTargetPos: THREE.Vector3 | null = null;
@@ -35,6 +36,7 @@ export class GarageTurntableEngine {
     initialPaint: string,
     initialUpgrades: UpgradeLevels,
     onContextLost?: () => void,
+    initialCustomization?: PlayerCustomization,
   ) {
     this.container = container;
     preloadPublicCarModels();
@@ -154,7 +156,7 @@ export class GarageTurntableEngine {
 
     this.scene.add(this.plinthGroup);
 
-    this.updateCar(initialModel, initialPaint, initialUpgrades);
+    this.updateCar(initialModel, initialPaint, initialUpgrades, initialCustomization);
 
     this.controls.addEventListener('start', () => {
       this.presetTargetPos = null;
@@ -171,9 +173,20 @@ export class GarageTurntableEngine {
     }
   }
 
-  public updateCar(carModel: CarModelId, paintColor: string, upgrades: UpgradeLevels): void {
+  public updateCar(
+    carModel: CarModelId,
+    paintColor: string,
+    upgrades: UpgradeLevels,
+    customization?: PlayerCustomization,
+  ): void {
     const upKey = `${upgrades.engine}-${upgrades.turbo}-${upgrades.handling}-${upgrades.armor}`;
-    if (this.carRig && this.currentModel === carModel && this.currentUpgradesKey === upKey) {
+    const cKey = `${customization?.livery ?? 'none'}-${customization?.rimFinish ?? 'titanium'}-${customization?.underglowColor ?? ''}-${customization?.trailEffect ?? 'none'}`;
+    if (
+      this.carRig &&
+      this.currentModel === carModel &&
+      this.currentUpgradesKey === upKey &&
+      this.currentCustomKey === cKey
+    ) {
       this.carRig.setPaint(paintColor);
       this.requestRender();
       return;
@@ -186,10 +199,12 @@ export class GarageTurntableEngine {
 
     this.currentModel = carModel;
     this.currentUpgradesKey = upKey;
+    this.currentCustomKey = cKey;
     this.carRig = buildCarRig({
       carModel,
       paintColor,
       upgrades,
+      customization,
       isSoftwareGl: this.isSoftwareGl,
       contactShadowMap: this.contactShadowMap,
       onModelLoaded: () => this.requestRender(),

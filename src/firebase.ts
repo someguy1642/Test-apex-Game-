@@ -1,16 +1,23 @@
-import { initializeApp } from 'firebase/app';
+import { getApps, initializeApp } from 'firebase/app';
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  type Firestore,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
-const DEFAULT_RECAPTCHA_ENTERPRISE_SITE_KEY = '6LdNjTouAAAAAMO3Drv-K1WJzvDEWOAOPW_mizvH';
+const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+
 const appCheckSiteKey = (
   import.meta.env.VITE_FIREBASE_APP_CHECK_SITE_KEY ||
   firebaseConfig.recaptchaSiteKey ||
-  DEFAULT_RECAPTCHA_ENTERPRISE_SITE_KEY
+  ''
 ).trim();
+
 if (typeof window !== 'undefined' && appCheckSiteKey) {
   try {
     initializeAppCheck(app, {
@@ -22,7 +29,19 @@ if (typeof window !== 'undefined' && appCheckSiteKey) {
   }
 }
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createFirestoreClient(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      { experimentalAutoDetectLongPolling: true },
+      firebaseConfig.firestoreDatabaseId,
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreClient();
 export const auth = getAuth(app);
 auth.useDeviceLanguage();
 export const googleProvider = new GoogleAuthProvider();
