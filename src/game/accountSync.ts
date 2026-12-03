@@ -864,7 +864,12 @@ export async function fetchRacerDirectory(limitCount = 50): Promise<RacerDirecto
   const safeLimit = Math.max(1, Math.min(50, Math.floor(limitCount)));
   const path = 'racers';
   try {
-    const q = query(collection(db, 'racers'), orderBy('updatedAt', 'desc'), limit(safeLimit));
+    const q = query(
+      collection(db, 'racers'),
+      where('updatedAt', '>=', Timestamp.fromMillis(Date.UTC(2020, 0, 1))),
+      orderBy('updatedAt', 'desc'),
+      limit(safeLimit),
+    );
     const snap = await getDocs(q);
     return snap.docs
       .map((docSnap) => {
@@ -928,16 +933,11 @@ export async function sendMoneyGiftAtomic(params: {
   try {
     const nextCoinsResult = await runTransaction(db, async (tx) => {
       const senderRef = doc(db, 'users', senderUid);
-      const recipientRef = doc(db, 'users', recipientUid);
       const giftRef = doc(db, 'gifts', giftId);
 
       const senderSnap = await tx.get(senderRef);
-      const recipientSnap = await tx.get(recipientRef);
       if (!senderSnap.exists()) {
         throw new Error('Your cloud driver profile must exist before sending gifts.');
-      }
-      if (!recipientSnap.exists()) {
-        throw new Error('Recipient cloud profile was not found.');
       }
 
       const senderData = senderSnap.data() as Record<string, unknown>;
@@ -1113,7 +1113,7 @@ export function subscribeIncomingGifts(
 export async function fetchSentGifts(uid: string): Promise<MoneyGiftRecord[]> {
   const path = 'gifts';
   try {
-    const q = query(collection(db, 'gifts'), where('senderUid', '==', uid), limit(25));
+    const q = query(collection(db, 'gifts'), where('senderUid', '==', uid), limit(50));
     const snap = await getDocs(q);
     return snap.docs
       .map((docSnap) => parseGiftDoc(docSnap.id, docSnap.data() as Record<string, unknown>))

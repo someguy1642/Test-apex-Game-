@@ -670,9 +670,7 @@ service cloud.firestore {
     match /racers/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn() &&
-        resource.data.uid is string &&
-        resource.data.playerName is string &&
-        resource.data.playerName.size() >= 1 &&
+        resource.data.updatedAt >= timestamp.date(2020, 1, 1) &&
         request.query.limit <= 50;
 
       allow create: if isSignedIn() &&

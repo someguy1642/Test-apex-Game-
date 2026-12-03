@@ -211,33 +211,47 @@ export const SendMoneyModal: React.FC<SendMoneyModalProps> = ({
     setSending(true);
     setFeedback(null);
 
-    const res = await sendMoneyGiftAtomic({
-      senderUid: authUid,
-      senderProfile: profile,
-      recipientUid: selectedRecipient.uid,
-      recipientName: selectedRecipient.playerName,
-      amount: parsedAmount,
-      wrapStyle,
-      message,
-    });
+    try {
+      const res = await sendMoneyGiftAtomic({
+        senderUid: authUid,
+        senderProfile: profile,
+        recipientUid: selectedRecipient.uid,
+        recipientName: selectedRecipient.playerName,
+        amount: parsedAmount,
+        wrapStyle,
+        message,
+      });
 
-    setSending(false);
-    if (!res.ok || !res.nextProfile) {
-      setFeedback({ tone: 'error', text: res.errorMessage ?? 'Transfer failed.' });
-      return;
+      if (!res.ok || !res.nextProfile) {
+        setFeedback({ tone: 'error', text: res.errorMessage ?? 'Transfer failed.' });
+        return;
+      }
+
+      soundFX.playGiftSentChime();
+      onUpdateProfile(res.nextProfile);
+      const wrapName = WRAP_OPTIONS.find((w) => w.id === wrapStyle)?.name ?? 'Gift Box';
+      setFeedback({
+        tone: 'success',
+        text: selectedIsOnline
+          ? `Sent ${parsedAmount.toLocaleString()} CR wrapped in ${wrapName} to ${selectedRecipient.playerName}!`
+          : `Sent ${parsedAmount.toLocaleString()} CR wrapped in ${wrapName} to ${selectedRecipient.playerName}. Their 3D present will open automatically when they log back on!`,
+      });
+      setMessage('');
+      void loadSent();
+    } catch (err) {
+      let friendly = 'Could not send present right now. Please try again.';
+      if (err instanceof Error && err.message) {
+        try {
+          const parsed = JSON.parse(err.message) as { error?: string };
+          friendly = parsed?.error || err.message;
+        } catch {
+          friendly = err.message;
+        }
+      }
+      setFeedback({ tone: 'error', text: friendly });
+    } finally {
+      setSending(false);
     }
-
-    soundFX.playGiftSentChime();
-    onUpdateProfile(res.nextProfile);
-    const wrapName = WRAP_OPTIONS.find((w) => w.id === wrapStyle)?.name ?? 'Gift Box';
-    setFeedback({
-      tone: 'success',
-      text: selectedIsOnline
-        ? `Sent ${parsedAmount.toLocaleString()} CR wrapped in ${wrapName} to ${selectedRecipient.playerName}!`
-        : `Sent ${parsedAmount.toLocaleString()} CR wrapped in ${wrapName} to ${selectedRecipient.playerName}. Their 3D present will open automatically when they log back on!`,
-    });
-    setMessage('');
-    void loadSent();
   };
 
   const isComposeTab = tab === 'online' || tab === 'offline';

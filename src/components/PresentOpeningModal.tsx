@@ -73,28 +73,43 @@ export const PresentOpeningModal: React.FC<PresentOpeningModalProps> = ({
     const claimPromise = claimMoneyGiftAtomic(authUid, currentGift.id, profile);
 
     const burstTimer = window.setTimeout(async () => {
-      const result = await claimPromise;
-      if (!result.ok || !result.nextProfile) {
+      try {
+        const result = await claimPromise;
+        if (!result.ok || !result.nextProfile) {
+          setStage('sealed');
+          setClaiming(false);
+          setErrorMsg(result.errorMessage ?? 'Could not open this present right now.');
+          return;
+        }
+
+        setStage('burst');
+        soundFX.playGiftOpenBurst();
+        setClaimedGiftIds((prev) => {
+          const next = new Set(prev);
+          next.add(currentGift.id);
+          return next;
+        });
+        onClaimedProfile(result.nextProfile, currentGift.id, result.amount);
+
+        const revealTimer = window.setTimeout(() => {
+          setStage('revealed');
+          setClaiming(false);
+        }, 950);
+        timersRef.current.push(revealTimer);
+      } catch (err) {
+        let friendly = 'Could not open this present right now.';
+        if (err instanceof Error && err.message) {
+          try {
+            const parsed = JSON.parse(err.message) as { error?: string };
+            friendly = parsed?.error || err.message;
+          } catch {
+            friendly = err.message;
+          }
+        }
         setStage('sealed');
         setClaiming(false);
-        setErrorMsg(result.errorMessage ?? 'Could not open this present right now.');
-        return;
+        setErrorMsg(friendly);
       }
-
-      setStage('burst');
-      soundFX.playGiftOpenBurst();
-      setClaimedGiftIds((prev) => {
-        const next = new Set(prev);
-        next.add(currentGift.id);
-        return next;
-      });
-      onClaimedProfile(result.nextProfile, currentGift.id, result.amount);
-
-      const revealTimer = window.setTimeout(() => {
-        setStage('revealed');
-        setClaiming(false);
-      }, 950);
-      timersRef.current.push(revealTimer);
     }, 550);
 
     timersRef.current.push(burstTimer);
