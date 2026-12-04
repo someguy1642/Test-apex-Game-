@@ -30,19 +30,19 @@ export const LoginStreakCard: React.FC<LoginStreakCardProps> = ({
   const nextTier = getNextStreakTier(currentStreak);
 
   return (
-    <div className="pointer-events-auto w-full rounded-lg bg-[#090b10]/78 border border-white/12 px-4 py-3 space-y-2.5">
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <Flame className={`w-3.5 h-3.5 shrink-0 ${multiplier > 1 ? 'text-amber-400' : 'text-slate-400'}`} />
-          <span className="font-display text-xs font-bold tracking-wide text-white truncate">
-            Daily Check-In · Day {currentStreak}
+    <div className="pointer-events-auto w-full rounded-lg bg-[#0b0d14]/88 border border-[#eef0f5]/10 px-4 py-3 space-y-2.5">
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#eef0f5]/8">
+        <div className="flex items-center gap-2 min-w-0">
+          <Flame className={`w-4 h-4 shrink-0 ${multiplier > 1 ? 'text-amber-400' : 'text-[#646b78]'}`} strokeWidth={1.75} />
+          <span className="font-display text-xs font-semibold text-[#eef0f5] truncate">
+            Daily check-in · Day {currentStreak}
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <span className="font-mono text-[10px] text-slate-400 tabular-nums">Best {longestStreak}d</span>
+          <span className="font-mono text-[11px] text-[#646b78] tabular-nums">Best {longestStreak}d</span>
           <span
-            className={`font-display text-xs font-extrabold tabular-nums ${
-              multiplier > 1 ? 'text-amber-300' : 'text-slate-300'
+            className={`font-mono text-xs font-semibold tabular-nums ${
+              multiplier > 1 ? 'text-amber-300' : 'text-[#a1a7b3]'
             }`}
           >
             {formatStreakMultiplier(multiplier)}
@@ -63,20 +63,20 @@ export const LoginStreakCard: React.FC<LoginStreakCardProps> = ({
           return (
             <div
               key={tier.day}
-              title={`Day ${tier.day}${tier.day === 7 ? '+' : ''}: +${tier.dailyBonusCoins.toLocaleString()} CR & ${formatStreakMultiplier(tier.multiplier)} race coins`}
-              className={`rounded border px-0.5 py-1 text-center transition-colors ${
+              title={`Day ${tier.day}${tier.day === 7 ? '+' : ''}: +${tier.dailyBonusCoins.toLocaleString()} CR and ${formatStreakMultiplier(tier.multiplier)} race coins`}
+              className={`rounded-md border px-0.5 py-1.5 text-center transition-colors duration-150 ${
                 isCurrent
-                  ? 'bg-amber-500/22 border-amber-400/75 text-amber-200'
+                  ? 'bg-amber-500/15 border-amber-400/60 text-amber-200'
                   : reached
-                    ? 'bg-emerald-500/14 border-emerald-400/40 text-emerald-200'
-                    : 'bg-white/[0.03] border-white/10 text-slate-500'
+                    ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
+                    : 'bg-[#11141c] border-[#eef0f5]/8 text-[#646b78]'
               }`}
             >
-              <div className="font-mono text-[9px] leading-none">{label}</div>
-              <div className="font-display text-[10px] font-bold leading-tight mt-0.5 tabular-nums">
+              <div className="font-mono text-[10px] leading-none">{label}</div>
+              <div className="font-mono text-[10px] font-medium leading-tight mt-0.5 tabular-nums">
                 +{crLabel}
               </div>
-              <div className="font-mono text-[8px] leading-none opacity-80 mt-0.5 tabular-nums">
+              <div className="font-mono text-[9px] leading-none opacity-80 mt-0.5 tabular-nums">
                 {tier.multiplier}x
               </div>
             </div>
@@ -88,8 +88,8 @@ export const LoginStreakCard: React.FC<LoginStreakCardProps> = ({
         dailyRewardClaimed ? (
           <div className="flex items-center justify-between rounded-md bg-emerald-500/10 border border-emerald-400/30 px-2.5 py-1.5 text-[11px] text-emerald-200">
             <span className="flex items-center gap-1.5 font-medium">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              Today&apos;s +{dailyBonus.toLocaleString()} CR Claimed
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
+              Claimed +{dailyBonus.toLocaleString()} CR today
             </span>
             <span className="font-mono text-[10px] text-emerald-300/80">Next tomorrow</span>
           </div>
@@ -97,32 +97,32 @@ export const LoginStreakCard: React.FC<LoginStreakCardProps> = ({
           <button
             type="button"
             onClick={onClaimDailyReward}
-            className="w-full rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 py-1.5 px-3 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-[0_4px_14px_rgba(245,158,11,0.28)]"
+            className="w-full rounded-md bg-[#eef0f5] hover:bg-white text-[#07080d] py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150"
           >
-            <Coins className="w-3.5 h-3.5 shrink-0" />
-            Claim Day {currentStreak} Bonus (+{dailyBonus.toLocaleString()} CR)
+            <Coins className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+            Claim Day {currentStreak} (+{dailyBonus.toLocaleString()} CR)
           </button>
         )
       )}
 
-      <div className="flex items-center justify-between text-[10px] text-slate-400">
+      <div className="flex items-center justify-between text-[11px] text-[#a1a7b3]">
         <span>
-          Race Coins:{' '}
-          <span className={bonusPct > 0 ? 'font-semibold text-amber-300' : 'text-slate-200'}>
-            {bonusPct > 0 ? `+${bonusPct}% Bonus` : 'Base 1.0x'}
+          Race coins:{' '}
+          <span className={bonusPct > 0 ? 'font-medium text-amber-300' : 'text-[#eef0f5]'}>
+            {bonusPct > 0 ? `+${bonusPct}% bonus` : 'Base 1.0x'}
           </span>
         </span>
         {onOpenCalendar ? (
           <button
             type="button"
             onClick={onOpenCalendar}
-            className="font-mono text-sky-300 hover:text-sky-200 transition-colors cursor-pointer"
+            className="font-mono text-[#eef0f5] hover:text-white transition-colors duration-150 cursor-pointer"
           >
-            Calendar &amp; Tiers →
+            Calendar →
           </button>
         ) : (
-          <span className="font-mono text-slate-300 tabular-nums">
-            {nextTier ? `Next: +${nextTier.nextMultiplier}x` : 'Max Tier'}
+          <span className="font-mono text-[#eef0f5] tabular-nums">
+            {nextTier ? `Next: ${nextTier.nextMultiplier}x` : 'Max tier'}
           </span>
         )}
       </div>

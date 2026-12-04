@@ -815,21 +815,21 @@ export const PresentGift3DStage: React.FC<PresentGift3DStageProps> = ({
 
   if (fallbackActive) {
     return (
-      <div className="w-full h-72 sm:h-80 rounded-xl bg-[#070a14] border border-amber-400/30 flex items-center justify-center p-6 text-center">
+      <div className="w-full h-72 sm:h-80 rounded-xl bg-[#07080d] border border-[#eef0f5]/12 flex items-center justify-center p-6 text-center">
         <div className="space-y-1.5">
-          <div className="font-display text-sm font-bold tracking-wider uppercase text-amber-300">
-            3D Present Ready
+          <div className="font-display text-sm font-semibold text-amber-300">
+            3D present ready
           </div>
-          <p className="text-xs text-slate-300">Click Open Present below to unwrap your coins.</p>
+          <p className="text-xs text-[#a1a7b3]">Click Open present below to unwrap your coins</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="relative w-full h-72 sm:h-80 rounded-xl overflow-hidden border border-amber-400/30 bg-[#070a14]">
+    <div className="relative w-full h-72 sm:h-80 rounded-xl overflow-hidden border border-[#eef0f5]/12 bg-[#07080d]">
       <div ref={mountRef} className="w-full h-full" />
-      <div className="pointer-events-none absolute top-3 left-3.5 text-[11px] font-medium text-slate-300/85">
+      <div className="pointer-events-none absolute top-3 left-3.5 text-[11px] font-medium text-[#a1a7b3]">
         {stage === 'sealed' ? 'Drag to rotate · Click box to unwrap' : 'Drag to inspect 3D gift'}
       </div>
     </div>

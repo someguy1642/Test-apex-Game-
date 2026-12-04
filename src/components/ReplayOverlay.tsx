@@ -107,23 +107,23 @@ export const ReplayOverlay: React.FC<ReplayOverlayProps> = ({
           <button
             type="button"
             onClick={onExit}
-            className="rounded-md bg-[#090b10]/88 hover:bg-[#141a26] border border-white/15 text-slate-100 px-3 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            className="rounded-md bg-[#0b0d14]/90 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-3 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
-            <X className="w-3.5 h-3.5 text-rose-400" />
-            Exit Replay
+            <X className="w-3.5 h-3.5 text-[#ff3b1f]" strokeWidth={1.75} />
+            Exit replay
           </button>
 
-          <div className="text-xs text-slate-200 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] flex flex-wrap items-center gap-2">
-            <span className="font-display font-bold text-white">{trackName}</span>
-            <span className="text-slate-500" aria-hidden="true">·</span>
-            <span className="font-semibold text-sky-300">{replayHud.focusRacerName}</span>
-            <span className="text-slate-500" aria-hidden="true">·</span>
+          <div className="text-xs text-[#a1a7b3] drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] flex flex-wrap items-center gap-2">
+            <span className="font-display font-semibold text-[#eef0f5]">{trackName}</span>
+            <span className="text-[#646b78]" aria-hidden="true">·</span>
+            <span className="font-medium text-[#eef0f5]">{replayHud.focusRacerName}</span>
+            <span className="text-[#646b78]" aria-hidden="true">·</span>
             <span className="font-mono text-[11px] tabular-nums">
               P{replayHud.position}/{replayHud.totalRacers}
             </span>
-            <span className="text-slate-500" aria-hidden="true">·</span>
+            <span className="text-[#646b78]" aria-hidden="true">·</span>
             <span className="font-mono text-[11px] tabular-nums">Lap {replayHud.lap}</span>
-            <span className="text-slate-500" aria-hidden="true">·</span>
+            <span className="text-[#646b78]" aria-hidden="true">·</span>
             <span className="font-mono text-[11px] text-amber-300 tabular-nums">
               {replayHud.speedKmh} km/h
             </span>
@@ -140,12 +140,12 @@ export const ReplayOverlay: React.FC<ReplayOverlayProps> = ({
                 onClick={() => onSelectRacer(r.id)}
                 className={`rounded-md px-2.5 py-1.5 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors border whitespace-nowrap shrink-0 ${
                   selected
-                    ? 'bg-[#ff3b1f] border-[#ff5138] text-white'
-                    : 'bg-[#090b10]/88 hover:bg-[#141a26] border-white/12 text-slate-200'
+                    ? 'bg-[#ff3b1f] border-[#ff3b1f] text-white'
+                    : 'bg-[#0b0d14]/90 hover:bg-[#191d28] border-[#eef0f5]/12 text-[#eef0f5]'
                 }`}
               >
                 <span
-                  className="w-2 h-2 rounded-xs border border-white/30 shrink-0"
+                  className="w-2 h-2 rounded-xs border border-[#eef0f5]/30 shrink-0"
                   style={{ backgroundColor: r.paintColor }}
                 />
                 {r.name}
@@ -156,20 +156,20 @@ export const ReplayOverlay: React.FC<ReplayOverlayProps> = ({
           <button
             type="button"
             onClick={onDownloadJson}
-            title="Download Replay JSON"
-            className="rounded-md bg-[#090b10]/88 hover:bg-[#141a26] border border-white/12 text-slate-100 px-2.5 py-1.5 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            title="Download replay JSON"
+            className="rounded-md bg-[#0b0d14]/90 hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#eef0f5] px-2.5 py-1.5 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
-            <Download className="w-3.5 h-3.5 text-sky-300" />
+            <Download className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
             Save JSON
           </button>
 
           <button
             type="button"
             onClick={onTriggerUpload}
-            title="Load Another Replay JSON"
-            className="rounded-md bg-[#090b10]/88 hover:bg-[#141a26] border border-white/12 text-slate-100 px-2.5 py-1.5 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            title="Load another replay JSON"
+            className="rounded-md bg-[#0b0d14]/90 hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#eef0f5] px-2.5 py-1.5 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
-            <Upload className="w-3.5 h-3.5 text-amber-300" />
+            <Upload className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
             Load JSON
           </button>
         </div>
@@ -180,17 +180,17 @@ export const ReplayOverlay: React.FC<ReplayOverlayProps> = ({
         <button
           type="button"
           onClick={() => setDockCollapsed((v) => !v)}
-          className="pointer-events-auto mb-1.5 rounded-md bg-[#090b10]/88 hover:bg-[#141a26] border border-white/12 px-3 py-1 text-[11px] font-medium text-slate-300 flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+          className="pointer-events-auto mb-1.5 rounded-md bg-[#0b0d14]/90 hover:bg-[#191d28] border border-[#eef0f5]/12 px-3 py-1 text-[11px] font-medium text-[#a1a7b3] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
         >
-          {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          {dockCollapsed ? 'Show Controls' : 'Hide Controls'}
+          {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.75} /> : <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
+          {dockCollapsed ? 'Show controls' : 'Hide controls'}
         </button>
 
         {!dockCollapsed && (
-          <div className="pointer-events-auto w-full max-w-[920px] rounded-lg bg-[#090b10]/92 border border-white/12 px-4 py-3 shadow-2xl space-y-2.5">
+          <div className="pointer-events-auto w-full max-w-[920px] rounded-lg bg-[#0b0d14]/94 border border-[#eef0f5]/14 px-4 py-3 space-y-2.5">
             {/* Timeline Scrubber */}
             <div className="flex items-center gap-3">
-              <span className="font-mono text-[11px] text-slate-200 tabular-nums w-14 shrink-0">
+              <span className="font-mono text-[11px] text-[#eef0f5] tabular-nums w-14 shrink-0">
                 {formatReplayClock(replayHud.currentTimeMs)}
               </span>
               <div className="relative flex-1 flex items-center">
@@ -204,11 +204,11 @@ export const ReplayOverlay: React.FC<ReplayOverlayProps> = ({
                   aria-label="Replay timeline"
                   className="w-full h-1.5 accent-[#ff3b1f] cursor-pointer"
                   style={{
-                    background: `linear-gradient(to right, #ff3b1f ${progressPct}%, rgba(255,255,255,0.14) ${progressPct}%)`,
+                    background: `linear-gradient(to right, #ff3b1f ${progressPct}%, rgba(238,240,245,0.14) ${progressPct}%)`,
                   }}
                 />
               </div>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums w-14 text-right shrink-0">
+              <span className="font-mono text-[11px] text-[#646b78] tabular-nums w-14 text-right shrink-0">
                 {formatReplayClock(replayHud.durationMs)}
               </span>
             </div>
@@ -222,21 +222,21 @@ export const ReplayOverlay: React.FC<ReplayOverlayProps> = ({
                   onClick={onTogglePlay}
                   className="rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] text-white px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 >
-                  {replayHud.playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                  {replayHud.playing ? <Pause className="w-3.5 h-3.5" strokeWidth={1.75} /> : <Play className="w-3.5 h-3.5 fill-current" strokeWidth={1.75} />}
                   {replayHud.playing ? 'Pause' : 'Play'}
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onSeek(Math.max(0, replayHud.currentTimeMs - 5000))}
-                  className="rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-slate-200 px-2.5 py-1.5 text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  className="rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#eef0f5] px-2.5 py-1.5 text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                   title="Rewind 5 seconds"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  <RotateCcw className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
                   -5s
                 </button>
 
-                <div className="flex items-center rounded-md bg-white/[0.04] border border-white/10 p-0.5">
+                <div className="flex items-center rounded-md bg-[#11141c] border border-[#eef0f5]/10 p-0.5">
                   {SPEEDS.map((spd) => (
                     <button
                       key={spd}
@@ -244,8 +244,8 @@ export const ReplayOverlay: React.FC<ReplayOverlayProps> = ({
                       onClick={() => onSetSpeed(spd)}
                       className={`rounded px-2 py-1 font-mono text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                         replayHud.speedMultiplier === spd
-                          ? 'bg-white text-[#090b10]'
-                          : 'text-slate-300 hover:text-white'
+                          ? 'bg-[#eef0f5] text-[#07080d]'
+                          : 'text-[#a1a7b3] hover:text-[#eef0f5]'
                       }`}
                     >
                       {spd}x
@@ -256,8 +256,8 @@ export const ReplayOverlay: React.FC<ReplayOverlayProps> = ({
 
               {/* Multi-Angle Camera Switcher */}
               <div className="flex flex-wrap items-center gap-1">
-                <span className="text-[11px] text-slate-400 flex items-center gap-1 mr-1">
-                  <Camera className="w-3.5 h-3.5 text-sky-300" />
+                <span className="text-[11px] text-[#a1a7b3] flex items-center gap-1 mr-1">
+                  <Camera className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
                   <span className="hidden sm:inline">Camera</span>
                 </span>
                 {CAMERA_ANGLES.map((cam) => {
@@ -269,8 +269,8 @@ export const ReplayOverlay: React.FC<ReplayOverlayProps> = ({
                       onClick={() => onSetCameraAngle(cam.id)}
                       className={`rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors border whitespace-nowrap shrink-0 ${
                         active
-                          ? 'bg-sky-500/22 border-sky-400/55 text-sky-100'
-                          : 'bg-white/[0.04] hover:bg-white/[0.1] border-white/10 text-slate-300'
+                          ? 'bg-[#191d28] border-[#eef0f5]/40 text-[#eef0f5]'
+                          : 'bg-[#11141c] hover:bg-[#191d28] border-[#eef0f5]/10 text-[#a1a7b3]'
                       }`}
                     >
                       {cam.label}
@@ -281,7 +281,7 @@ export const ReplayOverlay: React.FC<ReplayOverlayProps> = ({
             </div>
 
             {replayHud.cameraAngle === 'orbit' && (
-              <div className="text-[11px] text-slate-400 text-center">
+              <div className="text-[11px] text-[#a1a7b3] text-center">
                 Drag anywhere across the 3D scene to orbit around {replayHud.focusRacerName}
               </div>
             )}

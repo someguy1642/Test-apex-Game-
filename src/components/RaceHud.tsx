@@ -117,38 +117,38 @@ function formatTimeMs(ms: number | null): string {
 }
 
 function ordinalSuffix(n: number): string {
-  if (n === 1) return 'ST';
-  if (n === 2) return 'ND';
-  if (n === 3) return 'RD';
-  return 'TH';
+  if (n === 1) return 'st';
+  if (n === 2) return 'nd';
+  if (n === 3) return 'rd';
+  return 'th';
 }
 
 const POWERUP_COLORS: Record<PowerUpType, { color: string; bg: string }> = {
-  nitro: { color: '#00f0ff', bg: 'rgba(0, 240, 255, 0.18)' },
-  missile: { color: '#ff3b5c', bg: 'rgba(255, 59, 92, 0.2)' },
-  shield: { color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.18)' },
-  emp: { color: '#c084fc', bg: 'rgba(192, 132, 252, 0.2)' },
-  cryo_mine: { color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.2)' },
-  phase_warp: { color: '#a855f7', bg: 'rgba(168, 85, 247, 0.2)' },
-  ion_strike: { color: '#eab308', bg: 'rgba(234, 179, 8, 0.2)' },
+  nitro: { color: '#38bdf8', bg: 'rgba(11, 13, 20, 0.88)' },
+  missile: { color: '#ff3b1f', bg: 'rgba(11, 13, 20, 0.88)' },
+  shield: { color: '#38bdf8', bg: 'rgba(11, 13, 20, 0.88)' },
+  emp: { color: '#c084fc', bg: 'rgba(11, 13, 20, 0.88)' },
+  cryo_mine: { color: '#38bdf8', bg: 'rgba(11, 13, 20, 0.88)' },
+  phase_warp: { color: '#a855f7', bg: 'rgba(11, 13, 20, 0.88)' },
+  ion_strike: { color: '#eab308', bg: 'rgba(11, 13, 20, 0.88)' },
 };
 
 function PowerUpIcon({ type }: { type: PowerUpType }) {
-  if (type === 'nitro') return <Flame className="w-6 h-6 text-cyan-300" />;
-  if (type === 'missile') return <Crosshair className="w-6 h-6 text-rose-400" />;
+  if (type === 'nitro') return <Flame className="w-6 h-6 text-[#38bdf8]" strokeWidth={1.75} />;
+  if (type === 'missile') return <Crosshair className="w-6 h-6 text-[#ff3b1f]" strokeWidth={1.75} />;
   if (type === 'shield') {
     return (
       <img
         src="./assets/shield-emblem.png"
         alt="Shield"
-        className="w-7 h-7 object-contain drop-shadow-[0_0_6px_rgba(56,189,248,0.65)]"
+        className="w-7 h-7 object-contain"
       />
     );
   }
-  if (type === 'cryo_mine') return <Snowflake className="w-6 h-6 text-sky-300" />;
-  if (type === 'phase_warp') return <Ghost className="w-6 h-6 text-purple-400" />;
-  if (type === 'ion_strike') return <Zap className="w-6 h-6 text-yellow-300" />;
-  return <Zap className="w-6 h-6 text-purple-300" />;
+  if (type === 'cryo_mine') return <Snowflake className="w-6 h-6 text-[#38bdf8]" strokeWidth={1.75} />;
+  if (type === 'phase_warp') return <Ghost className="w-6 h-6 text-[#a855f7]" strokeWidth={1.75} />;
+  if (type === 'ion_strike') return <Zap className="w-6 h-6 text-[#eab308]" strokeWidth={1.75} />;
+  return <Zap className="w-6 h-6 text-[#c084fc]" strokeWidth={1.75} />;
 }
 
 interface VirtualJoystickProps {
@@ -290,14 +290,14 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ disabled, onChange })
           resetStick();
         }
       }}
-      className="relative w-[124px] h-[124px] rounded-full bg-[#090b10]/65 border border-white/15 flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing"
+      className="relative w-[124px] h-[124px] rounded-full bg-[#0b0d14]/82 border border-[#eef0f5]/14 flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing"
     >
-      <span className="pointer-events-none absolute top-2 text-[8px] text-white/35 leading-none">▲</span>
-      <span className="pointer-events-none absolute bottom-2 text-[8px] text-white/25 leading-none">▼</span>
-      <span className="pointer-events-none absolute left-2.5 text-[8px] text-white/30 leading-none">◄</span>
-      <span className="pointer-events-none absolute right-2.5 text-[8px] text-white/30 leading-none">►</span>
+      <span className="pointer-events-none absolute top-2 text-[8px] text-[#a1a7b3]/60 leading-none">▲</span>
+      <span className="pointer-events-none absolute bottom-2 text-[8px] text-[#a1a7b3]/45 leading-none">▼</span>
+      <span className="pointer-events-none absolute left-2.5 text-[8px] text-[#a1a7b3]/50 leading-none">◄</span>
+      <span className="pointer-events-none absolute right-2.5 text-[8px] text-[#a1a7b3]/50 leading-none">►</span>
 
-      <div className="pointer-events-none w-12 h-12 rounded-full border border-white/10" />
+      <div className="pointer-events-none w-12 h-12 rounded-full border border-[#eef0f5]/10" />
 
       <div
         style={{
@@ -307,8 +307,8 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ disabled, onChange })
           knob.active
             ? knob.reversing
               ? 'bg-[#ff3b1f]/40 border-[#ff3b1f]'
-              : 'bg-sky-400/35 border-sky-300'
-            : 'bg-white/12 border-white/35'
+              : 'bg-[#eef0f5]/25 border-[#eef0f5]'
+            : 'bg-[#eef0f5]/12 border-[#eef0f5]/35'
         }`}
       />
     </div>
@@ -497,7 +497,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
             opacity: p.opacity,
             transform: 'translate(-50%, -50%)',
           }}
-          className="fixed font-display font-bold text-xs tracking-wide drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]"
+          className="fixed font-display font-semibold text-xs drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]"
         >
           {p.text}
         </div>
@@ -508,39 +508,33 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
         {/* Top Row: Telemetry Strip (Left) + Action Controls & Minimap (Right) */}
         <div className="flex items-start justify-between gap-2">
           {/* Top-Left: Slim Telemetry Strip */}
-          <div
-            className={`min-w-0 max-w-full flex flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-1 rounded-lg border px-2.5 sm:px-3.5 py-1.5 sm:py-2 ${
-              christmasReleased
-                ? 'bg-[#071118]/84 border-amber-400/25'
-                : 'bg-[#090b10]/76 border-white/12'
-            }`}
-          >
+          <div className="min-w-0 max-w-full flex flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-1 rounded-lg border border-[#eef0f5]/12 bg-[#0b0d14]/88 px-2.5 sm:px-3.5 py-1.5 sm:py-2">
             {hud.isSpectating ? (
               <>
-                <div className="flex items-center gap-1.5 font-display text-xs font-bold text-sky-300 whitespace-nowrap">
-                  <Eye className="w-3.5 h-3.5" />
+                <div className="flex items-center gap-1.5 font-display text-xs font-semibold text-[#eef0f5] whitespace-nowrap">
+                  <Eye className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
                   <span className="truncate max-w-[110px] sm:max-w-[160px]">{hud.spectateTargetName ?? 'Spectating'}</span>
                 </div>
-                <span className="h-4 w-px bg-white/12" aria-hidden="true" />
-                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold tabular-nums text-slate-200">
-                  <span>#{hud.position}/{hud.totalRacers}</span>
-                  <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="h-4 w-px bg-[#eef0f5]/12" aria-hidden="true" />
+                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-medium tabular-nums text-[#a1a7b3]">
+                  <span className="text-[#eef0f5]">#{hud.position}/{hud.totalRacers}</span>
+                  <span className="text-[#646b78]" aria-hidden="true">·</span>
                   <span>Lap {hud.lap}/{hud.totalLaps}</span>
-                  <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
-                  <span className="font-mono text-sky-300 hidden sm:inline">{formatTimeMs(hud.raceTimeMs)}</span>
+                  <span className="text-[#646b78] hidden sm:inline" aria-hidden="true">·</span>
+                  <span className="font-mono text-[#eef0f5] hidden sm:inline">{formatTimeMs(hud.raceTimeMs)}</span>
                 </div>
               </>
             ) : inMilitary ? (
               <>
-                <div className="flex items-center gap-1.5 font-display text-[11px] sm:text-xs font-bold text-sky-300 whitespace-nowrap">
-                  <Plane className="w-3.5 h-3.5 shrink-0" />
+                <div className="flex items-center gap-1.5 font-display text-[11px] sm:text-xs font-semibold text-[#eef0f5] whitespace-nowrap">
+                  <Plane className="w-3.5 h-3.5 shrink-0 text-[#a1a7b3]" strokeWidth={1.75} />
                   <span className="hidden md:inline">{inJet ? 'F-22 Fighter Jet' : 'Fort Helios Base'}</span>
                   <span className="md:hidden">{inJet ? 'F-22 Jet' : 'Fort Helios'}</span>
                 </div>
-                <span className="h-3.5 w-px bg-white/12" aria-hidden="true" />
-                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold tabular-nums text-slate-200">
+                <span className="h-3.5 w-px bg-[#eef0f5]/12" aria-hidden="true" />
+                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-medium tabular-nums text-[#a1a7b3]">
                   {inJet ? (
-                    <span className="font-mono">ALT {hud.altitudeM}m</span>
+                    <span className="font-mono text-[#eef0f5]">Alt {hud.altitudeM}m</span>
                   ) : (
                     <span className="text-amber-300 whitespace-nowrap">
                       <span className="hidden sm:inline">Rockets </span>Armed
@@ -548,8 +542,8 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   )}
                   {hud.raceCoinsEarned > 0 && (
                     <>
-                      <span className="text-slate-600" aria-hidden="true">·</span>
-                      <span className="font-display text-amber-300 whitespace-nowrap">+{hud.raceCoinsEarned} CR</span>
+                      <span className="text-[#646b78]" aria-hidden="true">·</span>
+                      <span className="font-mono text-amber-300 whitespace-nowrap">+{hud.raceCoinsEarned} cr</span>
                     </>
                   )}
                 </div>
@@ -559,34 +553,34 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                     e.currentTarget.blur();
                     onReturnToTrack();
                   }}
-                  title="Return to Race Track (R)"
-                  className="pointer-events-auto rounded bg-white/12 hover:bg-white/22 px-2 py-0.5 text-[11px] font-medium text-white flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                  title="Return to race track (R)"
+                  className="pointer-events-auto rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 px-2 py-0.5 text-[11px] font-medium text-[#eef0f5] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
                 >
-                  <RotateCcw className="w-3 h-3" />
+                  <RotateCcw className="w-3 h-3 text-[#a1a7b3]" strokeWidth={1.75} />
                   Track
                 </button>
               </>
             ) : effectiveTrackWait ? (
               <>
-                <div className="flex items-center gap-1.5 font-display text-[11px] sm:text-xs font-bold text-sky-300 whitespace-nowrap">
-                  <Car className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Track Warmup</span>
+                <div className="flex items-center gap-1.5 font-display text-[11px] sm:text-xs font-semibold text-[#eef0f5] whitespace-nowrap">
+                  <Car className="w-3.5 h-3.5 shrink-0 text-[#a1a7b3]" strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Track warmup</span>
                   <span className="sm:hidden">Warmup</span>
                 </div>
-                <span className="h-3.5 w-px bg-white/12" aria-hidden="true" />
-                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-slate-200">
+                <span className="h-3.5 w-px bg-[#eef0f5]/12" aria-hidden="true" />
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-medium text-[#a1a7b3]">
                   {socketConnected && arenaState?.phase === 'racing' ? (
-                    <span className="flex items-center gap-1 text-amber-200 whitespace-nowrap">
-                      <Lock className="w-3 h-3 text-amber-300" />
-                      Race Live
+                    <span className="flex items-center gap-1 text-amber-300 whitespace-nowrap">
+                      <Lock className="w-3 h-3" strokeWidth={1.75} />
+                      Race live
                     </span>
                   ) : socketConnected && arenaState?.phase === 'joining' ? (
-                    <span className="flex items-center gap-1 text-emerald-300 tabular-nums whitespace-nowrap">
-                      <Clock className="w-3 h-3" />
-                      Join: {arenaCountdownSec}s
+                    <span className="flex items-center gap-1 text-emerald-400 tabular-nums whitespace-nowrap">
+                      <Clock className="w-3 h-3" strokeWidth={1.75} />
+                      Join {arenaCountdownSec}s
                     </span>
                   ) : (
-                    <span className="text-slate-300 whitespace-nowrap">Free Drive</span>
+                    <span className="text-[#a1a7b3] whitespace-nowrap">Free drive</span>
                   )}
                   {onOpenLobbyFromTrack && (
                     <button
@@ -595,9 +589,9 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                         e.currentTarget.blur();
                         onOpenLobbyFromTrack();
                       }}
-                      className="pointer-events-auto rounded bg-white/10 hover:bg-white/20 px-2 py-0.5 text-[11px] font-semibold text-white flex items-center gap-1 cursor-pointer transition-colors"
+                      className="pointer-events-auto rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 px-2 py-0.5 text-[11px] font-medium text-[#eef0f5] flex items-center gap-1 cursor-pointer transition-colors"
                     >
-                      <Users className="w-3 h-3 text-sky-300" />
+                      <Users className="w-3 h-3 text-[#a1a7b3]" strokeWidth={1.75} />
                       Lobby
                     </button>
                   )}
@@ -608,9 +602,9 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                         e.currentTarget.blur();
                         onExitTrackWait();
                       }}
-                      className="pointer-events-auto rounded bg-white/8 hover:bg-white/18 px-2 py-0.5 text-[11px] font-medium text-slate-200 flex items-center gap-1 cursor-pointer transition-colors"
+                      className="pointer-events-auto rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 px-2 py-0.5 text-[11px] font-medium text-[#a1a7b3] hover:text-[#eef0f5] flex items-center gap-1 cursor-pointer transition-colors"
                     >
-                      <Home className="w-3 h-3" />
+                      <Home className="w-3 h-3" strokeWidth={1.75} />
                       Exit
                     </button>
                   )}
@@ -619,26 +613,26 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
             ) : (
               <>
                 <div className="flex items-baseline gap-0.5 leading-none">
-                  <span className="font-display text-xl sm:text-2xl font-extrabold italic text-white tabular-nums">{hud.position}</span>
-                  <span className="font-display text-[10px] font-bold text-amber-300">{ordinalSuffix(hud.position)}</span>
-                  <span className="font-mono text-[10px] text-slate-400 ml-0.5 tabular-nums">/{hud.totalRacers}</span>
+                  <span className="font-display text-xl sm:text-2xl font-semibold text-[#eef0f5] tabular-nums">{hud.position}</span>
+                  <span className="font-mono text-[10px] font-medium text-[#ff3b1f]">{ordinalSuffix(hud.position)}</span>
+                  <span className="font-mono text-[10px] text-[#646b78] ml-0.5 tabular-nums">/{hud.totalRacers}</span>
                 </div>
 
-                <span className="h-5 w-px bg-white/12" aria-hidden="true" />
+                <span className="h-5 w-px bg-[#eef0f5]/12" aria-hidden="true" />
 
-                <div className="flex items-center gap-2 sm:gap-2.5 text-[11px] sm:text-xs font-semibold tabular-nums">
-                  <span className="text-slate-300 whitespace-nowrap">
-                    Lap <span className="font-display text-white">{hud.lap}/{hud.totalLaps}</span>
+                <div className="flex items-center gap-2 sm:gap-2.5 text-[11px] sm:text-xs font-medium tabular-nums">
+                  <span className="text-[#a1a7b3] whitespace-nowrap">
+                    Lap <span className="font-mono font-semibold text-[#eef0f5]">{hud.lap}/{hud.totalLaps}</span>
                   </span>
-                  <span className="text-slate-600" aria-hidden="true">·</span>
-                  <span className="text-sky-300 font-mono">{formatTimeMs(hud.currentLapMs)}</span>
+                  <span className="text-[#646b78]" aria-hidden="true">·</span>
+                  <span className="text-[#eef0f5] font-mono">{formatTimeMs(hud.currentLapMs)}</span>
                   {hud.raceCoinsEarned > 0 && (
                     <>
-                      <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
-                      <span className="font-display text-amber-300 whitespace-nowrap">
+                      <span className="text-[#646b78] hidden sm:inline" aria-hidden="true">·</span>
+                      <span className="font-mono text-amber-300 whitespace-nowrap">
                         +{hud.raceCoinsEarned}
                         {(hud.streakMultiplier ?? streakMultiplier) > 1 && (
-                          <span className="ml-1 text-[10px] font-mono text-emerald-300 hidden sm:inline">
+                          <span className="ml-1 text-[10px] font-mono text-emerald-400 hidden sm:inline">
                             {formatStreakMultiplier(hud.streakMultiplier ?? streakMultiplier)}
                           </span>
                         )}
@@ -667,14 +661,14 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                       return next;
                     });
                   }}
-                  title="Admin Race Controls"
-                  className={`w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border flex items-center justify-center transition-colors cursor-pointer ${
+                  title="Admin race controls"
+                  className={`w-8 h-8 sm:w-9 sm:h-9 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
                     adminQuickOpen
-                      ? 'border-amber-400 text-amber-300 bg-amber-500/20'
-                      : 'border-amber-400/45 text-amber-300 hover:border-amber-300 hover:bg-amber-500/15'
+                      ? 'bg-[#191d28] border-amber-400/50 text-amber-300'
+                      : 'bg-[#0b0d14]/88 border-[#eef0f5]/12 text-amber-300 hover:bg-[#191d28] hover:border-[#eef0f5]/24'
                   }`}
                 >
-                  <Crown className="w-4 h-4" />
+                  <Crown className="w-4 h-4" strokeWidth={1.75} />
                 </button>
               )}
               <button
@@ -684,14 +678,14 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   setAdminQuickOpen(false);
                   onToggleTrackMap();
                 }}
-                title="Track Overview Map (M)"
-                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border flex items-center justify-center transition-colors cursor-pointer ${
+                title="Track overview map (M)"
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
                   trackMapOpen
-                    ? 'border-sky-400/55 text-sky-300'
-                    : 'border-white/12 text-slate-200 hover:border-white/30 hover:text-white'
+                    ? 'bg-[#191d28] border-[#eef0f5]/40 text-[#eef0f5]'
+                    : 'bg-[#0b0d14]/88 border-[#eef0f5]/12 text-[#a1a7b3] hover:bg-[#191d28] hover:text-[#eef0f5]'
                 }`}
               >
-                <MapIcon className="w-4 h-4" />
+                <MapIcon className="w-4 h-4" strokeWidth={1.75} />
               </button>
               <button
                 type="button"
@@ -699,14 +693,14 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   e.currentTarget.blur();
                   onToggleJoystick();
                 }}
-                title={joystickEnabled ? 'Hide Joystick' : 'Show Joystick'}
-                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border flex items-center justify-center transition-colors cursor-pointer ${
+                title={joystickEnabled ? 'Hide joystick' : 'Show joystick'}
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
                   joystickEnabled
-                    ? 'border-sky-400/55 text-sky-300'
-                    : 'border-white/12 text-slate-400 hover:text-white'
+                    ? 'bg-[#191d28] border-[#eef0f5]/40 text-[#eef0f5]'
+                    : 'bg-[#0b0d14]/88 border-[#eef0f5]/12 text-[#646b78] hover:bg-[#191d28] hover:text-[#eef0f5]'
                 }`}
               >
-                <Gamepad2 className="w-4 h-4" />
+                <Gamepad2 className="w-4 h-4" strokeWidth={1.75} />
               </button>
               <button
                 type="button"
@@ -714,14 +708,14 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   e.currentTarget.blur();
                   onToggleTroll();
                 }}
-                title="Troll Menu (G)"
-                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border flex items-center justify-center transition-colors cursor-pointer ${
+                title="Troll menu (G)"
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
                   trollOpen
-                    ? 'border-[#ff3b1f]/70 text-[#ff3b1f]'
-                    : 'border-white/12 text-slate-200 hover:border-white/30 hover:text-white'
+                    ? 'bg-[#191d28] border-[#ff3b1f] text-[#ff3b1f]'
+                    : 'bg-[#0b0d14]/88 border-[#eef0f5]/12 text-[#a1a7b3] hover:bg-[#191d28] hover:text-[#eef0f5]'
                 }`}
               >
-                <Skull className="w-4 h-4" />
+                <Skull className="w-4 h-4" strokeWidth={1.75} />
               </button>
               <button
                 type="button"
@@ -729,16 +723,16 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   e.currentTarget.blur();
                   onToggleChat();
                 }}
-                title="Room Chat (T)"
-                className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border flex items-center justify-center transition-colors cursor-pointer ${
+                title="Room chat (T)"
+                className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
                   chatOpen
-                    ? 'border-sky-400/55 text-sky-300'
-                    : 'border-white/12 text-slate-200 hover:border-white/30'
+                    ? 'bg-[#191d28] border-[#eef0f5]/40 text-[#eef0f5]'
+                    : 'bg-[#0b0d14]/88 border-[#eef0f5]/12 text-[#a1a7b3] hover:bg-[#191d28] hover:text-[#eef0f5]'
                 }`}
               >
-                <MessageSquare className="w-4 h-4" />
+                <MessageSquare className="w-4 h-4" strokeWidth={1.75} />
                 {unreadChatCount > 0 && !chatOpen && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#ff3b1f] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#ff3b1f] text-white text-[9px] font-semibold flex items-center justify-center tabular-nums">
                     {unreadChatCount > 9 ? '9+' : unreadChatCount}
                   </span>
                 )}
@@ -749,10 +743,10 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   e.currentTarget.blur();
                   onToggleMute();
                 }}
-                title={muted ? 'Unmute Audio' : 'Mute Audio'}
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border border-white/12 hover:border-white/30 flex items-center justify-center text-slate-200 transition-colors cursor-pointer"
+                title={muted ? 'Unmute audio' : 'Mute audio'}
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#0b0d14]/88 border border-[#eef0f5]/12 hover:bg-[#191d28] hover:border-[#eef0f5]/24 flex items-center justify-center text-[#a1a7b3] hover:text-[#eef0f5] transition-colors cursor-pointer"
               >
-                {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-slate-200" />}
+                {muted ? <VolumeX className="w-4 h-4 text-[#ff3b1f]" strokeWidth={1.75} /> : <Volume2 className="w-4 h-4" strokeWidth={1.75} />}
               </button>
               <button
                 type="button"
@@ -761,9 +755,9 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   onPause();
                 }}
                 title="Pause (Esc)"
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#090b10]/76 border border-white/12 hover:border-white/30 flex items-center justify-center text-slate-200 transition-colors cursor-pointer"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-[#0b0d14]/88 border border-[#eef0f5]/12 hover:bg-[#191d28] hover:border-[#eef0f5]/24 flex items-center justify-center text-[#a1a7b3] hover:text-[#eef0f5] transition-colors cursor-pointer"
               >
-                <Pause className="w-4 h-4" />
+                <Pause className="w-4 h-4" strokeWidth={1.75} />
               </button>
             </div>
 
@@ -773,16 +767,12 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                 e.currentTarget.blur();
                 onToggleTrackMap();
               }}
-              title={trackMapOpen ? 'Close Track Overview (M)' : 'Expand Track Overview (M)'}
-              aria-label="Toggle Track Overview Map"
-              className={`pointer-events-auto relative rounded-lg border p-1 cursor-pointer transition-colors shrink-0 ${
-                christmasReleased ? 'bg-[#071118]/80' : 'bg-[#090b10]/76'
-              } ${
+              title={trackMapOpen ? 'Close track overview (M)' : 'Expand track overview (M)'}
+              aria-label="Toggle track overview map"
+              className={`pointer-events-auto relative rounded-lg border p-1 cursor-pointer transition-colors shrink-0 bg-[#0b0d14]/88 ${
                 trackMapOpen
-                  ? 'border-sky-400/65'
-                  : christmasReleased
-                    ? 'border-amber-400/25 hover:border-amber-300/55'
-                    : 'border-white/12 hover:border-white/30'
+                  ? 'border-[#eef0f5]/45'
+                  : 'border-[#eef0f5]/12 hover:border-[#eef0f5]/28'
               }`}
             >
               <svg viewBox="0 0 88 88" className="block w-[68px] h-[68px] sm:w-[88px] sm:h-[88px]">
@@ -798,8 +788,8 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                     strokeWidth="1"
                   />
                 )}
-                <path d={pathD} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="4.5" strokeLinejoin="round" />
-                <path d={pathD} fill="none" stroke="rgba(56,189,248,0.75)" strokeWidth="1.5" strokeLinejoin="round" />
+                <path d={pathD} fill="none" stroke="rgba(238,240,245,0.2)" strokeWidth="4.5" strokeLinejoin="round" />
+                <path d={pathD} fill="none" stroke="rgba(238,240,245,0.65)" strokeWidth="1.5" strokeLinejoin="round" />
                 {hud.minimapMissiles.map((m, idx) => {
                   const c = toMapCoord(m.x, m.z);
                   return <circle key={idx} cx={c.cx} cy={c.cy} r="2.5" fill="#ff3b1f" />;
@@ -811,8 +801,8 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                       <polygon
                         key={r.id}
                         points={`${c.cx},${c.cy - 4.5} ${c.cx + 3.5},${c.cy + 3.5} ${c.cx - 3.5},${c.cy + 3.5}`}
-                        fill={r.isPlayer ? '#38bdf8' : r.color}
-                        stroke="#ffffff"
+                        fill={r.isPlayer ? '#eef0f5' : r.color}
+                        stroke="#07080d"
                         strokeWidth="0.9"
                       />
                     );
@@ -823,18 +813,18 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                       cx={c.cx}
                       cy={c.cy}
                       r={r.isPlayer ? 4 : 2.8}
-                      fill={r.isPlayer ? '#ffffff' : r.color}
-                      stroke={r.isPlayer ? '#ff3b1f' : '#090b10'}
+                      fill={r.isPlayer ? '#eef0f5' : r.color}
+                      stroke={r.isPlayer ? '#ff3b1f' : '#07080d'}
                       strokeWidth={r.isPlayer ? 1.5 : 1}
                     />
                   );
                 })}
               </svg>
               <span
-                className="absolute bottom-1 right-1 w-4 h-4 rounded bg-[#090b10]/85 border border-white/15 text-slate-300 flex items-center justify-center"
+                className="absolute bottom-1 right-1 w-4 h-4 rounded bg-[#11141c] border border-[#eef0f5]/12 text-[#a1a7b3] flex items-center justify-center"
                 aria-hidden="true"
               >
-                <Maximize2 className="w-2.5 h-2.5" />
+                <Maximize2 className="w-2.5 h-2.5" strokeWidth={1.75} />
               </span>
             </button>
           </div>
@@ -851,28 +841,24 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
           const canVote = arenaState.phase !== 'racing' && Boolean(onVoteMap);
           return (
             <div
-              className={`pointer-events-auto self-center w-full max-w-md rounded-lg border px-3 py-2 shadow-xl space-y-1.5 ${
-                christmasReleased
-                  ? 'bg-[#071118]/90 border-amber-400/30'
-                  : 'bg-[#090b10]/86 border-white/15'
-              }`}
+              className="pointer-events-auto self-center w-full max-w-md rounded-lg border border-[#eef0f5]/14 bg-[#0b0d14]/92 px-3 py-2 space-y-2"
               onPointerDown={(e) => e.stopPropagation()}
             >
               {arenaState.phase === 'racing' ? (
                 <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="flex items-center gap-1.5 font-semibold text-amber-200 truncate">
-                    <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    Race running in {arenaState.activeRoomId ?? 'ARENA'} ({getTrackMapConfig(arenaState.mapId).shortName})
+                  <span className="flex items-center gap-1.5 font-medium text-amber-300 truncate">
+                    <Lock className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                    Race running in {arenaState.activeRoomId ?? 'Arena'} ({getTrackMapConfig(arenaState.mapId).shortName})
                   </span>
-                  <span className="text-[10px] text-slate-300 shrink-0">45s join next</span>
+                  <span className="text-[10px] text-[#a1a7b3] shrink-0">45s join next</span>
                 </div>
               ) : arenaState.phase === 'joining' ? (
                 <>
                   <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="flex items-center gap-1.5 font-bold text-sky-100">
-                      <Clock className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                      Next Race in <span className="font-mono text-amber-300 tabular-nums">{arenaCountdownSec}s</span> ·{' '}
-                      {arenaState.nextRaceRoster.length}/7
+                    <span className="flex items-center gap-1.5 font-medium text-[#eef0f5]">
+                      <Clock className="w-3.5 h-3.5 text-[#a1a7b3] shrink-0" strokeWidth={1.75} />
+                      Next race in <span className="font-mono text-amber-300 tabular-nums">{arenaCountdownSec}s</span> ·{' '}
+                      <span className="font-mono tabular-nums text-[#a1a7b3]">{arenaState.nextRaceRoster.length}/7</span>
                     </span>
                     <div className="flex items-center gap-1.5">
                       {inQueue ? (
@@ -882,7 +868,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                             e.currentTarget.blur();
                             onLeaveNextRace?.();
                           }}
-                          className="rounded bg-emerald-500/20 hover:bg-emerald-500/32 border border-emerald-400/50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200 cursor-pointer"
+                          className="rounded-md bg-[#191d28] hover:bg-[#191d28]/80 border border-emerald-500/40 px-2.5 py-0.5 text-[10px] font-medium text-emerald-400 cursor-pointer transition-colors"
                         >
                           Joined ✓
                         </button>
@@ -894,9 +880,9 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                             e.currentTarget.blur();
                             onJoinNextRace?.();
                           }}
-                          className="rounded bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-950 cursor-pointer"
+                          className="rounded-md bg-[#eef0f5] hover:bg-[#eef0f5]/90 disabled:opacity-45 px-2.5 py-0.5 text-[10px] font-semibold text-[#07080d] cursor-pointer transition-colors"
                         >
-                          {rosterFull ? 'Full (7/7)' : 'Join Race'}
+                          {rosterFull ? 'Full (7/7)' : 'Join race'}
                         </button>
                       )}
                       <button
@@ -905,27 +891,27 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                           e.currentTarget.blur();
                           setTrackWaitBarCollapsed((v) => !v);
                         }}
-                        className="rounded bg-white/8 hover:bg-white/16 px-1.5 py-0.5 text-[10px] text-slate-300 cursor-pointer"
-                        title={trackWaitBarCollapsed ? 'Show Map Vote' : 'Minimize'}
+                        className="rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 px-1.5 py-0.5 text-[10px] text-[#a1a7b3] cursor-pointer transition-colors"
+                        title={trackWaitBarCollapsed ? 'Show map vote' : 'Minimize'}
                       >
                         {trackWaitBarCollapsed ? 'Maps' : 'Hide'}
                       </button>
                     </div>
                   </div>
-                  <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div className="h-1 w-full rounded-full bg-[#191d28] overflow-hidden">
                     <div
-                      className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-300"
+                      className="h-full bg-[#ff3b1f]"
                       style={{ width: `${Math.min(100, Math.max(0, (arenaCountdownSec / 45) * 100))}%` }}
                     />
                   </div>
                 </>
               ) : (
                 <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="flex items-center gap-1.5 font-semibold text-slate-200 truncate">
-                    <MapPin className="w-3.5 h-3.5 text-[#ff3b1f] shrink-0" />
+                  <span className="flex items-center gap-1.5 font-medium text-[#eef0f5] truncate">
+                    <MapPin className="w-3.5 h-3.5 text-[#ff3b1f] shrink-0" strokeWidth={1.75} />
                     {totalVotes === 0
                       ? 'Vote map to start race'
-                      : `Leading: ${getTrackMapConfig(arenaState.mapId).shortName} (${totalVotes}v)`}
+                      : `Leading · ${getTrackMapConfig(arenaState.mapId).shortName} (${totalVotes}v)`}
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {canLaunchRace && totalVotes > 0 && onStartMultiplayerRace && (
@@ -935,9 +921,9 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                           e.currentTarget.blur();
                           onStartMultiplayerRace();
                         }}
-                        className="rounded bg-[#ff3b1f] hover:bg-[#ff5138] px-2.5 py-0.5 text-[10px] font-bold text-white flex items-center gap-1 cursor-pointer"
+                        className="rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] px-2.5 py-0.5 text-[10px] font-semibold text-white flex items-center gap-1 cursor-pointer transition-colors"
                       >
-                        <Play className="w-2.5 h-2.5 fill-current" />
+                        <Play className="w-2.5 h-2.5 fill-current" strokeWidth={1.75} />
                         Launch
                       </button>
                     )}
@@ -947,8 +933,8 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                         e.currentTarget.blur();
                         setTrackWaitBarCollapsed((v) => !v);
                       }}
-                      className="rounded bg-white/8 hover:bg-white/16 px-1.5 py-0.5 text-[10px] text-slate-300 cursor-pointer"
-                      title={trackWaitBarCollapsed ? 'Show Map Vote' : 'Minimize'}
+                      className="rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 px-1.5 py-0.5 text-[10px] text-[#a1a7b3] cursor-pointer transition-colors"
+                      title={trackWaitBarCollapsed ? 'Show map vote' : 'Minimize'}
                     >
                       {trackWaitBarCollapsed ? 'Maps' : 'Hide'}
                     </button>
@@ -974,21 +960,21 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                           if (!mapUnlocked) return;
                           onVoteMap?.(map.id);
                         }}
-                        className={`rounded border px-1.5 py-1 text-[10px] font-semibold flex items-center justify-between gap-1 transition-colors ${
+                        className={`rounded-md border px-1.5 py-1 text-[10px] font-medium flex items-center justify-between gap-1 transition-colors ${
                           !mapUnlocked
-                            ? 'bg-white/[0.02] border-white/10 text-slate-500 opacity-60 cursor-not-allowed'
+                            ? 'bg-[#11141c]/50 border-[#eef0f5]/8 text-[#646b78] opacity-60 cursor-not-allowed'
                             : isMyVote
-                              ? 'bg-sky-500/25 border-sky-400/75 text-white cursor-pointer'
+                              ? 'bg-[#191d28] border-[#ff3b1f] text-[#eef0f5] cursor-pointer'
                               : isLead
-                                ? 'bg-white/12 border-white/45 text-white cursor-pointer'
-                                : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 text-slate-300 cursor-pointer'
+                                ? 'bg-[#191d28] border-[#eef0f5]/35 text-[#eef0f5] cursor-pointer'
+                                : 'bg-[#11141c] hover:bg-[#191d28] border-[#eef0f5]/10 text-[#a1a7b3] cursor-pointer'
                         }`}
                       >
                         <span className="flex items-center gap-1 truncate">
-                          {!mapUnlocked && <Lock className="w-2.5 h-2.5 text-amber-300 shrink-0" />}
+                          {!mapUnlocked && <Lock className="w-2.5 h-2.5 text-[#a1a7b3] shrink-0" strokeWidth={1.75} />}
                           <span className="truncate">{map.shortName}</span>
                         </span>
-                        <span className="font-mono text-[9px] text-slate-200 tabular-nums shrink-0">
+                        <span className="font-mono text-[9px] text-[#a1a7b3] tabular-nums shrink-0">
                           {!mapUnlocked ? 'Soon' : `${votes}v`}
                         </span>
                       </button>
@@ -1002,21 +988,21 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
 
         {/* Row 3: Wrong Way / Banner (centered below top HUD) & Collapsible Chat Feed (left) */}
         {hud.wrongWay && !hud.countdownText && (
-          <div className="self-center rounded-md bg-[#ff3b1f] px-4 py-1 font-display text-xs font-bold tracking-widest text-white">
-            Wrong Way
+          <div className="self-center rounded-md bg-[#ff3b1f] px-4 py-1 font-display text-xs font-semibold text-white">
+            Wrong way
           </div>
         )}
 
         {hud.bannerText && !hud.wrongWay && (
           <div
-            className={`self-center rounded-md px-4 py-1 font-display text-xs font-bold tracking-wider border ${
+            className={`self-center rounded-md px-4 py-1 font-display text-xs font-semibold border bg-[#0b0d14]/92 ${
               hud.bannerTone === 'boost'
-                ? 'bg-[#090b10]/85 border-sky-400/50 text-sky-200'
+                ? 'border-[#eef0f5]/30 text-[#eef0f5]'
                 : hud.bannerTone === 'warning'
-                  ? 'bg-[#090b10]/85 border-[#ff3b1f]/60 text-rose-200'
+                  ? 'border-[#ff3b1f]/60 text-[#ff3b1f]'
                   : hud.bannerTone === 'combat'
-                    ? 'bg-[#090b10]/85 border-amber-400/50 text-amber-200'
-                    : 'bg-[#090b10]/85 border-white/18 text-white'
+                    ? 'border-amber-400/50 text-amber-300'
+                    : 'border-[#eef0f5]/14 text-[#eef0f5]'
             }`}
           >
             {hud.bannerText}
@@ -1056,15 +1042,15 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
       {/* Top-Right: Admin Quick Actions Drawer */}
       {isAdmin && adminQuickOpen && (
         <div
-          className="pointer-events-auto fixed top-[104px] sm:top-[116px] right-3 sm:right-4 z-40 w-60 rounded-lg bg-[#0b0e15]/95 border border-amber-400/35 p-3 shadow-2xl space-y-2"
+          className="pointer-events-auto fixed top-[104px] sm:top-[116px] right-3 sm:right-4 z-40 w-60 rounded-lg bg-[#0b0d14]/95 border border-[#eef0f5]/14 p-3 space-y-2"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
-            <span className="flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
-              <Crown className="w-3.5 h-3.5" />
-              Admin Quick Controls
+          <div className="flex items-center justify-between border-b border-[#eef0f5]/10 pb-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+              <Crown className="w-3.5 h-3.5" strokeWidth={1.75} />
+              Admin quick controls
             </span>
-            <span className="font-mono text-[9px] text-slate-400 uppercase">king347</span>
+            <span className="font-mono text-[10px] text-[#646b78]">king347</span>
           </div>
 
           <div className="space-y-1.5">
@@ -1075,10 +1061,10 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   onToggleSpectate();
                   setAdminQuickOpen(false);
                 }}
-                className="w-full rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 px-2.5 py-2 text-xs font-semibold text-white flex items-center gap-2 cursor-pointer transition-colors"
+                className="w-full rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/10 px-2.5 py-2 text-xs font-medium text-[#eef0f5] flex items-center gap-2 cursor-pointer transition-colors"
               >
-                {hud.isSpectating ? <Car className="w-3.5 h-3.5 text-emerald-300" /> : <Eye className="w-3.5 h-3.5 text-sky-300" />}
-                {hud.isSpectating ? 'Back to Driver Seat' : 'Spectate Mode (Autopilot)'}
+                {hud.isSpectating ? <Car className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} /> : <Eye className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />}
+                {hud.isSpectating ? 'Back to driver seat' : 'Spectate mode (autopilot)'}
               </button>
             )}
 
@@ -1089,10 +1075,10 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   onSkipCountdown();
                   setAdminQuickOpen(false);
                 }}
-                className="w-full rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 px-2.5 py-2 text-xs font-semibold text-amber-100 flex items-center gap-2 cursor-pointer transition-colors"
+                className="w-full rounded-md bg-[#11141c] hover:bg-[#191d28] border border-amber-400/30 px-2.5 py-2 text-xs font-medium text-amber-300 flex items-center gap-2 cursor-pointer transition-colors"
               >
-                <FastForward className="w-3.5 h-3.5 text-amber-300" />
-                Skip Countdown
+                <FastForward className="w-3.5 h-3.5" strokeWidth={1.75} />
+                Skip countdown
               </button>
             )}
 
@@ -1103,10 +1089,10 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   onAdminEndRace();
                   setAdminQuickOpen(false);
                 }}
-                className="w-full rounded-md bg-rose-500/18 hover:bg-rose-500/28 border border-rose-400/45 px-2.5 py-2 text-xs font-semibold text-rose-100 flex items-center gap-2 cursor-pointer transition-colors"
+                className="w-full rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#ff3b1f]/40 px-2.5 py-2 text-xs font-medium text-[#ff3b1f] flex items-center gap-2 cursor-pointer transition-colors"
               >
-                <Flag className="w-3.5 h-3.5 text-rose-300" />
-                End Race Immediately
+                <Flag className="w-3.5 h-3.5" strokeWidth={1.75} />
+                End race immediately
               </button>
             )}
 
@@ -1117,10 +1103,10 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   onAdminBoost();
                   setAdminQuickOpen(false);
                 }}
-                className="w-full rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 px-2.5 py-2 text-xs font-semibold text-sky-200 flex items-center gap-2 cursor-pointer transition-colors"
+                className="w-full rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/10 px-2.5 py-2 text-xs font-medium text-[#eef0f5] flex items-center gap-2 cursor-pointer transition-colors"
               >
-                <Zap className="w-3.5 h-3.5 text-sky-300" />
-                Admin Boost + Shield
+                <Zap className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
+                Admin boost &amp; shield
               </button>
             )}
 
@@ -1131,10 +1117,10 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   onAdminResetRoom();
                   setAdminQuickOpen(false);
                 }}
-                className="w-full rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 px-2.5 py-2 text-xs font-semibold text-slate-200 flex items-center gap-2 cursor-pointer transition-colors"
+                className="w-full rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/10 px-2.5 py-2 text-xs font-medium text-[#eef0f5] flex items-center gap-2 cursor-pointer transition-colors"
               >
-                <RotateCcw className="w-3.5 h-3.5 text-amber-300" />
-                Return Room to Lobby
+                <RotateCcw className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
+                Return room to lobby
               </button>
             )}
 
@@ -1145,10 +1131,10 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   setAdminQuickOpen(false);
                   onOpenAdminPanel();
                 }}
-                className="w-full rounded-md bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                className="w-full rounded-md bg-[#eef0f5] hover:bg-[#eef0f5]/90 px-2.5 py-1.5 text-xs font-semibold text-[#07080d] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
-                <Crown className="w-3.5 h-3.5" />
-                Full Admin Center
+                <Crown className="w-3.5 h-3.5" strokeWidth={1.75} />
+                Full admin center
               </button>
             )}
           </div>
@@ -1177,7 +1163,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
       {/* Center Countdown */}
       {hud.countdownText && (
         <div className="fixed inset-x-0 top-1/4 flex justify-center">
-          <div className="font-display text-7xl font-extrabold italic tracking-tight text-white drop-shadow-[0_6px_24px_rgba(0,0,0,0.85)]">
+          <div className="font-display text-7xl font-semibold tracking-tight text-[#eef0f5] drop-shadow-[0_6px_24px_rgba(0,0,0,0.85)]">
             {hud.countdownText}
           </div>
         </div>
@@ -1186,7 +1172,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
       {/* Bottom-Center: Spectator Camera Director Bar */}
       {hud.isSpectating && (
         <div
-          className="pointer-events-auto fixed bottom-5 left-1/2 -translate-x-1/2 z-30 w-[calc(100vw-2rem)] max-w-md rounded-lg bg-[#090b10]/85 border border-sky-400/35 px-3 py-2.5 shadow-2xl space-y-2"
+          className="pointer-events-auto fixed bottom-5 left-1/2 -translate-x-1/2 z-30 w-[calc(100vw-2rem)] max-w-md rounded-lg bg-[#0b0d14]/92 border border-[#eef0f5]/14 px-3 py-2.5 space-y-2"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between gap-2">
@@ -1194,24 +1180,24 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
               <button
                 type="button"
                 onClick={() => onCycleSpectateTarget?.(-1)}
-                title="Previous Racer"
-                className="w-7 h-7 rounded bg-white/[0.06] hover:bg-white/[0.14] border border-white/12 flex items-center justify-center text-slate-200 cursor-pointer"
+                title="Previous racer"
+                className="w-7 h-7 rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 flex items-center justify-center text-[#a1a7b3] hover:text-[#eef0f5] cursor-pointer transition-colors"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-4 h-4" strokeWidth={1.75} />
               </button>
               <div className="px-2 text-center min-w-[120px]">
-                <div className="font-mono text-[9px] uppercase tracking-wider text-sky-300">Spectating</div>
-                <div className="font-display text-xs font-bold text-white truncate">
+                <div className="font-mono text-[10px] text-[#a1a7b3]">Spectating</div>
+                <div className="font-display text-xs font-semibold text-[#eef0f5] truncate">
                   {hud.spectateTargetName ?? 'Racer'}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => onCycleSpectateTarget?.(1)}
-                title="Next Racer"
-                className="w-7 h-7 rounded bg-white/[0.06] hover:bg-white/[0.14] border border-white/12 flex items-center justify-center text-slate-200 cursor-pointer"
+                title="Next racer"
+                className="w-7 h-7 rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 flex items-center justify-center text-[#a1a7b3] hover:text-[#eef0f5] cursor-pointer transition-colors"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-4 h-4" strokeWidth={1.75} />
               </button>
             </div>
 
@@ -1219,10 +1205,10 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
               <button
                 type="button"
                 onClick={() => onToggleSpectateCam?.()}
-                title="Switch Chase / Heli Camera"
-                className="rounded bg-white/[0.06] hover:bg-white/[0.14] border border-white/12 px-2 py-1 text-[11px] font-semibold text-slate-100 flex items-center gap-1 cursor-pointer"
+                title="Switch chase / heli camera"
+                className="rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 px-2 py-1 text-[11px] font-medium text-[#eef0f5] flex items-center gap-1 cursor-pointer transition-colors"
               >
-                <Video className="w-3 h-3 text-sky-300" />
+                <Video className="w-3 h-3 text-[#a1a7b3]" strokeWidth={1.75} />
                 {hud.spectateCamMode === 'heli' ? 'Heli' : 'Chase'}
               </button>
 
@@ -1230,9 +1216,9 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                 <button
                   type="button"
                   onClick={onToggleSpectate}
-                  className="rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 flex items-center gap-1 cursor-pointer"
+                  className="rounded-md bg-[#eef0f5] hover:bg-[#eef0f5]/90 px-2.5 py-1 text-[11px] font-semibold text-[#07080d] flex items-center gap-1 cursor-pointer transition-colors"
                 >
-                  <Car className="w-3 h-3" />
+                  <Car className="w-3 h-3" strokeWidth={1.75} />
                   Drive
                 </button>
               )}
@@ -1241,10 +1227,10 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                 <button
                   type="button"
                   onClick={onAdminEndRace}
-                  title="End Race Now"
-                  className="rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/45 px-2 py-1 text-[11px] font-semibold text-rose-200 flex items-center gap-1 cursor-pointer"
+                  title="End race now"
+                  className="rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#ff3b1f]/40 px-2 py-1 text-[11px] font-medium text-[#ff3b1f] flex items-center gap-1 cursor-pointer transition-colors"
                 >
-                  <Flag className="w-3 h-3" />
+                  <Flag className="w-3 h-3" strokeWidth={1.75} />
                   End
                 </button>
               )}
@@ -1259,13 +1245,13 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   key={r.id}
                   type="button"
                   onClick={() => onSpectateTarget?.(r.id)}
-                  className={`shrink-0 rounded px-2 py-1 text-[10px] font-semibold flex items-center gap-1.5 border cursor-pointer transition-colors ${
+                  className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-medium flex items-center gap-1.5 border cursor-pointer transition-colors ${
                     active
-                      ? 'bg-sky-400/22 border-sky-400/70 text-white'
-                      : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/[0.1]'
+                      ? 'bg-[#191d28] border-[#eef0f5]/40 text-[#eef0f5]'
+                      : 'bg-[#11141c] border-[#eef0f5]/10 text-[#a1a7b3] hover:bg-[#191d28]'
                   }`}
                 >
-                  <span className="font-mono text-slate-400">#{r.position}</span>
+                  <span className="font-mono text-[#646b78]">#{r.position}</span>
                   <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: r.color }} />
                   <span>{r.name}</span>
                 </button>
@@ -1280,26 +1266,26 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
         (inMilitary || hud.reversedTimer > 0 || hud.frozenTimer > 0 || hud.shieldTimer > 0 || hud.driftCharge > 0.02) && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-48">
           {hud.frozenTimer > 0 && (
-            <div className="rounded bg-[#090b10]/88 border border-sky-400/55 px-2.5 py-0.5 font-mono text-[10px] font-bold text-sky-200 tabular-nums">
+            <div className="rounded-md bg-[#0b0d14]/92 border border-[#eef0f5]/24 px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#eef0f5] tabular-nums">
               Frozen · {hud.frozenTimer.toFixed(1)}s
             </div>
           )}
 
           {hud.reversedTimer > 0 && (
-            <div className="rounded bg-[#090b10]/88 border border-[#ff3b1f]/60 px-2.5 py-0.5 font-mono text-[10px] font-bold text-rose-200 tabular-nums">
-              Steering Inverted · {hud.reversedTimer.toFixed(1)}s
+            <div className="rounded-md bg-[#0b0d14]/92 border border-[#ff3b1f]/60 px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#ff3b1f] tabular-nums">
+              Steering inverted · {hud.reversedTimer.toFixed(1)}s
             </div>
           )}
 
           {inMilitary && hud.lockedTargetName && (
-            <div className="flex items-center gap-1.5 font-display text-[11px] font-bold tracking-wide text-rose-300 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
-              <Crosshair className="w-3.5 h-3.5 text-[#ff3b1f]" />
+            <div className="flex items-center gap-1.5 font-display text-[11px] font-semibold text-[#ff3b1f] drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+              <Crosshair className="w-3.5 h-3.5 text-[#ff3b1f]" strokeWidth={1.75} />
               Lock · {hud.lockedTargetName}
             </div>
           )}
 
           {inMilitary && (
-            <div className="text-[10px] font-medium text-slate-300/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] whitespace-nowrap">
+            <div className="text-[10px] font-medium text-[#eef0f5]/85 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] whitespace-nowrap">
               {inJet
                 ? 'Shift Climb · C Dive · Space Rocket · F Exit'
                 : 'F Fly Fighter Jet · Space Fire Rocket · R Track'}
@@ -1308,7 +1294,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
 
           {hud.shieldTimer > 0 && (
             <div className="w-36 space-y-0.5">
-              <div className="flex items-center justify-between text-[10px] font-semibold text-sky-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+              <div className="flex items-center justify-between text-[10px] font-medium text-[#eef0f5] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
                 <span className="inline-flex items-center gap-1">
                   <img
                     src="./assets/shield-emblem.png"
@@ -1319,9 +1305,9 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                 </span>
                 <span className="font-mono tabular-nums">{hud.shieldTimer.toFixed(1)}s</span>
               </div>
-              <div className="h-1 rounded-full bg-black/60 overflow-hidden">
+              <div className="h-1 rounded-full bg-[#07080d]/70 overflow-hidden">
                 <div
-                  className="h-full bg-sky-400"
+                  className="h-full bg-[#eef0f5]"
                   style={{
                     width: `${Math.min(100, (hud.shieldTimer / hud.maxShieldTimer) * 100)}%`,
                   }}
@@ -1334,11 +1320,11 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
             <div className="w-36 space-y-0.5">
               <div
                 style={{ color: driftColor }}
-                className="text-center font-display text-[10px] font-bold tracking-wider drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
+                className="text-center font-display text-[10px] font-semibold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
               >
-                {hud.driftTier > 0 ? `Drift Tier ${hud.driftTier}` : 'Drift'}
+                {hud.driftTier > 0 ? `Drift tier ${hud.driftTier}` : 'Drift'}
               </div>
-              <div className="h-1 rounded-full bg-black/60 overflow-hidden">
+              <div className="h-1 rounded-full bg-[#07080d]/70 overflow-hidden">
                 <div
                   className="h-full"
                   style={{
@@ -1363,26 +1349,26 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
       <div className="fixed bottom-5 right-5 flex flex-col items-end gap-2.5">
         <div className="flex flex-col items-end drop-shadow-[0_2px_8px_rgba(0,0,0,0.92)]">
           <div className="flex items-baseline gap-1.5 leading-none">
-            <span className="font-display text-4xl font-extrabold italic text-white tabular-nums">
+            <span className="font-display text-4xl font-semibold text-[#eef0f5] tabular-nums">
               {hud.speedKmh}
             </span>
-            <span className="font-display text-[10px] font-bold text-slate-300">KM/H</span>
-            <span className="font-mono text-xs font-bold text-sky-300 tabular-nums ml-1">
-              {inJet ? `${hud.altitudeM}M` : `G${hud.gear}`}
+            <span className="font-mono text-[10px] font-medium text-[#a1a7b3]">km/h</span>
+            <span className="font-mono text-xs font-semibold text-[#eef0f5] tabular-nums ml-1">
+              {inJet ? `${hud.altitudeM}m` : `G${hud.gear}`}
             </span>
           </div>
           <div className="mt-1.5 w-32 flex items-center gap-[2px]" aria-hidden="true">
             {RPM_SLOTS.map((idx) => {
               const lit = idx < activeRpmSegments;
               const segColor = !lit
-                ? 'bg-white/14'
+                ? 'bg-[#eef0f5]/14'
                 : hud.nitroTimer > 0 || inJet
-                  ? 'bg-sky-300'
+                  ? 'bg-[#38bdf8]'
                   : idx >= 10
                     ? 'bg-[#ff3b1f]'
                     : idx >= 7
                       ? 'bg-amber-400'
-                      : 'bg-white';
+                      : 'bg-[#eef0f5]';
               return <span key={idx} className={`h-1 flex-1 rounded-[1px] ${segColor}`} />;
             })}
           </div>
@@ -1423,11 +1409,11 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                     }}
                     className={`w-11 h-9 rounded-md border flex items-center justify-center touch-none select-none cursor-pointer transition-colors ${
                       climbPressed
-                        ? 'bg-sky-400/40 border-sky-300 text-white'
-                        : 'bg-[#090b10]/74 border-white/18 text-sky-300'
+                        ? 'bg-[#191d28] border-[#eef0f5]/50 text-[#eef0f5]'
+                        : 'bg-[#0b0d14]/88 border-[#eef0f5]/14 text-[#a1a7b3]'
                     }`}
                   >
-                    <ChevronUp className="w-5 h-5" />
+                    <ChevronUp className="w-5 h-5" strokeWidth={1.75} />
                   </button>
                   <button
                     type="button"
@@ -1457,11 +1443,11 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                     }}
                     className={`w-11 h-9 rounded-md border flex items-center justify-center touch-none select-none cursor-pointer transition-colors ${
                       divePressed
-                        ? 'bg-amber-400/40 border-amber-300 text-white'
-                        : 'bg-[#090b10]/74 border-white/18 text-amber-300'
+                        ? 'bg-[#191d28] border-amber-400/60 text-amber-300'
+                        : 'bg-[#0b0d14]/88 border-[#eef0f5]/14 text-amber-300'
                     }`}
                   >
-                    <ChevronDown className="w-5 h-5" />
+                    <ChevronDown className="w-5 h-5" strokeWidth={1.75} />
                   </button>
                 </div>
               )}
@@ -1469,28 +1455,28 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
               <button
                 type="button"
                 onClick={onToggleMilitaryJet}
-                title="Exit Jet to Base (F)"
-                className="w-14 h-14 rounded-full bg-[#090b10]/74 hover:bg-[#131823] border-2 border-sky-400/45 flex flex-col items-center justify-center font-display text-[10px] font-bold text-sky-200 cursor-pointer"
+                title="Exit jet to base (F)"
+                className="w-14 h-14 rounded-full bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/20 flex flex-col items-center justify-center font-display text-[10px] font-medium text-[#eef0f5] cursor-pointer transition-colors"
               >
-                <Plane className="w-4 h-4 mb-0.5" />
+                <Plane className="w-4 h-4 mb-0.5 text-[#a1a7b3]" strokeWidth={1.75} />
                 Exit
               </button>
 
               <button
                 type="button"
-                aria-label="Fire Homing Rocket"
+                aria-label="Fire homing rocket"
                 onPointerDown={(e) => {
                   e.preventDefault();
                   onTouchAction('item', true);
                 }}
                 className={`w-16 h-16 rounded-full border-2 flex flex-col items-center justify-center touch-none select-none cursor-pointer active:scale-95 transition-transform ${
                   hud.rocketReady
-                    ? 'bg-[#ff3b1f]/35 border-[#ff3b1f] text-white'
-                    : 'bg-[#090b10]/74 border-[#ff3b1f]/35 text-rose-300/60'
+                    ? 'bg-[#ff3b1f]/25 border-[#ff3b1f] text-[#eef0f5]'
+                    : 'bg-[#0b0d14]/88 border-[#ff3b1f]/35 text-[#a1a7b3]'
                 }`}
               >
-                <Crosshair className="w-6 h-6 text-rose-200" />
-                <span className="font-display text-[9px] font-bold mt-0.5">Rocket</span>
+                <Crosshair className="w-6 h-6 text-[#ff3b1f]" strokeWidth={1.75} />
+                <span className="font-display text-[9px] font-medium mt-0.5">Rocket</span>
               </button>
             </>
           ) : inMilitary ? (
@@ -1498,32 +1484,32 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
               <button
                 type="button"
                 onClick={onToggleMilitaryJet}
-                title="Fly Military Fighter Jet (F)"
-                className={`w-14 h-14 rounded-full border-2 flex flex-col items-center justify-center font-display text-[10px] font-bold cursor-pointer transition-colors ${
+                title="Fly military fighter jet (F)"
+                className={`w-14 h-14 rounded-full border flex flex-col items-center justify-center font-display text-[10px] font-medium cursor-pointer transition-colors ${
                   hud.nearParkedJet
-                    ? 'bg-sky-400/35 border-sky-300 text-white'
-                    : 'bg-[#090b10]/74 border-sky-400/45 text-sky-200 hover:bg-sky-500/20'
+                    ? 'bg-[#191d28] border-[#eef0f5]/45 text-[#eef0f5]'
+                    : 'bg-[#0b0d14]/88 border-[#eef0f5]/20 text-[#a1a7b3] hover:bg-[#191d28]'
                 }`}
               >
-                <Plane className="w-4 h-4 mb-0.5" />
+                <Plane className="w-4 h-4 mb-0.5" strokeWidth={1.75} />
                 Jet
               </button>
 
               <button
                 type="button"
-                aria-label="Fire Homing Rocket"
+                aria-label="Fire homing rocket"
                 onPointerDown={(e) => {
                   e.preventDefault();
                   onTouchAction('item', true);
                 }}
                 className={`w-16 h-16 rounded-full border-2 flex flex-col items-center justify-center touch-none select-none cursor-pointer active:scale-95 transition-transform ${
                   hud.rocketReady
-                    ? 'bg-[#ff3b1f]/35 border-[#ff3b1f] text-white'
-                    : 'bg-[#090b10]/74 border-[#ff3b1f]/35 text-rose-300/60'
+                    ? 'bg-[#ff3b1f]/25 border-[#ff3b1f] text-[#eef0f5]'
+                    : 'bg-[#0b0d14]/88 border-[#ff3b1f]/35 text-[#a1a7b3]'
                 }`}
               >
-                <Crosshair className="w-6 h-6 text-rose-200" />
-                <span className="font-display text-[9px] font-bold mt-0.5">Rocket</span>
+                <Crosshair className="w-6 h-6 text-[#ff3b1f]" strokeWidth={1.75} />
+                <span className="font-display text-[9px] font-medium mt-0.5">Rocket</span>
               </button>
             </>
           ) : (
@@ -1556,10 +1542,10 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                     setDriftPressed(false);
                     onTouchAction('drift', false);
                   }}
-                  className={`w-14 h-14 rounded-full border-2 flex items-center justify-center font-display text-[11px] font-bold touch-none select-none cursor-pointer transition-colors ${
+                  className={`w-14 h-14 rounded-full border flex items-center justify-center font-display text-[11px] font-medium touch-none select-none cursor-pointer transition-colors ${
                     driftPressed
-                      ? 'bg-amber-400/40 border-amber-300 text-white'
-                      : 'bg-[#090b10]/74 border-amber-400/45 text-amber-300'
+                      ? 'bg-[#191d28] border-amber-400/60 text-amber-300'
+                      : 'bg-[#0b0d14]/88 border-[#eef0f5]/20 text-[#a1a7b3]'
                   }`}
                 >
                   Drift
@@ -1575,8 +1561,8 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                   onTouchAction('item', true);
                 }}
                 style={{
-                  backgroundColor: hud.activePowerUp ? POWERUP_COLORS[hud.activePowerUp].bg : 'rgba(9,11,16,0.74)',
-                  borderColor: hud.activePowerUp ? POWERUP_COLORS[hud.activePowerUp].color : 'rgba(255,255,255,0.16)',
+                  backgroundColor: hud.activePowerUp ? POWERUP_COLORS[hud.activePowerUp].bg : 'rgba(11,13,20,0.88)',
+                  borderColor: hud.activePowerUp ? POWERUP_COLORS[hud.activePowerUp].color : 'rgba(238,240,245,0.16)',
                 }}
                 className={`w-16 h-16 rounded-full border-2 flex flex-col items-center justify-center touch-none select-none transition-transform ${
                   hud.activePowerUp ? 'cursor-pointer active:scale-95' : 'opacity-70'
@@ -1585,12 +1571,12 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
                 {hud.activePowerUp ? (
                   <>
                     <PowerUpIcon type={hud.activePowerUp} />
-                    <span className="font-display text-[9px] font-bold text-white/90 mt-0.5">
+                    <span className="font-display text-[9px] font-medium text-[#eef0f5] mt-0.5">
                       {joystickEnabled ? 'Use' : 'Space'}
                     </span>
                   </>
                 ) : (
-                  <span className="font-display text-[10px] font-semibold text-slate-500">Item</span>
+                  <span className="font-display text-[10px] font-medium text-[#646b78]">Item</span>
                 )}
               </button>
             </>

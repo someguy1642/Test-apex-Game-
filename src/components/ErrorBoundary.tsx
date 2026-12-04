@@ -34,15 +34,15 @@ export class ErrorBoundary extends React.Component<
   public render(): React.ReactNode {
     if (this.state.hasError) {
       return (
-        <div className="fixed inset-0 bg-[#090b10] flex items-center justify-center p-6">
-          <div className="max-w-md w-full rounded-lg bg-[#0b0e15] border border-white/12 p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 bg-[#07080d] flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-xl bg-[#0b0d14] border border-[#eef0f5]/12 p-6 space-y-4">
             <div className="flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" strokeWidth={1.75} />
               <div className="space-y-1">
-                <h2 className="font-display text-lg font-bold text-white">
-                  Connection or Account Sync Error
+                <h2 className="font-display text-lg font-semibold text-[#eef0f5]">
+                  Connection or account sync error
                 </h2>
-                <p className="text-xs text-slate-300 leading-relaxed break-words">
+                <p className="text-xs text-[#a1a7b3] leading-relaxed break-words">
                   {this.state.message}
                 </p>
               </div>
@@ -53,8 +53,8 @@ export class ErrorBoundary extends React.Component<
                 onClick={() => window.location.reload()}
                 className="inline-flex items-center gap-2 rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] text-white px-4 py-2.5 text-xs font-semibold cursor-pointer transition-colors"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Reload Game
+                <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                Reload game
               </button>
             </div>
           </div>

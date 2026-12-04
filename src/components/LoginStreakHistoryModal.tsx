@@ -293,7 +293,7 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05070b]/84 backdrop-blur-sm p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080d]/85 backdrop-blur-sm p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="streak-history-title"
@@ -301,22 +301,22 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-3xl rounded-xl bg-[#0b0e15] border border-white/14 shadow-2xl overflow-hidden my-auto">
+      <div className="w-full max-w-3xl rounded-xl bg-[#0b0d14] border border-[#eef0f5]/12 overflow-hidden my-auto">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-white/10">
+        <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[#eef0f5]/10">
           <div className="flex items-start gap-3.5 min-w-0">
-            <div className="w-10 h-10 rounded-lg bg-amber-500/12 border border-amber-400/35 flex items-center justify-center shrink-0 mt-0.5">
-              <CalendarDays className="w-5 h-5 text-amber-300" />
+            <div className="w-10 h-10 rounded-lg bg-[#11141c] border border-[#eef0f5]/12 flex items-center justify-center shrink-0 mt-0.5">
+              <CalendarDays className="w-5 h-5 text-amber-300" strokeWidth={1.75} />
             </div>
             <div className="min-w-0">
-              <div className="text-[11px] font-medium text-slate-400 truncate">
-                Driver Attendance Ledger · {playerName}
+              <div className="text-[11px] font-medium text-[#a1a7b3] truncate">
+                Driver attendance ledger · {playerName}
               </div>
               <h2
                 id="streak-history-title"
-                className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white mt-0.5"
+                className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-[#eef0f5] mt-0.5"
               >
-                Login Streak &amp; Milestones
+                Login streak &amp; milestones
               </h2>
             </div>
           </div>
@@ -325,49 +325,49 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
             type="button"
             onClick={onClose}
             aria-label="Close streak calendar"
-            className="w-9 h-9 rounded-md bg-white/[0.05] hover:bg-white/[0.12] border border-white/12 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
+            className="w-9 h-9 rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#a1a7b3] hover:text-[#eef0f5] flex items-center justify-center cursor-pointer transition-colors shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" strokeWidth={1.75} />
           </button>
         </div>
 
         {/* Summary Telemetry Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-white/10 border-b border-white/10 bg-white/[0.02]">
+        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#eef0f5]/10 border-b border-[#eef0f5]/10 bg-[#11141c]/50">
           <div className="px-6 py-3.5 flex items-center justify-between sm:block">
-            <div className="text-[11px] font-medium text-slate-400">Current Streak</div>
+            <div className="text-[11px] font-medium text-[#a1a7b3]">Current streak</div>
             <div className="sm:mt-1 flex items-baseline gap-2">
-              <span className="font-display text-2xl font-extrabold text-amber-300 tabular-nums">
+              <span className="font-display text-2xl font-semibold text-amber-300 tabular-nums">
                 {currentStreak} {currentStreak === 1 ? 'Day' : 'Days'}
               </span>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+              <span className="font-mono text-[11px] text-[#646b78] tabular-nums">
                 · Last {formatShortMonthDay(normalizedStreak.lastLoginDateKey)}
               </span>
             </div>
           </div>
 
           <div className="px-6 py-3.5 flex items-center justify-between sm:block">
-            <div className="text-[11px] font-medium text-slate-400">Personal Record</div>
+            <div className="text-[11px] font-medium text-[#a1a7b3]">Personal record</div>
             <div className="sm:mt-1 flex items-baseline gap-2">
-              <span className="font-display text-2xl font-extrabold text-white tabular-nums">
+              <span className="font-display text-2xl font-semibold text-[#eef0f5] tabular-nums">
                 {longestStreak} {longestStreak === 1 ? 'Day' : 'Days'}
               </span>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+              <span className="font-mono text-[11px] text-[#646b78] tabular-nums">
                 · {recordedSet.size} logged
               </span>
             </div>
           </div>
 
           <div className="px-6 py-3.5 flex items-center justify-between sm:block">
-            <div className="text-[11px] font-medium text-slate-400">Race Coin Bonus</div>
+            <div className="text-[11px] font-medium text-[#a1a7b3]">Race coin bonus</div>
             <div className="sm:mt-1 flex items-baseline gap-2">
               <span
-                className={`font-display text-2xl font-extrabold tabular-nums ${
-                  bonusPct > 0 ? 'text-emerald-300' : 'text-slate-200'
+                className={`font-display text-2xl font-semibold tabular-nums ${
+                  bonusPct > 0 ? 'text-emerald-400' : 'text-[#eef0f5]'
                 }`}
               >
                 {formatStreakMultiplier(multiplier)}
               </span>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+              <span className="font-mono text-[11px] text-[#646b78] tabular-nums">
                 {bonusPct > 0 ? `· +${bonusPct}% CR` : '· Base payout'}
               </span>
             </div>
@@ -380,10 +380,10 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
           <div className="lg:col-span-7 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="font-display text-sm font-bold text-white tracking-wide">
+                <h3 className="font-display text-sm font-semibold text-[#eef0f5]">
                   {MONTH_NAMES[viewMonth.month - 1]} {viewMonth.year}
                 </h3>
-                <p className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                <p className="text-[11px] text-[#a1a7b3] tabular-nums mt-0.5">
                   {monthCheckInCount} {monthCheckInCount === 1 ? 'check-in' : 'check-ins'} recorded this month
                 </p>
               </div>
@@ -393,7 +393,7 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
                   <button
                     type="button"
                     onClick={handleJumpToday}
-                    className="h-8 px-2.5 rounded-md bg-white/[0.05] hover:bg-white/[0.12] border border-white/12 text-[11px] font-medium text-slate-200 cursor-pointer transition-colors whitespace-nowrap"
+                    className="h-8 px-2.5 rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[11px] font-medium text-[#eef0f5] cursor-pointer transition-colors whitespace-nowrap"
                   >
                     Today
                   </button>
@@ -403,18 +403,18 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
                   onClick={() => setViewMonth((m) => addMonths(m.year, m.month, -1))}
                   disabled={activeSerial <= minAllowedSerial}
                   aria-label="Previous month"
-                  className="w-8 h-8 rounded-md bg-white/[0.05] hover:bg-white/[0.12] disabled:opacity-30 disabled:cursor-not-allowed border border-white/12 text-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+                  className="w-8 h-8 rounded-md bg-[#11141c] hover:bg-[#191d28] disabled:opacity-30 disabled:cursor-not-allowed border border-[#eef0f5]/12 text-[#a1a7b3] hover:text-[#eef0f5] flex items-center justify-center cursor-pointer transition-colors"
                 >
-                  <ChevronLeft className="w-4 h-4" />
+                  <ChevronLeft className="w-4 h-4" strokeWidth={1.75} />
                 </button>
                 <button
                   type="button"
                   onClick={() => setViewMonth((m) => addMonths(m.year, m.month, 1))}
                   disabled={activeSerial >= maxAllowedSerial}
                   aria-label="Next month"
-                  className="w-8 h-8 rounded-md bg-white/[0.05] hover:bg-white/[0.12] disabled:opacity-30 disabled:cursor-not-allowed border border-white/12 text-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+                  className="w-8 h-8 rounded-md bg-[#11141c] hover:bg-[#191d28] disabled:opacity-30 disabled:cursor-not-allowed border border-[#eef0f5]/12 text-[#a1a7b3] hover:text-[#eef0f5] flex items-center justify-center cursor-pointer transition-colors"
                 >
-                  <ChevronRight className="w-4 h-4" />
+                  <ChevronRight className="w-4 h-4" strokeWidth={1.75} />
                 </button>
               </div>
             </div>
@@ -424,7 +424,7 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
               {WEEKDAY_LABELS.map((day) => (
                 <div
                   key={day}
-                  className="font-mono text-[10px] font-semibold text-slate-400 tracking-wider py-1"
+                  className="font-mono text-[10px] font-medium text-[#646b78] py-1"
                 >
                   {day}
                 </div>
@@ -478,17 +478,17 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
                       isSelected ? 'outline-2 outline-white/85 -outline-offset-2' : ''
                     }`}
                   >
-                    <span className="font-mono text-xs font-semibold leading-none tabular-nums">
+                    <span className="font-mono text-xs font-medium leading-none tabular-nums">
                       {cell.dayNumber}
                     </span>
 
                     <span className="h-3 flex items-center justify-center" aria-hidden="true">
                       {isActiveStreak ? (
-                        <Flame className="w-2.5 h-2.5 text-amber-400" />
+                        <Flame className="w-2.5 h-2.5 text-amber-400" strokeWidth={1.75} />
                       ) : isPastRecorded ? (
-                        <Check className="w-2.5 h-2.5 text-emerald-400" />
+                        <Check className="w-2.5 h-2.5 text-emerald-400" strokeWidth={1.75} />
                       ) : isTomorrow ? (
-                        <span className="font-mono text-[9px] font-bold text-amber-300 leading-none">
+                        <span className="font-mono text-[9px] font-semibold text-amber-300 leading-none">
                           Next
                         </span>
                       ) : isToday ? (
@@ -501,40 +501,40 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
             </div>
 
             {/* Selected Day Inspector */}
-            <div className="rounded-lg border border-white/10 bg-[#07090e] px-3.5 py-2.5 flex items-center justify-between gap-3">
+            <div className="rounded-lg border border-[#eef0f5]/10 bg-[#07080d] px-3.5 py-2.5 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="font-mono text-[11px] text-slate-400">
+                <div className="font-mono text-[11px] text-[#646b78]">
                   {formatReadableDate(selectedDateKey)}
                 </div>
-                <div className="text-xs font-semibold text-white truncate mt-0.5">
+                <div className="text-xs font-semibold text-[#eef0f5] truncate mt-0.5">
                   {selectedDayDetails.title}
                 </div>
-                <div className="text-[11px] text-slate-300 truncate">
+                <div className="text-[11px] text-[#a1a7b3] truncate">
                   {selectedDayDetails.subtitle}
                 </div>
               </div>
               <div className="shrink-0">
                 {selectedDayDetails.tone === 'active' ? (
-                  <Flame className="w-5 h-5 text-amber-400" />
+                  <Flame className="w-5 h-5 text-amber-400" strokeWidth={1.75} />
                 ) : selectedDayDetails.tone === 'recorded' ? (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                  <CheckCircle2 className="w-5 h-5 text-emerald-400" strokeWidth={1.75} />
                 ) : selectedDayDetails.tone === 'target' ? (
-                  <Coins className="w-5 h-5 text-amber-300" />
+                  <Coins className="w-5 h-5 text-amber-300" strokeWidth={1.75} />
                 ) : (
-                  <CalendarDays className="w-4 h-4 text-slate-500" />
+                  <CalendarDays className="w-4 h-4 text-[#646b78]" strokeWidth={1.75} />
                 )}
               </div>
             </div>
 
             {/* Minimal Legend */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-400 pt-0.5">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-[#a1a7b3] pt-0.5">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-xs bg-amber-500/35 border border-amber-400/75" />
-                Active Streak
+                Active streak
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500/25 border border-emerald-400/60" />
-                Past Check-In
+                Past check-in
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-xs bg-transparent border border-[#ff3b1f]" />
@@ -542,7 +542,7 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-xs bg-amber-500/10 border border-dashed border-amber-400/60" />
-                Next Day Target
+                Next day target
               </span>
             </div>
           </div>
@@ -551,25 +551,25 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
           <div className="lg:col-span-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <Trophy className="w-4 h-4 text-amber-400" />
-                <h3 className="font-display text-sm font-bold text-white tracking-wide">
-                  Streak Milestones
+                <Trophy className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
+                <h3 className="font-display text-sm font-semibold text-[#eef0f5]">
+                  Streak milestones
                 </h3>
               </div>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                {unlockedTierCount}/7 Unlocked
+              <span className="font-mono text-[11px] text-[#a1a7b3] tabular-nums">
+                {unlockedTierCount}/7 unlocked
               </span>
             </div>
 
             {/* 7-Day Progress Meter */}
             <div className="space-y-1.5">
-              <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-[#191d28] overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-[#ff3b1f] via-amber-400 to-emerald-400 transition-all duration-300"
+                  className="h-full bg-[#ff3b1f]"
                   style={{ width: `${Math.min(100, (Math.min(currentStreak, 7) / 7) * 100)}%` }}
                 />
               </div>
-              <div className="text-[11px] text-slate-400 flex items-center justify-between">
+              <div className="text-[11px] text-[#a1a7b3] flex items-center justify-between">
                 <span>
                   {nextTier
                     ? `${nextTier.nextDay - currentStreak} consecutive ${
@@ -586,7 +586,7 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
             </div>
 
             {/* Tier Rows */}
-            <div className="divide-y divide-white/8 border-y border-white/10">
+            <div className="divide-y divide-[#eef0f5]/8 border-y border-[#eef0f5]/10">
               {STREAK_MULTIPLIER_TIERS.map((tier) => {
                 const isReached = currentStreak >= tier.day;
                 const isCurrent =
@@ -599,30 +599,30 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
                     key={tier.day}
                     className={`flex items-center justify-between gap-3 px-2.5 py-2 transition-colors ${
                       isCurrent
-                        ? 'bg-amber-500/12'
+                        ? 'bg-[#191d28]'
                         : isReached
-                          ? 'bg-emerald-500/[0.04]'
+                          ? 'bg-[#11141c]'
                           : ''
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div
-                        className={`w-6 h-6 rounded flex items-center justify-center shrink-0 border ${
+                        className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 border ${
                           isCurrent
-                            ? 'bg-amber-500/20 border-amber-400/70 text-amber-300'
+                            ? 'bg-amber-500/20 border-amber-400/60 text-amber-300'
                             : isReached
-                              ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                              ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-400'
                               : isNext
-                                ? 'bg-white/[0.04] border-amber-400/35 text-slate-300'
-                                : 'bg-white/[0.02] border-white/10 text-slate-500'
+                                ? 'bg-[#11141c] border-amber-400/35 text-[#a1a7b3]'
+                                : 'bg-[#11141c] border-[#eef0f5]/10 text-[#646b78]'
                         }`}
                       >
                         {isCurrent ? (
-                          <Flame className="w-3.5 h-3.5" />
+                          <Flame className="w-3.5 h-3.5" strokeWidth={1.75} />
                         ) : isReached ? (
-                          <Check className="w-3.5 h-3.5" />
+                          <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
                         ) : (
-                          <Lock className="w-3 h-3" />
+                          <Lock className="w-3 h-3" strokeWidth={1.75} />
                         )}
                       </div>
 
@@ -630,14 +630,14 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
                         <div className="flex items-center gap-1.5">
                           <span
                             className={`text-xs font-semibold truncate ${
-                              isReached || isCurrent ? 'text-white' : 'text-slate-300'
+                              isReached || isCurrent ? 'text-[#eef0f5]' : 'text-[#a1a7b3]'
                             }`}
                           >
                             Day {tier.day}
                             {tier.day === 7 ? '+' : ''} · {tier.title}
                           </span>
                         </div>
-                        <div className="text-[11px] text-slate-400">
+                        <div className="text-[11px] text-[#646b78]">
                           {isCurrent
                             ? `Active · +${tier.dailyBonusCoins.toLocaleString()} CR daily`
                             : isReached
@@ -651,17 +651,17 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
 
                     <div className="text-right shrink-0">
                       <div
-                        className={`font-display text-xs font-extrabold tabular-nums ${
+                        className={`font-mono text-xs font-semibold tabular-nums ${
                           isCurrent
                             ? 'text-amber-300'
                             : isReached
-                              ? 'text-emerald-300'
-                              : 'text-slate-400'
+                              ? 'text-emerald-400'
+                              : 'text-[#a1a7b3]'
                         }`}
                       >
                         {formatStreakMultiplier(tier.multiplier)}
                       </div>
-                      <div className="font-mono text-[10px] text-slate-400 tabular-nums">
+                      <div className="font-mono text-[10px] text-[#646b78] tabular-nums">
                         {tierBonusPct > 0 ? `+${tierBonusPct}% CR` : 'Base'}
                       </div>
                     </div>
@@ -673,9 +673,9 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-white/10 bg-[#07090e] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <p className="text-[11px] text-slate-400">
-            Claim daily CR check-ins each day and stack consecutive days up to 2.75x race coins + 3,500 CR/day.
+        <div className="px-6 py-4 border-t border-[#eef0f5]/10 bg-[#07080d] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <p className="text-[11px] text-[#a1a7b3]">
+            Claim daily CR check-ins each day and stack consecutive days up to 2.75x race coins and 3,500 CR/day
           </p>
           <div className="flex w-full sm:w-auto items-center gap-2 shrink-0">
             {onClaimDailyReward && (
@@ -683,15 +683,15 @@ export const LoginStreakHistoryModal: React.FC<LoginStreakHistoryModalProps> = (
                 type="button"
                 disabled={dailyRewardClaimed}
                 onClick={onClaimDailyReward}
-                className={`flex-1 sm:flex-none rounded-md px-4 py-2 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                className={`flex-1 sm:flex-none rounded-md px-4 py-2 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                   dailyRewardClaimed
-                    ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 cursor-default'
-                    : 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                    ? 'bg-[#11141c] border border-emerald-400/35 text-emerald-400 cursor-default'
+                    : 'bg-[#eef0f5] hover:bg-white text-[#07080d] cursor-pointer'
                 }`}
               >
-                <Coins className="w-3.5 h-3.5" />
+                <Coins className="w-3.5 h-3.5" strokeWidth={1.75} />
                 {dailyRewardClaimed
-                  ? 'Daily Bonus Claimed'
+                  ? 'Daily bonus claimed'
                   : `Claim +${dailyBonusCoins.toLocaleString()} CR`}
               </button>
             )}

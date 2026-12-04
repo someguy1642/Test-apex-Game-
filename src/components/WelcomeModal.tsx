@@ -108,39 +108,39 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05070b]/84 p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080d]/88 p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="welcome-apex-title"
     >
-      <div className="w-full max-w-2xl rounded-xl bg-[#0b0e15] border border-white/15 p-6 shadow-2xl space-y-5 my-auto">
+      <div className="w-full max-w-2xl rounded-xl bg-[#0b0d14] border border-[#eef0f5]/12 p-6 shadow-2xl space-y-5 my-auto">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
+        <div className="flex items-start justify-between gap-4 border-b border-[#eef0f5]/8 pb-4">
           <div className="space-y-1">
-            <div className="text-[11px] font-semibold text-[#ff6b4f]">
-              First-Run Driver Briefing · {playerName}
+            <div className="text-[11px] font-medium text-[#ff3b1f]">
+              Circuit briefing · {playerName}
             </div>
             <h2
               id="welcome-apex-title"
-              className="font-display text-2xl font-bold tracking-tight text-white"
+              className="font-display text-2xl font-semibold tracking-tight text-[#eef0f5]"
             >
-              Welcome to Apex
+              Apex Overdrive race briefing
             </h2>
           </div>
           <button
             type="button"
             onClick={onDismiss}
             aria-label="Close welcome guide"
-            className="w-9 h-9 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
+            className="w-9 h-9 rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/10 text-[#a1a7b3] hover:text-[#eef0f5] flex items-center justify-center cursor-pointer transition-colors duration-150 shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" strokeWidth={1.75} />
           </button>
         </div>
 
         {/* Interactive Animated Visual Guide */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-white/[0.04] border border-white/10">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-[#11141c] border border-[#eef0f5]/10">
               {GUIDE_STEPS.map((step, idx) => {
                 const isActive = idx === stepIdx;
                 return (
@@ -148,10 +148,10 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                     key={step.id}
                     type="button"
                     onClick={() => handleSelectStep(idx)}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors duration-150 whitespace-nowrap shrink-0 ${
                       isActive
                         ? 'bg-[#ff3b1f] text-white'
-                        : 'text-slate-300 hover:text-white hover:bg-white/[0.06]'
+                        : 'text-[#a1a7b3] hover:text-[#eef0f5] hover:bg-[#191d28]'
                     }`}
                   >
                     {step.tabLabel}
@@ -159,20 +159,20 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                 );
               })}
             </div>
-            <span className="text-[11px] text-slate-400">
+            <span className="text-[11px] text-[#646b78]">
               {autoCycle ? 'Live preview' : 'Manual step'}
             </span>
           </div>
 
           {/* Animated Track Viewport */}
-          <div className="relative h-40 w-full rounded-lg bg-[#07090e] border border-white/12 overflow-hidden">
+          <div className="relative h-40 w-full rounded-lg bg-[#07080d] border border-[#eef0f5]/10 overflow-hidden">
             {/* Asphalt road markings scrolling smoothly */}
-            <div className="absolute inset-x-0 top-5 h-[2px] bg-white/15" />
-            <div className="absolute inset-x-0 bottom-5 h-[2px] bg-white/15" />
+            <div className="absolute inset-x-0 top-5 h-[2px] bg-[#eef0f5]/14" />
+            <div className="absolute inset-x-0 bottom-5 h-[2px] bg-[#eef0f5]/14" />
             <div className="absolute inset-y-0 left-0 right-0 flex items-center overflow-hidden pointer-events-none">
               <div className="welcome-road-scroll flex items-center gap-6 w-[140%] -ml-4">
                 {Array.from({ length: 24 }).map((_, i) => (
-                  <span key={i} className="w-6 h-1 bg-slate-500/45 shrink-0" />
+                  <span key={i} className="w-6 h-1 bg-[#646b78]/45 shrink-0" />
                 ))}
               </div>
             </div>
@@ -186,20 +186,20 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                 className={`w-10 h-14 rounded-sm border transition-opacity duration-300 flex items-center justify-center ${
                   activeStep.id === 'drive' || activeStep.id === 'powerups'
                     ? 'opacity-95 border-emerald-400/60 bg-emerald-500/15'
-                    : 'opacity-25 border-white/15 bg-white/[0.03]'
+                    : 'opacity-25 border-[#eef0f5]/14 bg-[#11141c]'
                 }`}
               >
-                <Zap className="w-4 h-4 text-emerald-300" />
+                <Zap className="w-4 h-4 text-emerald-300" strokeWidth={1.75} />
               </div>
             </div>
 
             {/* Animated Top-Down Apex Car */}
             <div
-              className="absolute left-14 top-1/2 -mt-4 transition-transform duration-500 ease-out"
+              className="absolute left-14 top-1/2 -mt-4 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
               style={{ transform: activeStep.carTranslate }}
             >
               <div
-                className="relative flex items-center transition-transform duration-500 ease-out"
+                className="relative flex items-center transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 style={{ transform: `rotate(${activeStep.carTilt})` }}
               >
                 {/* Energy shield halo */}
@@ -215,7 +215,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                     activeStep.showNitroFlame ? 'opacity-100' : 'opacity-0'
                   }`}
                 >
-                  <div className="w-8 h-3 rounded-l-full bg-gradient-to-l from-amber-300 via-orange-500 to-transparent" />
+                  <div className="w-8 h-3 rounded-l-full bg-amber-400/80" />
                 </div>
 
                 {/* Drift tire spark streaks */}
@@ -225,7 +225,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                   }`}
                 >
                   <span className="w-6 h-[2px] bg-amber-400 rounded-full" />
-                  <span className="w-4 h-[2px] bg-orange-400 rounded-full" />
+                  <span className="w-4 h-[2px] bg-amber-500 rounded-full" />
                 </div>
 
                 {/* Crisp Top-Down Car Silhouette */}
@@ -237,8 +237,8 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                   xmlns="http://www.w3.org/2000/svg"
                   aria-label="Animated race car preview"
                 >
-                  <rect x="6" y="4" width="52" height="24" rx="7" fill={paintColor} stroke="#f8fafc" strokeOpacity="0.45" strokeWidth="1.5" />
-                  <rect x="18" y="8" width="24" height="16" rx="4" fill="#0b0e15" fillOpacity="0.88" />
+                  <rect x="6" y="4" width="52" height="24" rx="7" fill={paintColor} stroke="#eef0f5" strokeOpacity="0.45" strokeWidth="1.5" />
+                  <rect x="18" y="8" width="24" height="16" rx="4" fill="#0b0d14" fillOpacity="0.88" />
                   <rect x="3" y="5" width="4" height="22" rx="1.5" fill="#1e293b" />
                   <circle cx="56" cy="9" r="2" fill="#fef08a" />
                   <circle cx="56" cy="23" r="2" fill="#fef08a" />
@@ -248,17 +248,17 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
 
             {/* Mission Complete Overlay Card during Missions step */}
             <div
-              className={`absolute right-4 top-4 rounded-md bg-[#0b0e15]/95 border border-emerald-400/50 px-3 py-2 transition-all duration-300 ${
+              className={`absolute right-4 top-4 rounded-md bg-[#0b0d14]/95 border border-emerald-400/45 px-3 py-2 transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 activeStep.showMissionPop ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-2 pointer-events-none'
               }`}
             >
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Apex Drifter Complete</span>
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+                <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Apex Drifter complete</span>
               </div>
-              <div className="flex items-center gap-1 text-xs font-display font-bold text-amber-300 tabular-nums mt-0.5">
-                <Coins className="w-3.5 h-3.5 text-amber-400" />
-                <span>+160 CR Credited</span>
+              <div className="flex items-center gap-1 text-xs font-mono font-semibold text-amber-300 tabular-nums mt-0.5">
+                <Coins className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
+                <span>+160 CR credited</span>
               </div>
             </div>
 
@@ -268,77 +268,75 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                 {activeStep.keys.map((keyLabel) => (
                   <kbd
                     key={keyLabel}
-                    className="px-2 py-0.5 rounded bg-white/12 border border-white/25 font-mono text-[11px] font-bold text-white tabular-nums"
+                    className="px-2 py-0.5 rounded bg-[#11141c] border border-[#eef0f5]/20 font-mono text-[11px] font-medium text-[#eef0f5] tabular-nums"
                   >
                     {keyLabel}
                   </kbd>
                 ))}
               </div>
-              <span className="text-xs font-semibold text-white truncate">
+              <span className="text-xs font-medium text-[#eef0f5] truncate">
                 {activeStep.headline}
               </span>
             </div>
           </div>
 
-          <p className="text-xs text-slate-300 leading-relaxed">{activeStep.summary}</p>
+          <p className="text-xs text-[#a1a7b3] leading-relaxed">{activeStep.summary}</p>
         </div>
 
         {/* Two-Column Quick Reference: Controls + Mission Economy */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1 border-t border-white/10">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1 border-t border-[#eef0f5]/8">
           <div className="space-y-2 pt-3">
-            <h3 className="flex items-center gap-2 font-display text-sm font-bold text-white">
-              <Flame className="w-4 h-4 text-[#ff3b1f]" />
-              01. Basic Controls
+            <h3 className="flex items-center gap-2 font-display text-sm font-semibold text-[#eef0f5]">
+              <Flame className="w-4 h-4 text-[#ff3b1f]" strokeWidth={1.75} />
+              01 · Driving controls
             </h3>
-            <dl className="space-y-1.5 text-xs text-slate-300">
+            <dl className="space-y-1.5 text-xs text-[#a1a7b3]">
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-slate-400">Drive &amp; Steer</dt>
-                <dd className="font-mono text-white">W A S D / Joystick</dd>
+                <dt className="text-[#a1a7b3]">Drive and steer</dt>
+                <dd className="font-mono text-[#eef0f5]">W A S D / Joystick</dd>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-slate-400">Drift &amp; Mini-Turbo</dt>
-                <dd className="font-mono text-white">Hold Shift + Turn</dd>
+                <dt className="text-[#a1a7b3]">Drift and mini-turbo</dt>
+                <dd className="font-mono text-[#eef0f5]">Hold Shift + Turn</dd>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-slate-400">Use Power-Up</dt>
-                <dd className="font-mono text-white">Space or E</dd>
+                <dt className="text-[#a1a7b3]">Use power-up</dt>
+                <dd className="font-mono text-[#eef0f5]">Space or E</dd>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-slate-400">Room Chat / Pause</dt>
-                <dd className="font-mono text-white">T / Esc</dd>
+                <dt className="text-[#a1a7b3]">Room chat / Pause</dt>
+                <dd className="font-mono text-[#eef0f5]">T / Esc</dd>
               </div>
             </dl>
           </div>
 
           <div className="space-y-2 pt-3">
-            <h3 className="flex items-center gap-2 font-display text-sm font-bold text-white">
-              <Target className="w-4 h-4 text-sky-400" />
-              02. Mission System &amp; Credits
+            <h3 className="flex items-center gap-2 font-display text-sm font-semibold text-[#eef0f5]">
+              <Target className="w-4 h-4 text-sky-400" strokeWidth={1.75} />
+              02 · Daily missions &amp; credits
             </h3>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Every day brings 3 fresh objectives on the Title screen — landing drifts, boost pads,
-              combat hits, and top-3 finishes. Completed missions grant instant bonus CR to unlock
-              faster cars, upgrades, and Loot Cases in the Garage.
+            <p className="text-xs text-[#a1a7b3] leading-relaxed">
+              Every day brings 3 fresh objectives on the title screen covering drifts, boost pads, combat hits, and top-3 finishes. Completed missions grant bonus CR for cars, upgrades, and cases in the Garage.
             </p>
           </div>
         </div>
 
         {/* Actions */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-2 border-t border-white/10">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-2 border-t border-[#eef0f5]/8">
           <button
             type="button"
             onClick={onDismiss}
-            className="rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-slate-200 px-4 py-2.5 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            className="rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#eef0f5] px-4 py-2.5 text-xs font-medium cursor-pointer transition-colors duration-150 whitespace-nowrap shrink-0"
           >
-            Got It
+            Continue to pit lane
           </button>
           <button
             type="button"
             onClick={onStartRace}
-            className="rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] text-white px-5 py-2.5 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            className="rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] text-white px-5 py-2.5 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap shrink-0"
           >
             <Play className="w-4 h-4 fill-current" />
-            Start First Race
+            Start first race
           </button>
         </div>
       </div>

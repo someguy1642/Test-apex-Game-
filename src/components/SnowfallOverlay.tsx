@@ -38,7 +38,7 @@ export const SnowfallOverlay: React.FC = () => {
       {SNOWFLAKES.map((f, idx) => (
         <span
           key={idx}
-          className="xmas-snow-flake absolute -top-3 rounded-full bg-white shadow-[0_0_6px_rgba(255,255,255,0.65)]"
+          className="xmas-snow-flake absolute -top-3 rounded-full bg-[#eef0f5]"
           style={{
             left: `${f.leftPct}%`,
             width: `${f.sizePx}px`,

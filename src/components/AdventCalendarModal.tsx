@@ -76,8 +76,8 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
     setNoticeTone('success');
     setNotice(
       trailEquipped
-        ? 'Christmas Snow & Tree Trail switched back to Factory Exhaust.'
-        : 'Christmas Snow & Tree Trail equipped! Drive on track to scatter snow & mini Christmas trees.',
+        ? 'Christmas Snow & Tree Trail switched back to Factory Exhaust'
+        : 'Christmas Snow & Tree Trail equipped. Drive on track to scatter snow and mini trees',
     );
   };
 
@@ -87,9 +87,9 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
     if (claims[day]) {
       setNoticeTone('success');
       if (day === 24) {
-        setNotice('Türchen #24 already claimed! Custom Christmas Snow & Tree Trail is unlocked.');
+        setNotice('Door #24 already claimed. Custom Christmas Snow & Tree Trail is unlocked');
       } else {
-        setNotice(`Türchen #${day} was already opened.`);
+        setNotice(`Door #${day} was already opened`);
       }
       return;
     }
@@ -97,7 +97,7 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
     if (day > maxUnlockedDay) {
       setNoticeTone('locked');
       setNotice(
-        `Türchen #${day} opens on Dec ${day} at 00:00 Austrian Time (Vienna CET — currently ${vienna.viennaDateFormatted}, ${vienna.viennaTimeFormatted}).`,
+        `Door #${day} opens on Dec ${day} at 00:00 Austrian Time (Vienna CET — currently ${vienna.viennaDateFormatted}, ${vienna.viennaTimeFormatted})`,
       );
       return;
     }
@@ -130,9 +130,9 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
 
     setNoticeTone('success');
     if (day === 24) {
-      setNotice('TÜRCHEN #24 UNLOCKED! Christmas Snow & Tree Car Trail equipped + 1,500 CR!');
+      setNotice('Door #24 unlocked — Christmas Snow & Tree Car Trail equipped + 1,500 CR');
     } else {
-      setNotice(`Türchen #${day} opened — Claimed ${reward.label}!`);
+      setNotice(`Door #${day} opened — claimed ${reward.label}`);
     }
   };
 
@@ -140,34 +140,34 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
   const door24Openable = maxUnlockedDay >= 24;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 sm:p-5 animate-fadeIn">
-      <div className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-2xl bg-[#070d16] border border-amber-400/35 shadow-[0_24px_80px_rgba(0,0,0,0.85)]">
-        {/* Top Alpine Brass Header Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-4 px-5 sm:px-7 py-4 border-b border-amber-400/20 bg-gradient-to-r from-[#0e1b26] via-[#131d2b] to-[#1a1316]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080d]/86 p-3 sm:p-5">
+      <div className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-2xl bg-[#0b0d14] border border-[#eef0f5]/12 shadow-2xl">
+        {/* Top Header Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-4 px-5 sm:px-7 py-4 border-b border-[#eef0f5]/10 bg-[#11141c]">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-red-600/30 to-amber-500/25 border border-amber-400/45 text-amber-300">
-              <TreePine className="h-6 w-6" />
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#191d28] border border-[#eef0f5]/12 text-emerald-400">
+              <TreePine className="h-5 w-5" strokeWidth={1.75} />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-lg sm:text-2xl font-black tracking-tight text-white truncate">
-                  WEIHNACHTS-ADVENTSKALENDER
+              <div className="flex items-center gap-2.5">
+                <h2 className="font-display text-lg sm:text-xl font-semibold text-[#eef0f5] truncate">
+                  Weihnachts-Adventskalender
                 </h2>
-                <span className="hidden sm:inline-flex items-center gap-1 rounded bg-emerald-500/15 border border-emerald-400/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                  Winter Atelier
+                <span className="hidden sm:inline-flex items-center rounded bg-[#191d28] border border-[#eef0f5]/12 px-2 py-0.5 text-[11px] font-medium text-[#a1a7b3]">
+                  Winter atelier
                 </span>
               </div>
-              <p className="text-xs text-slate-400 truncate">
-                Doors unlock daily on December 1–24 in Austrian Time (Vienna CET) · Door #24 awards the 3D Snow &amp; Tree Trail.
+              <p className="text-xs text-[#a1a7b3] truncate mt-0.5">
+                Doors unlock daily Dec 1–24 in Austrian Time (Vienna CET) · Door #24 awards the 3D Snow &amp; Tree Trail
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <div className="hidden md:flex items-center gap-2 rounded-lg bg-white/[0.04] border border-white/10 px-3 py-1.5 text-xs">
-              <Clock className="h-3.5 w-3.5 text-amber-300" />
-              <span className="text-slate-300 font-medium">Austria (CET):</span>
-              <span className="font-mono font-bold text-amber-200 tabular-nums">
+            <div className="hidden md:flex items-center gap-2 rounded-lg bg-[#0b0d14] border border-[#eef0f5]/10 px-3 py-1.5 text-xs">
+              <Clock className="h-3.5 w-3.5 text-amber-300" strokeWidth={1.75} />
+              <span className="text-[#a1a7b3] font-medium">Austria (CET):</span>
+              <span className="font-mono font-semibold text-[#eef0f5] tabular-nums">
                 {vienna.viennaDateFormatted} · {vienna.viennaTimeFormatted}
               </span>
             </div>
@@ -176,9 +176,9 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close Adventskalender"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/5 border border-white/10 text-slate-300 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0b0d14] border border-[#eef0f5]/12 text-[#a1a7b3] hover:bg-[#191d28] hover:text-[#eef0f5] transition-colors cursor-pointer"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" strokeWidth={1.75} />
             </button>
           </div>
         </div>
@@ -198,28 +198,28 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
             </div>
 
             {/* Door 24 Grand Finale Card */}
-            <div className="rounded-xl bg-gradient-to-br from-[#0f241c] via-[#0c1824] to-[#1d1216] border border-amber-400/45 p-4 flex flex-col gap-3">
+            <div className="rounded-xl bg-[#11141c] border border-[#eef0f5]/12 p-4 flex flex-col gap-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-400/20 border border-amber-400/50 text-amber-300">
-                    <Snowflake className="h-5 w-5" />
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#191d28] border border-[#eef0f5]/12 text-amber-300">
+                    <Snowflake className="h-4 w-4" strokeWidth={1.75} />
                   </div>
                   <div>
-                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
-                      Türchen #24 Special Reward
+                    <div className="text-[11px] font-medium text-amber-300">
+                      Door #24 grand finale
                     </div>
-                    <div className="text-sm font-black text-white">
+                    <div className="text-sm font-semibold text-[#eef0f5]">
                       Christmas Snow &amp; Mini Tree Trail
                     </div>
                   </div>
                 </div>
-                <span className="font-mono text-xs font-bold text-amber-300 tabular-nums shrink-0">
+                <span className="font-mono text-xs font-semibold text-amber-300 tabular-nums shrink-0">
                   +1,500 CR
                 </span>
               </div>
 
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Leaves a dense powdery winter snow wake behind your car while decorated miniature 3D Christmas trees &amp; holiday gifts sprout along your line.
+              <p className="text-xs text-[#a1a7b3] leading-relaxed">
+                Leaves a powdery winter snow wake behind your car while miniature 3D Christmas trees and holiday gifts sprout along your line.
               </p>
 
               <div className="flex items-center gap-2.5 pt-1">
@@ -227,31 +227,31 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
                   <button
                     type="button"
                     onClick={handleEquipChristmasTrail}
-                    className={`flex-1 py-2.5 px-4 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-2 ${
+                    className={`flex-1 py-2.5 px-4 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-2 ${
                       trailEquipped
-                        ? 'bg-emerald-500/20 border border-emerald-400/60 text-emerald-200 hover:bg-emerald-500/30'
-                        : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                        ? 'bg-emerald-500/15 border border-emerald-400/45 text-emerald-200 hover:bg-emerald-500/25'
+                        : 'bg-[#eef0f5] hover:bg-white text-[#07080d]'
                     }`}
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {trailEquipped ? 'Equipped (Click to Unequip)' : 'Equip Snow & Tree Trail'}
+                    <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    {trailEquipped ? 'Equipped (click to unequip)' : 'Equip Snow & Tree Trail'}
                   </button>
                 ) : door24Openable ? (
                   <button
                     type="button"
                     onClick={() => handleOpenDoor(24)}
-                    className="flex-1 py-2.5 px-4 rounded-lg bg-gradient-to-r from-amber-400 to-amber-300 hover:brightness-105 text-slate-950 text-xs font-extrabold cursor-pointer flex items-center justify-center gap-2 transition-all"
+                    className="flex-1 py-2.5 px-4 rounded-lg bg-[#ff3b1f] hover:bg-[#ff5138] text-[#eef0f5] text-xs font-semibold cursor-pointer flex items-center justify-center gap-2 transition-colors"
                   >
-                    <Star className="h-3.5 w-3.5 fill-slate-950" />
-                    Open Door #24 &amp; Claim Trail
+                    <Star className="h-3.5 w-3.5 fill-current" strokeWidth={1.75} />
+                    Open Door #24 &amp; claim trail
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => handleOpenDoor(24)}
-                    className="flex-1 py-2.5 px-4 rounded-lg bg-white/5 border border-white/12 text-slate-300 hover:border-amber-400/40 text-xs font-bold cursor-pointer flex items-center justify-center gap-2 transition-colors"
+                    className="flex-1 py-2.5 px-4 rounded-lg bg-[#0b0d14] border border-[#eef0f5]/12 text-[#a1a7b3] hover:border-[#eef0f5]/25 hover:text-[#eef0f5] text-xs font-semibold cursor-pointer flex items-center justify-center gap-2 transition-colors"
                   >
-                    <Lock className="h-3.5 w-3.5 text-amber-300" />
+                    <Lock className="h-3.5 w-3.5 text-amber-300" strokeWidth={1.75} />
                     Unlocks Dec 24 (Austrian Time)
                   </button>
                 )}
@@ -259,29 +259,29 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
             </div>
 
             {/* Progress & Next Door Timer */}
-            <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3.5 space-y-2">
+            <div className="rounded-xl bg-[#11141c] border border-[#eef0f5]/10 p-3.5 space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-300">Calendar Progress</span>
-                <span className="font-mono font-bold text-amber-300 tabular-nums">
-                  {claimedCount} / 24 Claimed ({progressPct}%)
+                <span className="font-medium text-[#a1a7b3]">Calendar progress</span>
+                <span className="font-mono font-semibold text-amber-300 tabular-nums">
+                  {claimedCount} / 24 claimed ({progressPct}%)
                 </span>
               </div>
-              <div className="h-2 w-full rounded-full bg-slate-800/90 overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-[#eef0f5]/10 overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-emerald-500 via-amber-400 to-red-500 transition-all duration-300"
+                  className="h-full bg-[#ff3b1f] transition-[width] duration-300"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
-              <div className="flex items-center justify-between text-[11px] text-slate-400 pt-0.5">
+              <div className="flex items-center justify-between text-[11px] text-[#646b78] pt-0.5 tabular-nums">
                 <span>
                   {maxUnlockedDay >= 24
-                    ? 'All 24 holiday doors unlocked!'
+                    ? 'All 24 holiday doors unlocked'
                     : maxUnlockedDay > 0
                       ? `Open now: Doors 1–${maxUnlockedDay} (Dec ${maxUnlockedDay} CET)`
                       : 'Season starts Dec 1 (Vienna CET)'}
                 </span>
                 {maxUnlockedDay < 24 && (
-                  <span className="font-mono text-amber-200/90 tabular-nums">
+                  <span className="font-mono text-[#a1a7b3] tabular-nums">
                     Door #{maxUnlockedDay + 1} in {vienna.nextUnlockCountdown}
                   </span>
                 )}
@@ -289,18 +289,18 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
             </div>
           </div>
 
-          {/* Right Column: Embossed 24 Holiday Doors Grid */}
+          {/* Right Column: 24 Holiday Doors Grid */}
           <div className="lg:col-span-7 flex flex-col justify-between gap-4">
             {notice && (
               <div
-                className={`rounded-xl border px-4 py-2.5 text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 animate-fadeIn ${
+                className={`rounded-xl border px-4 py-2.5 text-xs sm:text-sm font-medium flex items-center justify-between gap-2 ${
                   noticeTone === 'locked'
-                    ? 'bg-amber-500/12 border-amber-400/45 text-amber-200'
-                    : 'bg-emerald-500/12 border-emerald-400/40 text-emerald-200'
+                    ? 'bg-[#11141c] border-amber-400/40 text-amber-200'
+                    : 'bg-[#11141c] border-emerald-400/40 text-emerald-200'
                 }`}
               >
                 <span>{notice}</span>
-                <span className="font-mono text-[10px] opacity-80 uppercase shrink-0">Door #{selectedDay}</span>
+                <span className="font-mono text-[11px] text-[#a1a7b3] shrink-0 tabular-nums">Door #{selectedDay}</span>
               </div>
             )}
 
@@ -318,54 +318,54 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
                     type="button"
                     key={day}
                     onClick={() => handleOpenDoor(day)}
-                    className={`relative group flex flex-col items-center justify-between rounded-xl border p-2.5 min-h-[104px] transition-all duration-200 cursor-pointer overflow-hidden ${
+                    className={`relative flex flex-col items-center justify-between rounded-xl border p-2.5 min-h-[104px] transition-colors cursor-pointer overflow-hidden ${
                       isClaimed
                         ? isEve
-                          ? 'bg-gradient-to-b from-amber-500/18 to-emerald-950/35 border-amber-400/60 text-amber-100'
-                          : 'bg-[#0b131f]/80 border-emerald-500/35 text-slate-300'
+                          ? 'bg-[#191d28] border-amber-400/55 text-[#eef0f5]'
+                          : 'bg-[#0b0d14] border-emerald-500/35 text-[#a1a7b3]'
                         : isLocked
                           ? isEve
-                            ? 'bg-gradient-to-b from-[#231418] to-[#0a131c] border-amber-400/30 text-slate-300/80 opacity-80 hover:border-amber-400/55'
-                            : 'bg-[#080e17] border-white/8 text-slate-500 opacity-75 hover:border-white/20'
+                            ? 'bg-[#11141c] border-amber-400/25 text-[#a1a7b3] opacity-75 hover:border-amber-400/45'
+                            : 'bg-[#0b0d14] border-[#eef0f5]/8 text-[#646b78] opacity-75 hover:border-[#eef0f5]/20'
                           : isToday
-                            ? 'bg-gradient-to-b from-[#45151a] via-[#2b1a14] to-[#112921] border-amber-300 text-white hover:-translate-y-0.5 shadow-[0_6px_22px_rgba(251,191,36,0.28)]'
+                            ? 'bg-[#191d28] border-[#ff3b1f] text-[#eef0f5]'
                             : isEve
-                              ? 'bg-gradient-to-b from-[#3b151a] via-[#221a12] to-[#0f261e] border-amber-400/80 text-white hover:-translate-y-0.5 shadow-[0_6px_22px_rgba(251,191,36,0.2)]'
+                              ? 'bg-[#191d28] border-amber-400/70 text-[#eef0f5]'
                               : isSunday
-                                ? 'bg-gradient-to-b from-[#10261e] to-[#09131d] border-emerald-400/40 text-white hover:-translate-y-0.5 hover:border-amber-300/70'
-                                : 'bg-gradient-to-b from-[#181620] to-[#0b121c] border-white/18 text-white hover:-translate-y-0.5 hover:border-red-400/60'
+                                ? 'bg-[#11141c] border-emerald-400/40 text-[#eef0f5] hover:border-emerald-300/70'
+                                : 'bg-[#11141c] border-[#eef0f5]/14 text-[#eef0f5] hover:bg-[#191d28] hover:border-[#eef0f5]/30'
                     }`}
                   >
-                    {/* Snow frost top lip */}
+                    {/* Top hairline */}
                     <div
-                      className={`pointer-events-none absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-sky-200/40 via-white/65 to-sky-200/40 ${
-                        isLocked ? 'opacity-30' : 'opacity-75'
-                      }`}
+                      className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] ${
+                        isToday ? 'bg-[#ff3b1f]' : isEve ? 'bg-amber-400' : 'bg-[#eef0f5]/20'
+                      } ${isLocked ? 'opacity-25' : 'opacity-80'}`}
                     />
 
                     {/* Top corner number & badge */}
                     <div className="w-full flex items-center justify-between pt-1">
-                      <span className="font-mono text-[10px] font-bold text-slate-400 tabular-nums">
+                      <span className="font-mono text-[10px] font-semibold text-[#646b78] tabular-nums">
                         {doorNum}
                       </span>
                       {isToday ? (
-                        <span className="rounded bg-amber-400 px-1 py-0.5 text-[8px] font-black uppercase tracking-wider text-slate-950">
+                        <span className="rounded bg-[#ff3b1f] px-1.5 py-0.5 text-[9px] font-semibold text-[#eef0f5]">
                           Today
                         </span>
                       ) : isLocked ? (
-                        <Lock className="h-3 w-3 text-slate-500" />
+                        <Lock className="h-3 w-3 text-[#646b78]" strokeWidth={1.75} />
                       ) : isEve ? (
-                        <Star className="h-3.5 w-3.5 text-amber-300 fill-amber-300" />
+                        <Star className="h-3.5 w-3.5 text-amber-300 fill-amber-300" strokeWidth={1.75} />
                       ) : isSunday ? (
-                        <span className="text-[9px] font-extrabold text-emerald-300 uppercase">Sun</span>
+                        <span className="text-[10px] font-medium text-emerald-400">Sun</span>
                       ) : null}
                     </div>
 
                     {/* Center Icon / Day */}
                     {isClaimed ? (
                       <div className="flex flex-col items-center my-1">
-                        <CheckCircle2 className={`h-6 w-6 ${isEve ? 'text-amber-300' : 'text-emerald-400'}`} />
-                        <span className={`text-[10px] font-bold mt-1 ${isEve ? 'text-amber-200' : 'text-emerald-300'}`}>
+                        <CheckCircle2 className={`h-5 w-5 ${isEve ? 'text-amber-300' : 'text-emerald-400'}`} strokeWidth={1.75} />
+                        <span className={`text-[10px] font-medium mt-1 ${isEve ? 'text-amber-200' : 'text-emerald-400'}`}>
                           {isEve ? 'Snow & Trees' : 'Claimed'}
                         </span>
                       </div>
@@ -373,24 +373,26 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
                       <div className="flex flex-col items-center my-0.5">
                         {isEve ? (
                           <TreePine
-                            className={`h-6 w-6 transition-transform ${
-                              isLocked ? 'text-emerald-400/50' : 'text-emerald-300 group-hover:scale-110'
+                            className={`h-5 w-5 ${
+                              isLocked ? 'text-emerald-400/50' : 'text-emerald-400'
                             }`}
+                            strokeWidth={1.75}
                           />
                         ) : (
                           <Gift
-                            className={`h-5 w-5 transition-transform ${
+                            className={`h-5 w-5 ${
                               isLocked
-                                ? 'text-slate-600'
+                                ? 'text-[#646b78]'
                                 : isToday
-                                  ? 'text-amber-300 group-hover:scale-110'
+                                  ? 'text-[#ff3b1f]'
                                   : isSunday
-                                    ? 'text-amber-300 group-hover:scale-110'
-                                    : 'text-red-400 group-hover:scale-110'
+                                    ? 'text-amber-300'
+                                    : 'text-[#a1a7b3]'
                             }`}
+                            strokeWidth={1.75}
                           />
                         )}
-                        <span className="text-xl font-black tracking-tight leading-none mt-1 tabular-nums">
+                        <span className="text-xl font-semibold leading-none mt-1 tabular-nums">
                           {day}
                         </span>
                       </div>
@@ -399,16 +401,16 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
                     {/* Bottom Reward / Unlock Date Label */}
                     <div className="w-full text-center">
                       {isLocked ? (
-                        <span className="text-[9px] font-mono uppercase tracking-wider text-slate-500">
+                        <span className="text-[10px] font-mono text-[#646b78]">
                           Dec {day} CET
                         </span>
                       ) : isEve ? (
-                        <span className="text-[9px] font-extrabold uppercase tracking-wider text-amber-200">
+                        <span className="text-[10px] font-medium text-amber-300">
                           Snow &amp; Trees
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-300/90 tabular-nums">
-                          <Coins className="h-2.5 w-2.5" />
+                        <span className="inline-flex items-center gap-1 font-mono text-[10px] text-amber-300 tabular-nums">
+                          <Coins className="h-2.5 w-2.5" strokeWidth={1.75} />
                           {isSunday ? '750' : '300'}
                         </span>
                       )}
@@ -418,16 +420,16 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
               })}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#eef0f5]/10 text-xs text-[#a1a7b3]">
               <span>
-                Austrian Time (Europe/Vienna): Doors 1–{maxUnlockedDay} open today · Next door unlocks at 00:00 CET.
+                Austrian Time (Europe/Vienna): Doors 1–{maxUnlockedDay} open today · Next unlocks at 00:00 CET
               </span>
               <button
                 type="button"
                 onClick={onClose}
-                className="px-6 py-2 rounded-lg bg-gradient-to-r from-red-600 to-amber-500 font-bold text-white hover:brightness-110 transition-all cursor-pointer"
+                className="px-5 py-2 rounded-lg bg-[#eef0f5] hover:bg-white font-semibold text-[#07080d] transition-colors cursor-pointer"
               >
-                Back to Garage / Race
+                Back to garage
               </button>
             </div>
           </div>

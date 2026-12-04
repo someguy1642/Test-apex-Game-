@@ -375,6 +375,8 @@ export default function App() {
 
   const selectedMapIdRef = useRef(selectedMapId);
   selectedMapIdRef.current = selectedMapId;
+  const activeRaceMapIdRef = useRef(activeRaceMapId);
+  activeRaceMapIdRef.current = activeRaceMapId;
 
   const serverClockOffsetRef = useRef(0);
 
@@ -806,13 +808,17 @@ export default function App() {
       }
     } catch (err) {
       if (cancelledCheck?.()) return;
-      console.warn('Cloud profile load failed; using local/guest mode:', err);
-      setNeedsProfileSetup(false);
-      setAuthError({
+      console.warn('Cloud profile load failed; signing out cleanly so player can retry or play as Guest:', err);
+      clearCloudSyncCache(user.uid);
+      pendingForcedAuthErrorRef.current = {
         code: 'firestore/load-failed',
         field: 'general',
-        message: 'Could not load cloud save right now. You can continue playing locally as a Guest.',
-      });
+        message: 'Could not load your cloud save right now. Try signing in again or continue as Guest.',
+      };
+      setNeedsProfileSetup(false);
+      if (auth.currentUser?.uid === user.uid) {
+        void signOut(auth).catch(() => {});
+      }
     } finally {
       if (!cancelledCheck?.()) setAuthChecking(false);
     }
@@ -1409,16 +1415,17 @@ export default function App() {
 
       s.on('admin:grant_coins', (payload: { amount: number; byName: string }) => {
         soundFX.playPowerUpChime();
-        setProfile((prev) => {
-          const next: PlayerProfile = {
-            ...prev,
-            coins: prev.coins + payload.amount,
-          };
-          saveProfile(next);
-          syncProfileToCloud(next, true);
-          return next;
-        });
-        showAdminNoticeToast(`+${payload.amount.toLocaleString()} CR gifted by ADMIN ${payload.byName}!`, 'gift');
+        const prev = profileRef.current;
+        const safeGrant = Math.max(0, Math.floor(Number(payload.amount) || 0));
+        const next: PlayerProfile = {
+          ...prev,
+          coins: prev.coins + safeGrant,
+        };
+        profileRef.current = next;
+        saveProfile(next);
+        syncProfileToCloud(next, true);
+        setProfile(next);
+        showAdminNoticeToast(`+${safeGrant.toLocaleString()} CR gifted by ADMIN ${payload.byName}`, 'gift');
       });
 
       s.on('admin:disconnected', () => {
@@ -1611,25 +1618,32 @@ export default function App() {
           setLastBestLapMs(bestLapMs);
           maybeAnnounceDailyStreak(streakSync.streak, streakSync.streakBroken);
 
-          setProfile((prev) => {
-            const won = standings[0]?.id === racePlayerIdRef.current;
-            const nextBest =
-              bestLapMs !== null && (prev.bestLapMs === null || bestLapMs < prev.bestLapMs)
-                ? bestLapMs
-                : prev.bestLapMs;
-            const updated: PlayerProfile = {
-              ...prev,
-              coins: prev.coins + coinsEarned + streakBonus + bonusCoins,
-              wins: prev.wins + (won ? 1 : 0),
-              racesPlayed: (prev.racesPlayed ?? 0) + 1,
-              bestLapMs: nextBest,
-              dailyMissions: nextState,
-              loginStreak: streakSync.streak,
-            };
-            saveProfile(updated);
-            syncProfileToCloud(updated, true);
-            return updated;
-          });
+          const prev = profileRef.current;
+          const won = standings[0]?.id === racePlayerIdRef.current;
+          const nextBest =
+            bestLapMs !== null && (prev.bestLapMs === null || bestLapMs < prev.bestLapMs)
+              ? bestLapMs
+              : prev.bestLapMs;
+          const racedMapId = activeRaceMapIdRef.current;
+          const prevMapBest = prev.bestLapsByMap?.[racedMapId];
+          const nextBestLapsByMap =
+            bestLapMs !== null && (prevMapBest === undefined || bestLapMs < prevMapBest)
+              ? { ...(prev.bestLapsByMap ?? {}), [racedMapId]: Math.round(bestLapMs) }
+              : prev.bestLapsByMap;
+          const updated: PlayerProfile = {
+            ...prev,
+            coins: prev.coins + coinsEarned + streakBonus + bonusCoins,
+            wins: prev.wins + (won ? 1 : 0),
+            racesPlayed: (prev.racesPlayed ?? 0) + 1,
+            bestLapMs: nextBest,
+            bestLapsByMap: nextBestLapsByMap,
+            dailyMissions: nextState,
+            loginStreak: streakSync.streak,
+          };
+          profileRef.current = updated;
+          saveProfile(updated);
+          syncProfileToCloud(updated, true);
+          setProfile(updated);
         },
       });
       setWebglError(null);
@@ -2595,9 +2609,20 @@ export default function App() {
 
   const handleCompleteAccountSetup = async (playerName: string) => {
     const user = authUserRef.current;
-    if (!user) return;
+    if (!user) {
+      setAuthError({
+        code: 'auth/no-current-user',
+        field: 'general',
+        message: 'Your sign-in session is no longer active. Sign in again to save your callsign.',
+      });
+      return;
+    }
     setActiveStorageScope(user.uid);
-    const clean = playerName.trim().slice(0, 14) || 'APEX-01';
+    const clean =
+      playerName
+        .replace(/[\uD800-\uDFFF]/g, '')
+        .trim()
+        .slice(0, 14) || 'APEX-01';
     // Always start brand-new accounts cleanly at 500 CR (never inherit leftover browser/admin balances)
     const base: PlayerProfile = {
       ...createFreshDefaultProfile(clean),
@@ -2616,6 +2641,7 @@ export default function App() {
           .catch(() => {});
       }
       soundFX.playPowerUpChime();
+      profileRef.current = created;
       saveProfile(created);
       setProfile(created);
       setNeedsProfileSetup(false);
@@ -2638,7 +2664,7 @@ export default function App() {
         code: 'firestore/setup-failed',
         field: 'general',
         message: friendly,
-        hint: 'Check your connection and click Create Account & Race again.',
+        hint: 'Check your connection and click Create account & race again',
       });
     } finally {
       setAuthLoading((prev) => ({ ...prev, createProfile: false }));
@@ -2705,21 +2731,25 @@ export default function App() {
   };
 
   const handleConfirmDriverName = (newName: string) => {
-    const clean = newName.trim().slice(0, 14) || 'APEX-01';
+    const clean =
+      newName
+        .replace(/[\uD800-\uDFFF]/g, '')
+        .trim()
+        .slice(0, 14) || 'APEX-01';
     const nextIsAdmin = isKingAdmin(clean, authUserRef.current?.email);
     if (!nextIsAdmin) setAdminOpen(false);
     soundFX.playUpgradeClick();
-    setProfile((prev) => {
-      const next: PlayerProfile = {
-        ...prev,
-        playerName: clean,
-        nameChosen: true,
-        infiniteCoins: nextIsAdmin ? prev.infiniteCoins : false,
-      };
-      saveProfile(next);
-      syncProfileToCloud(next);
-      return next;
-    });
+    const prev = profileRef.current;
+    const next: PlayerProfile = {
+      ...prev,
+      playerName: clean,
+      nameChosen: true,
+      infiniteCoins: nextIsAdmin ? prev.infiniteCoins : false,
+    };
+    profileRef.current = next;
+    saveProfile(next);
+    setProfile(next);
+    syncProfileToCloud(next, true);
     setShowNamePicker(false);
     if (pendingInviteLobbyRef.current) {
       pendingInviteLobbyRef.current = false;
@@ -2745,13 +2775,12 @@ export default function App() {
     if (!alreadyOwned) {
       unlockShopPaint(hexLower);
     }
-    setProfile((prev) => {
-      const nextCoins = alreadyOwned || infinite ? prev.coins : Math.max(0, prev.coins - paintCost);
-      const next = { ...prev, coins: nextCoins, paintColor: hex };
-      saveProfile(next);
-      syncProfileToCloud(next);
-      return next;
-    });
+    const nextCoins = alreadyOwned || infinite ? current.coins : Math.max(0, current.coins - paintCost);
+    const next: PlayerProfile = { ...current, coins: nextCoins, paintColor: hex };
+    profileRef.current = next;
+    saveProfile(next);
+    syncProfileToCloud(next);
+    setProfile(next);
   };
 
   const handleSelectTrail = useCallback(
@@ -3163,16 +3192,16 @@ export default function App() {
         .toUpperCase()
         .replace(/[^A-Z0-9-]/g, '')
         .slice(0, 16) || 'APEX-1';
-    setProfile((prev) => {
-      const next: PlayerProfile = {
-        ...prev,
-        playerName: cleanName,
-        infiniteCoins: nextIsAdmin ? prev.infiniteCoins : false,
-      };
-      saveProfile(next);
-      syncProfileToCloud(next);
-      return next;
-    });
+    const prev = profileRef.current;
+    const next: PlayerProfile = {
+      ...prev,
+      playerName: cleanName,
+      infiniteCoins: nextIsAdmin ? prev.infiniteCoins : false,
+    };
+    profileRef.current = next;
+    saveProfile(next);
+    syncProfileToCloud(next);
+    setProfile(next);
     try {
       const url = new URL(window.location.href);
       url.searchParams.set('room', cleanRoom);
@@ -3210,33 +3239,33 @@ export default function App() {
 
       {/* Graceful WebGL Fallback Notice when browser GPU/WebGL driver is unavailable */}
       {webglError && (
-        <div className="pointer-events-auto fixed inset-0 z-10 flex items-center justify-center p-6 bg-[#090b10]">
-          <div className="max-w-md w-full rounded-lg bg-[#10141e] border border-white/12 p-6 space-y-4 shadow-2xl">
+        <div className="pointer-events-auto fixed inset-0 z-10 flex items-center justify-center p-6 bg-[#07080d]">
+          <div className="max-w-md w-full rounded-lg bg-[#0b0d14] border border-[#eef0f5]/12 p-6 space-y-4">
             <div className="flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" strokeWidth={1.75} />
               <div className="space-y-1">
-                <h2 className="font-display text-lg font-bold tracking-tight text-white">
-                  3D WebGL Renderer Unavailable
+                <h2 className="font-display text-lg font-semibold tracking-tight text-[#eef0f5]">
+                  3D WebGL renderer unavailable
                 </h2>
-                <p className="text-xs leading-relaxed text-slate-300">{webglError}</p>
+                <p className="text-xs leading-relaxed text-[#a1a7b3]">{webglError}</p>
               </div>
             </div>
-            <div className="text-xs text-slate-400 border-y border-white/10 py-3 space-y-1.5">
+            <div className="text-xs text-[#a1a7b3] border-y border-[#eef0f5]/10 py-3 space-y-1.5">
               <div>
-                <span className="font-semibold text-slate-200">Firefox:</span> Settings → General → Performance → Enable Hardware Acceleration
+                <span className="font-semibold text-[#eef0f5]">Firefox:</span> Settings → General → Performance → Enable Hardware Acceleration
               </div>
               <div>
-                <span className="font-semibold text-slate-200">Chrome / Edge:</span> Settings → System → Enable Graphics Acceleration
+                <span className="font-semibold text-[#eef0f5]">Chrome / Edge:</span> Settings → System → Enable Graphics Acceleration
               </div>
             </div>
             <div className="flex justify-end">
               <button
                 type="button"
                 onClick={() => setWebglRetryNonce((n) => n + 1)}
-                className="inline-flex items-center justify-center gap-2 rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] text-white px-4 py-2.5 text-xs font-semibold cursor-pointer transition-colors"
+                className="inline-flex items-center justify-center gap-2 rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] text-[#eef0f5] px-4 py-2.5 text-xs font-semibold cursor-pointer transition-colors duration-150"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Retry 3D Engine
+                <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                Retry 3D engine
               </button>
             </div>
           </div>
@@ -3282,31 +3311,31 @@ export default function App() {
           )}
           {/* Minimal Unboxed Top Bar */}
           <div className="flex items-center justify-between shrink-0 gap-4">
-            <div className="pointer-events-auto flex items-center gap-2.5 text-xs font-medium text-slate-300 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+            <div className="pointer-events-auto flex items-center gap-2.5 text-xs font-medium text-[#a1a7b3] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
               <button
                 type="button"
                 onClick={() => setShowNamePicker(true)}
-                title="Change Driver Name"
-                className="flex items-center gap-1.5 text-white hover:text-sky-300 transition-colors cursor-pointer"
+                title="Change driver callsign"
+                className="flex items-center gap-1.5 text-[#eef0f5] hover:text-sky-300 transition-colors duration-150 cursor-pointer"
               >
-                <span className="font-semibold tracking-wide">{profile.playerName}</span>
-                <Pencil className="w-3 h-3 text-slate-400" />
+                <span className="font-semibold">{profile.playerName}</span>
+                <Pencil className="w-3 h-3 text-[#a1a7b3]" strokeWidth={1.75} />
               </button>
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <span className="font-mono text-[11px] text-slate-300 tabular-nums">
+              <span className="text-[#646b78]" aria-hidden="true">·</span>
+              <span className="font-mono text-[11px] text-[#a1a7b3] tabular-nums">
                 {profile.wins}W · {profile.racesPlayed ?? 0}R
                 {profile.bestLapMs !== null ? ` · ${(profile.bestLapMs / 1000).toFixed(2)}s` : ''}
               </span>
-              <span className="hidden md:inline text-slate-600" aria-hidden="true">·</span>
-              <span className="hidden md:inline text-slate-300/90">{getTrackMapConfig(selectedMapId).name}</span>
+              <span className="hidden md:inline text-[#646b78]" aria-hidden="true">·</span>
+              <span className="hidden md:inline text-[#a1a7b3]">{getTrackMapConfig(selectedMapId).name}</span>
               {authUser || adminBypassAuth ? (
                 <button
                   type="button"
                   onClick={() => void handleSignOut()}
-                  title="Sign Out / Switch Account"
-                  className="ml-1 text-slate-400 hover:text-white transition-colors cursor-pointer flex items-center gap-1"
+                  title="Sign out or switch account"
+                  className="ml-1 text-[#a1a7b3] hover:text-[#eef0f5] transition-colors duration-150 cursor-pointer flex items-center gap-1"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
+                  <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </button>
               ) : (
                 <button
@@ -3316,11 +3345,11 @@ export default function App() {
                     setAuthNotice(null);
                     setShowAuthModal(true);
                   }}
-                  title="Sign In / Sync Cloud Save"
-                  className="ml-1 text-sky-300 hover:text-sky-200 transition-colors cursor-pointer flex items-center gap-1 text-[11px] font-semibold"
+                  title="Sign in to sync cloud save"
+                  className="ml-1 text-sky-300 hover:text-sky-200 transition-colors duration-150 cursor-pointer flex items-center gap-1 text-[11px] font-medium"
                 >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>Sign In</span>
+                  <LogIn className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Sign in</span>
                 </button>
               )}
             </div>
@@ -3329,45 +3358,36 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setAdminOpen(true)}
-                  className="h-9 px-3 rounded-md bg-amber-400/15 border border-amber-400/45 hover:bg-amber-400/25 text-amber-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
-                  title="Admin Panel"
+                  className="h-9 px-3 rounded-md bg-[#0b0d14]/88 border border-amber-400/35 hover:bg-[#191d28] text-amber-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
+                  title="Admin panel"
                 >
-                  <Crown className="w-3.5 h-3.5 text-amber-300" />
+                  <Crown className="w-3.5 h-3.5 text-amber-300" strokeWidth={1.75} />
                   Admin
                 </button>
               )}
-              <div className="flex items-center gap-1.5 font-display text-sm font-bold text-amber-300 tabular-nums drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] mr-1.5">
+              <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-amber-300 tabular-nums drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] mr-1">
                 {infiniteTokens ? (
                   <>
-                    <InfinityIcon className="w-4 h-4 text-amber-400" />
+                    <InfinityIcon className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
                     CR
                   </>
                 ) : (
                   <>
-                    <Coins className="w-4 h-4 text-amber-400" />
-                    {profile.coins} CR
+                    <Coins className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
+                    {profile.coins.toLocaleString()} CR
                   </>
                 )}
               </div>
               {(christmasReleased || isChristmasEarlyAccess(authUser?.email, profile.playerName, isAdmin)) && (
-                <>
-                  <button
-                    onClick={handleOpenChristmasWheel}
-                    className="h-9 px-3.5 rounded-md bg-rose-500/20 border border-rose-400/55 hover:bg-rose-500/35 text-rose-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_2px_12px_rgba(244,63,94,0.28)] whitespace-nowrap"
-                    title="Holiday Wheel & Sleigh Countdown (359 Copies)"
-                  >
-                    <Gift className="w-4 h-4 text-rose-300" />
-                    Holiday Wheel
-                  </button>
-                  <button
-                    onClick={() => setShowAdventCalendar(true)}
-                    className="h-9 px-3.5 rounded-md bg-red-500/20 border border-red-400/55 hover:bg-red-500/35 text-red-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_2px_12px_rgba(239,68,68,0.28)] whitespace-nowrap"
-                    title="Weihnachts-Adventskalender (24 Türchen)"
-                  >
-                    <CalendarDays className="w-4 h-4 text-red-300" />
-                    Adventskalender
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={handleOpenChristmasWheel}
+                  className="h-9 px-3 rounded-md bg-[#0b0d14]/88 border border-[#eef0f5]/12 hover:border-[#eef0f5]/25 hover:bg-[#191d28] text-[#eef0f5] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150 whitespace-nowrap"
+                  title="Holiday Wheel & Sleigh Countdown (359 copies)"
+                >
+                  <Gift className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
+                  Holiday Wheel
+                </button>
               )}
               <button
                 type="button"
@@ -3375,65 +3395,59 @@ export default function App() {
                   setSendMoneyRecipientName(null);
                   setShowSendMoney(true);
                 }}
-                className="h-9 px-3 rounded-md bg-amber-400/15 border border-amber-400/45 hover:bg-amber-400/25 text-amber-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-                title="Send CR Coins & 3D Presents to Other Racers"
+                className="h-9 px-3 rounded-md bg-[#0b0d14]/88 border border-[#eef0f5]/12 hover:border-[#eef0f5]/25 hover:bg-[#191d28] text-[#eef0f5] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150 whitespace-nowrap"
+                title="Send CR credits and 3D presents"
               >
-                <Gift className="w-3.5 h-3.5 text-amber-300" />
+                <Gift className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
                 Send CR
               </button>
               {incomingGifts.some((g) => g.status === 'pending') && (
                 <button
                   type="button"
                   onClick={() => setActivePresentModalOpen(true)}
-                  className="h-9 px-3 rounded-md bg-emerald-500/22 border border-emerald-400/60 hover:bg-emerald-500/35 text-emerald-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-                  title="Open Waiting 3D Presents"
+                  className="h-9 px-3 rounded-md bg-[#0b0d14]/88 border border-emerald-400/45 hover:bg-[#191d28] text-emerald-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150 whitespace-nowrap"
+                  title="Open waiting 3D presents"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-300" strokeWidth={1.75} />
                   Presents ({incomingGifts.filter((g) => g.status === 'pending').length})
                 </button>
               )}
-              <button
-                onClick={() => setShowCases(true)}
-                className="h-9 px-3.5 rounded-md bg-amber-500/25 border border-amber-400/60 hover:bg-amber-500/40 text-amber-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_2px_12px_rgba(245,158,11,0.3)]"
-                title="Open Case Shop"
-              >
-                <Package className="w-4 h-4 text-amber-300" />
-                Shop Cases
-              </button>
               <button
                 type="button"
                 onClick={() => {
                   setChatOpen(false);
                   setShowStreakHistory(true);
                 }}
-                className="h-9 px-3 rounded-md bg-[#090b10]/72 border border-white/12 hover:border-amber-400/45 text-slate-200 hover:text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                title="View Login Streak Calendar & Milestones"
+                className="h-9 px-3 rounded-md bg-[#0b0d14]/88 border border-[#eef0f5]/12 hover:border-[#eef0f5]/25 hover:bg-[#191d28] text-[#eef0f5] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150 whitespace-nowrap shrink-0"
+                title="View login streak calendar and milestones"
               >
-                <CalendarDays className="w-4 h-4 text-amber-300" />
+                <CalendarDays className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
                 <span>Calendar</span>
               </button>
               <button
+                type="button"
                 onClick={handleToggleChat}
-                className={`relative w-9 h-9 rounded-md bg-[#090b10]/72 border flex items-center justify-center cursor-pointer transition-colors ${
+                className={`relative w-9 h-9 rounded-md bg-[#0b0d14]/88 border flex items-center justify-center cursor-pointer transition-colors duration-150 ${
                   chatOpen
-                    ? 'border-sky-400/65 text-sky-300'
-                    : 'border-white/12 hover:border-white/30 text-slate-200'
+                    ? 'border-sky-400/60 text-sky-300'
+                    : 'border-[#eef0f5]/12 hover:border-[#eef0f5]/25 text-[#a1a7b3] hover:text-[#eef0f5]'
                 }`}
-                title="Room Chat (T)"
+                title="Room chat (T)"
               >
-                <MessageSquare className="w-4 h-4" />
+                <MessageSquare className="w-4 h-4" strokeWidth={1.75} />
                 {unreadChatCount > 0 && !chatOpen && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#ff3b1f] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#ff3b1f] text-[#eef0f5] text-[9px] font-semibold flex items-center justify-center tabular-nums">
                     {unreadChatCount > 9 ? '9+' : unreadChatCount}
                   </span>
                 )}
               </button>
               <button
+                type="button"
                 onClick={handleToggleMute}
-                className="w-9 h-9 rounded-md bg-[#090b10]/72 border border-white/12 hover:border-white/30 flex items-center justify-center text-slate-200 cursor-pointer transition-colors"
-                title="Toggle Audio"
+                className="w-9 h-9 rounded-md bg-[#0b0d14]/88 border border-[#eef0f5]/12 hover:border-[#eef0f5]/25 flex items-center justify-center text-[#a1a7b3] hover:text-[#eef0f5] cursor-pointer transition-colors duration-150"
+                title="Toggle audio"
               >
-                {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-slate-200" />}
+                {muted ? <VolumeX className="w-4 h-4 text-rose-400" strokeWidth={1.75} /> : <Volume2 className="w-4 h-4" strokeWidth={1.75} />}
               </button>
             </div>
           </div>
@@ -3453,32 +3467,22 @@ export default function App() {
           {/* Bottom Row: Motorsport Wordmark & Actions (Left) + Hairline Daily Missions (Right) */}
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mt-auto pt-6">
             <div className="space-y-4 max-w-md">
-              <div className="drop-shadow-[0_6px_22px_rgba(0,0,0,0.88)] select-none" aria-label="Apex Overdrive">
+              <div className="drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)] select-none" aria-label="Apex Overdrive">
                 {christmasReleased && (
                   <div className="flex items-center gap-2 mb-1">
-                    <Snowflake className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
-                    <span className="font-display text-[11px] font-bold tracking-[0.22em] text-amber-200 uppercase">
-                      Winter Holiday Grand Prix
+                    <Snowflake className="w-3.5 h-3.5 text-sky-300" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="text-xs font-medium text-amber-200">
+                      Winter holiday Grand Prix
                     </span>
                   </div>
                 )}
-                <div className="font-display font-extrabold italic tracking-tight leading-[0.88] text-5xl sm:text-6xl text-white">
+                <div className="font-display font-semibold tracking-tight leading-[0.88] text-5xl sm:text-6xl text-[#eef0f5]">
                   APEX
                 </div>
-                <div
-                  className={`font-display font-bold italic tracking-[0.14em] leading-none text-2xl sm:text-3xl mt-1 ${
-                    christmasReleased ? 'text-amber-100' : 'text-white/90'
-                  }`}
-                >
+                <div className="font-display font-medium tracking-wide leading-none text-2xl sm:text-3xl mt-1 text-[#eef0f5]/90">
                   OVERDRIVE
                 </div>
-                <div
-                  className={
-                    christmasReleased
-                      ? 'mt-2.5 h-[2px] w-48 bg-gradient-to-r from-[#e11d48] via-[#fbbf24] to-emerald-400/30'
-                      : 'mt-2.5 h-[2px] w-44 bg-[#ff3b1f]'
-                  }
-                />
+                <div className="mt-2.5 h-[2px] w-44 bg-[#ff3b1f]" />
               </div>
 
               {/* Compact 4-Map Voting / Selector Strip */}
@@ -3490,10 +3494,10 @@ export default function App() {
                     : null;
                 const leadingMapId = socketConnected && arenaState ? arenaState.mapId : selectedMapId;
                 return (
-                  <div className="pointer-events-auto space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+                  <div className="pointer-events-auto space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#a1a7b3] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
                       <span className="flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-[#ff3b1f]" />
+                        <MapPin className="w-3.5 h-3.5 text-[#ff3b1f]" strokeWidth={1.75} />
                         {socketConnected ? (
                           arenaState?.phase === 'racing' ? (
                             <span>Circuit: {getTrackMapConfig(leadingMapId).name} · Voting locked</span>
@@ -3501,7 +3505,7 @@ export default function App() {
                             <span className="text-amber-200">Vote for a map to select the circuit</span>
                           ) : (
                             <span>
-                              Map Vote · Leading: {getTrackMapConfig(leadingMapId).name} ({totalVotes}{' '}
+                              Map vote · Leading: {getTrackMapConfig(leadingMapId).name} ({totalVotes}{' '}
                               {totalVotes === 1 ? 'vote' : 'votes'})
                             </span>
                           )
@@ -3510,7 +3514,7 @@ export default function App() {
                         )}
                       </span>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {TRACK_MAPS.map((map) => {
                         const mapUnlocked =
                           isTrackMapUnlocked(map.id, Date.now(), authUser?.email, profile.playerName, isAdmin) ||
@@ -3533,28 +3537,24 @@ export default function App() {
                                 ? `${map.name} · Unlocks in ${christmasCountdown.formatted}`
                                 : `${map.name} · ${map.difficulty} (${map.lengthLabel})`
                             }
-                            className={`rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                            className={`rounded-md border px-2.5 py-2 text-left transition-colors duration-150 ${
                               locked ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'
                             } ${
                               !mapUnlocked
-                                ? 'bg-[#090b10]/65 border-amber-400/20 text-slate-400'
+                                ? 'bg-[#0b0d14]/82 border-[#eef0f5]/10 text-[#646b78]'
                                 : isMyVote
-                                  ? 'bg-sky-500/[0.2] border-sky-300/80 text-white shadow-[0_2px_10px_rgba(56,189,248,0.22)]'
+                                  ? 'bg-[#191d28]/95 border-sky-400/70 text-[#eef0f5]'
                                   : isLeading
-                                    ? christmasReleased
-                                      ? 'bg-[#091821]/92 border-amber-400/65 text-white shadow-[0_2px_12px_rgba(251,191,36,0.18)]'
-                                      : 'bg-[#0b1220]/90 border-white/45 text-white'
-                                    : christmasReleased
-                                      ? 'bg-[#08131a]/78 hover:bg-[#0e1f29]/92 border-white/14 text-slate-200'
-                                      : 'bg-[#090b10]/76 hover:bg-[#121722]/90 border-white/12 text-slate-300'
+                                    ? 'bg-[#11141c]/95 border-[#eef0f5]/40 text-[#eef0f5]'
+                                    : 'bg-[#0b0d14]/85 hover:bg-[#191d28]/90 border-[#eef0f5]/10 text-[#a1a7b3] hover:text-[#eef0f5]'
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold">
+                            <div className="flex items-center justify-between gap-1 text-[11px] font-medium">
                               <span className="flex items-center gap-1.5 truncate">
                                 {!mapUnlocked ? (
-                                  <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+                                  <Lock className="w-3 h-3 text-amber-300 shrink-0" strokeWidth={1.75} />
                                 ) : map.id === 'christmas' ? (
-                                  <Snowflake className="w-3 h-3 text-sky-300 shrink-0" />
+                                  <Snowflake className="w-3 h-3 text-sky-300 shrink-0" strokeWidth={1.75} />
                                 ) : (
                                   <span
                                     className="w-2 h-2 rounded-xs shrink-0"
@@ -3564,12 +3564,12 @@ export default function App() {
                                 <span className="truncate">{map.shortName}</span>
                               </span>
                               {!mapUnlocked ? (
-                                <span className="font-mono text-[9px] text-amber-300 tabular-nums shrink-0">
+                                <span className="font-mono text-[10px] text-amber-300 tabular-nums shrink-0">
                                   Soon
                                 </span>
                               ) : (
                                 socketConnected && (
-                                  <span className="font-mono text-[10px] text-slate-200 tabular-nums shrink-0">
+                                  <span className="font-mono text-[10px] text-[#a1a7b3] tabular-nums shrink-0">
                                     {voteCount}v
                                   </span>
                                 )
@@ -3577,19 +3577,19 @@ export default function App() {
                             </div>
                             {mapUnlocked && socketConnected && (
                               <>
-                                <div className="mt-1 h-0.5 w-full rounded-full bg-white/10 overflow-hidden">
+                                <div className="mt-1.5 h-0.5 w-full rounded-full bg-[#eef0f5]/10 overflow-hidden">
                                   <div
-                                    className="h-full transition-all duration-200"
+                                    className="h-full transition-[width] duration-200"
                                     style={{ width: `${votePct}%`, backgroundColor: map.accentHex }}
                                   />
                                 </div>
                                 {(isMyVote || isLeading) && (
                                   <div
-                                    className={`text-[9px] font-semibold mt-0.5 ${
+                                    className={`text-[10px] font-medium mt-0.5 ${
                                       isMyVote ? 'text-sky-300' : 'text-amber-300'
                                     }`}
                                   >
-                                    {isMyVote && isLeading ? 'You · Lead' : isMyVote ? 'Your Vote' : 'Leading'}
+                                    {isMyVote && isLeading ? 'You · Lead' : isMyVote ? 'Your vote' : 'Leading'}
                                   </div>
                                 )}
                               </>
@@ -3604,10 +3604,10 @@ export default function App() {
 
               {/* Single-Race Lock / 45-Second Post-Race Join Status */}
               {socketConnected && arenaState?.phase === 'racing' && (
-                <div className="pointer-events-auto rounded-md bg-amber-950/88 border border-amber-400/45 px-3 py-2 text-xs text-amber-100 flex items-center gap-2">
-                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <div className="pointer-events-auto rounded-md bg-[#0b0d14]/92 border border-amber-400/40 px-3 py-2 text-xs text-amber-100 flex items-center gap-2">
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={1.75} />
                   <span>
-                    Race live in <span className="font-mono font-bold">{arenaState.activeRoomId ?? 'ARENA'}</span> — wait until finished to join the next race.
+                    Race live in <span className="font-mono font-semibold">{arenaState.activeRoomId ?? 'ARENA'}</span> — wait until finished to join next race
                   </span>
                 </div>
               )}
@@ -3617,16 +3617,16 @@ export default function App() {
                   localSocketId && arenaState.nextRaceRoster.some((r) => r.socketId === localSocketId),
                 );
                 return (
-                  <div className="pointer-events-auto rounded-md bg-sky-950/90 border border-sky-400/50 px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                    <span className="flex items-center gap-1.5 text-sky-100 font-semibold">
-                      <Clock className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                      Next race in <span className="font-mono text-amber-300 font-bold tabular-nums">{arenaCountdownSec}s</span> · {arenaState.nextRaceRoster.length}/7 joined
+                  <div className="pointer-events-auto rounded-md bg-[#0b0d14]/92 border border-sky-400/40 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                    <span className="flex items-center gap-1.5 text-[#eef0f5] font-medium">
+                      <Clock className="w-3.5 h-3.5 text-sky-300 shrink-0" strokeWidth={1.75} />
+                      Next race in <span className="font-mono text-amber-300 font-semibold tabular-nums">{arenaCountdownSec}s</span> · {arenaState.nextRaceRoster.length}/7 joined
                     </span>
                     {inQueue ? (
                       <button
                         type="button"
                         onClick={handleLeaveNextRace}
-                        className="rounded bg-white/12 hover:bg-white/20 px-2 py-0.5 text-[11px] font-semibold text-white cursor-pointer"
+                        className="rounded bg-[#191d28] hover:bg-[#191d28]/80 border border-[#eef0f5]/12 px-2 py-0.5 text-[11px] font-medium text-[#eef0f5] cursor-pointer transition-colors duration-150"
                       >
                         Leave
                       </button>
@@ -3634,7 +3634,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleJoinNextRace}
-                        className="rounded bg-emerald-500 hover:bg-emerald-400 px-2.5 py-0.5 text-[11px] font-extrabold text-slate-950 cursor-pointer"
+                        className="rounded bg-[#eef0f5] hover:bg-[#eef0f5]/90 px-2.5 py-0.5 text-[11px] font-semibold text-[#07080d] cursor-pointer transition-colors duration-150"
                       >
                         Join
                       </button>
@@ -3643,7 +3643,7 @@ export default function App() {
                 );
               })()}
 
-              <div className="pointer-events-auto flex flex-wrap items-center gap-2.5">
+              <div className="pointer-events-auto flex flex-wrap items-center gap-2">
                 {(() => {
                   const racingLock = socketConnected && arenaState?.phase === 'racing';
                   const joiningOpen = socketConnected && arenaState?.phase === 'joining';
@@ -3657,39 +3657,37 @@ export default function App() {
                   return (
                     <button
                       onClick={() => startSoloOrLobbyRace(false)}
-                      className={`rounded-md px-6 py-3 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                      className={`rounded-md px-5 py-3 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap ${
                         racingLock
-                          ? 'bg-white/10 border border-amber-400/40 text-amber-200 hover:bg-white/14'
+                          ? 'bg-[#0b0d14]/90 border border-amber-400/40 text-amber-200 hover:bg-[#191d28]'
                           : joiningOpen
                             ? inQueue
-                              ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-100 hover:bg-emerald-500/35'
-                              : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold shadow-[0_6px_20px_rgba(16,185,129,0.28)]'
+                              ? 'bg-[#0b0d14]/90 border border-emerald-400/50 text-emerald-200 hover:bg-[#191d28]'
+                              : 'bg-emerald-500 hover:bg-emerald-400 text-[#07080d]'
                             : needsMapVote
-                              ? 'bg-[#090b10]/88 border border-amber-400/55 text-amber-200 hover:bg-amber-500/15'
-                              : christmasReleased
-                                ? 'bg-[#dc2638] hover:bg-[#ef4444] text-white shadow-[0_6px_22px_rgba(220,38,56,0.36)]'
-                                : 'bg-[#ff3b1f] hover:bg-[#ff5138] text-white'
+                              ? 'bg-[#0b0d14]/90 border border-amber-400/50 text-amber-200 hover:bg-[#191d28]'
+                              : 'bg-[#ff3b1f] hover:bg-[#ff5138] text-[#eef0f5]'
                       }`}
                     >
                       {racingLock ? (
                         <>
-                          <Lock className="w-4 h-4 text-amber-300" />
-                          Race In Progress (Wait)
+                          <Lock className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
+                          Race in progress
                         </>
                       ) : joiningOpen ? (
                         <>
-                          <Clock className="w-4 h-4" />
-                          {inQueue ? `Joined (${arenaCountdownSec}s)` : `Join Next Race (${arenaCountdownSec}s)`}
+                          <Clock className="w-4 h-4" strokeWidth={1.75} />
+                          {inQueue ? `Joined (${arenaCountdownSec}s)` : `Join next race (${arenaCountdownSec}s)`}
                         </>
                       ) : needsMapVote ? (
                         <>
-                          <MapPin className="w-4 h-4 text-amber-300" />
-                          Vote Map to Race
+                          <MapPin className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
+                          Vote map to race
                         </>
                       ) : (
                         <>
-                          <Play className="w-4 h-4 fill-current" />
-                          Race Now
+                          <Play className="w-4 h-4 fill-current" strokeWidth={1.75} />
+                          Race now
                         </>
                       )}
                     </button>
@@ -3699,17 +3697,17 @@ export default function App() {
                 <button
                   type="button"
                   onClick={enterTrackWait}
-                  className="rounded-md bg-sky-500/20 hover:bg-sky-500/32 border border-sky-400/55 text-sky-100 px-4 py-3 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shadow-[0_4px_16px_rgba(56,189,248,0.18)]"
+                  className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
                 >
-                  <Car className="w-4 h-4 text-sky-300" />
-                  {socketConnected ? 'Wait in Track' : 'Free Drive'}
+                  <Car className="w-4 h-4 text-[#a1a7b3]" strokeWidth={1.75} />
+                  {socketConnected ? 'Wait in track' : 'Free drive'}
                 </button>
 
                 <button
                   onClick={() => setScreen('garage')}
-                  className="rounded-md bg-[#090b10]/78 hover:bg-[#131823] border border-white/15 text-slate-100 px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
+                  className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
                 >
-                  <Wrench className="w-4 h-4 text-amber-400" />
+                  <Wrench className="w-4 h-4 text-[#a1a7b3]" strokeWidth={1.75} />
                   Garage
                 </button>
 
@@ -3720,12 +3718,12 @@ export default function App() {
                     socketRef.current?.emit('presence:request_directory');
                     setShowLobby(true);
                   }}
-                  className="rounded-md bg-[#090b10]/78 hover:bg-[#131823] border border-white/15 text-slate-100 px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
+                  className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
                 >
-                  <Users className="w-4 h-4 text-sky-300" />
+                  <Users className="w-4 h-4 text-[#a1a7b3]" strokeWidth={1.75} />
                   <span>Multiplayer</span>
                   {socketConnected && publicOnlinePlayers.length > 0 && (
-                    <span className="font-mono text-[11px] font-bold text-emerald-300 tabular-nums">
+                    <span className="font-mono text-[11px] font-semibold text-emerald-300 tabular-nums">
                       · {publicOnlinePlayers.length}
                     </span>
                   )}
@@ -3733,10 +3731,10 @@ export default function App() {
 
                 <button
                   onClick={() => setShowCases(true)}
-                  className="rounded-md bg-gradient-to-r from-amber-500/25 to-[#ff3b1f]/25 hover:from-amber-500/40 hover:to-[#ff3b1f]/40 border border-amber-400/40 text-amber-200 px-4 py-3 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-all shadow-[0_4px_15px_rgba(245,158,11,0.2)] whitespace-nowrap"
+                  className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
                 >
-                  <Package className="w-4 h-4 text-amber-400" />
-                  Loot Cases
+                  <Package className="w-4 h-4 text-[#a1a7b3]" strokeWidth={1.75} />
+                  Cases
                 </button>
 
                 <button
@@ -3745,10 +3743,10 @@ export default function App() {
                     setChatOpen(false);
                     setShowAdventCalendar(true);
                   }}
-                  className="rounded-md bg-gradient-to-r from-red-600/30 to-amber-500/25 hover:from-red-600/45 hover:to-amber-500/40 border border-red-400/55 text-red-100 px-4 py-3 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-all shadow-[0_4px_15px_rgba(220,38,38,0.25)] whitespace-nowrap"
+                  className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
                 >
-                  <Gift className="w-4 h-4 text-amber-300" />
-                  Adventskalender
+                  <Gift className="w-4 h-4 text-[#a1a7b3]" strokeWidth={1.75} />
+                  Advent 24
                 </button>
 
                 <button
@@ -3757,31 +3755,31 @@ export default function App() {
                     setReplayError(null);
                     replayFileInputRef.current?.click();
                   }}
-                  className="rounded-md bg-[#090b10]/78 hover:bg-[#131823] border border-white/15 text-slate-100 px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
+                  className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
                 >
-                  <Upload className="w-4 h-4 text-emerald-300" />
-                  Load Replay
+                  <Upload className="w-4 h-4 text-[#a1a7b3]" strokeWidth={1.75} />
+                  Load replay
                 </button>
 
                 {lastReplay && (
                   <button
                     type="button"
                     onClick={() => handleStartTitleReplay(lastReplay)}
-                    className="rounded-md bg-[#090b10]/78 hover:bg-[#131823] border border-sky-400/35 text-sky-200 px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
+                    className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-sky-200 px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
                   >
-                    <Film className="w-4 h-4 text-sky-300" />
-                    Last Replay
+                    <Film className="w-4 h-4 text-sky-300" strokeWidth={1.75} />
+                    Last replay
                   </button>
                 )}
               </div>
 
               {replayError && (
-                <div className="pointer-events-auto rounded-md bg-rose-950/90 border border-rose-400/45 px-3 py-2 text-xs text-rose-100 flex items-center justify-between gap-2">
+                <div className="pointer-events-auto rounded-md bg-[#0b0d14]/94 border border-rose-400/40 px-3 py-2 text-xs text-rose-200 flex items-center justify-between gap-2">
                   <span>{replayError}</span>
                   <button
                     type="button"
                     onClick={() => setReplayError(null)}
-                    className="text-[11px] font-semibold text-rose-200 hover:text-white cursor-pointer shrink-0"
+                    className="text-[11px] font-medium text-rose-200 hover:text-[#eef0f5] cursor-pointer shrink-0"
                   >
                     Dismiss
                   </button>
@@ -3790,7 +3788,7 @@ export default function App() {
 
               <ChristmasCountdownBanner onOpenModal={handleOpenChristmasWheel} />
 
-              <div className="text-xs text-slate-300/80 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+              <div className="text-xs text-[#a1a7b3] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
                 WASD or Joystick · Shift Drift · T Chat
               </div>
             </div>
@@ -3823,47 +3821,41 @@ export default function App() {
               />
 
               {/* Compact Single-Surface Daily Missions Ledger */}
-              <div
-                className={`pointer-events-auto w-full rounded-lg border px-4 py-3 ${
-                  christmasReleased
-                    ? 'bg-[#08131a]/84 border-amber-400/25'
-                    : 'bg-[#090b10]/82 border-white/12'
-                }`}
-              >
-                <div className="flex items-center justify-between pb-2 border-b border-white/10">
+              <div className="pointer-events-auto w-full rounded-lg border border-[#eef0f5]/10 bg-[#0b0d14]/88 px-4 py-3">
+                <div className="flex items-center justify-between pb-2 border-b border-[#eef0f5]/10">
                   <div className="flex items-center gap-1.5">
-                    <Target className={`w-3.5 h-3.5 ${christmasReleased ? 'text-amber-300' : 'text-[#ff3b1f]'}`} />
-                    <span className="font-display text-xs font-bold tracking-wide text-white">
-                      {christmasReleased ? 'Holiday Missions' : 'Daily Missions'}
+                    <Target className="w-3.5 h-3.5 text-[#ff3b1f]" strokeWidth={1.75} />
+                    <span className="font-display text-xs font-semibold text-[#eef0f5]">
+                      {christmasReleased ? 'Holiday missions' : 'Daily missions'}
                     </span>
                   </div>
-                  <span className={`font-mono text-[10px] tabular-nums ${christmasReleased ? 'text-amber-200/75' : 'text-slate-400'}`}>
+                  <span className="font-mono text-[11px] tabular-nums text-[#646b78]">
                     {todayMissions.dateKey}
                   </span>
                 </div>
 
-                <div className="divide-y divide-white/8">
+                <div className="divide-y divide-[#eef0f5]/8">
                   {todayMissions.missions.map((m) => {
                     const pct = Math.min(100, (m.progress / m.target) * 100);
                     return (
                       <div key={m.id} className="py-2 first:pt-2.5 last:pb-0.5 space-y-1.5">
                         <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-medium text-slate-100 flex items-center gap-1.5 truncate">
-                            {m.claimed && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                          <span className="font-medium text-[#eef0f5] flex items-center gap-1.5 truncate">
+                            {m.claimed && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />}
                             <span className="truncate" title={m.description}>{m.title}</span>
                           </span>
-                          <span className="font-display text-[11px] font-bold text-amber-300 tabular-nums shrink-0">
+                          <span className="font-mono text-[11px] font-semibold text-amber-300 tabular-nums shrink-0">
                             {m.claimed ? 'Done' : `+${m.rewardCoins} CR`}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
+                          <div className="flex-1 h-1 rounded-full bg-[#eef0f5]/10 overflow-hidden">
                             <div
-                              className={`h-full ${m.claimed ? 'bg-emerald-400' : 'bg-sky-400'}`}
+                              className={`h-full transition-[width] duration-200 ${m.claimed ? 'bg-emerald-400' : 'bg-sky-400'}`}
                               style={{ width: `${pct}%` }}
                             />
                           </div>
-                          <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                          <span className="font-mono text-[11px] text-[#646b78] tabular-nums">
                             {m.progress}/{m.target}
                           </span>
                         </div>
@@ -4033,7 +4025,7 @@ export default function App() {
           onRefreshOnline={() => socketRef.current?.emit('presence:request_directory')}
           onStartMultiplayerRace={() => {
             if ((arenaStateRef.current?.totalMapVotes ?? 0) === 0) {
-              showAdminNoticeToast('Vote for a map first before launching the race!', 'warning');
+              showAdminNoticeToast('Vote for a map before launching the race', 'warning');
               return;
             }
             socketRef.current?.emit('race:start', { mapId: selectedMapIdRef.current });
@@ -4165,7 +4157,7 @@ export default function App() {
               profileRef.current = nextProfile;
               saveProfile(nextProfile);
               setProfile(nextProfile);
-              showAdminNoticeToast(`Unwrapped +${amount.toLocaleString()} CR gift!`, 'gift');
+              showAdminNoticeToast(`Unwrapped +${amount.toLocaleString()} CR gift`, 'gift');
             }}
             onClose={() => setActivePresentModalOpen(false)}
           />
@@ -4176,12 +4168,12 @@ export default function App() {
       {!accountLocked && adminToast && screen !== 'playing' && screen !== 'paused' && (
         <div className="pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 z-[60] max-w-md w-[90%]">
           <div
-            className={`rounded-md px-4 py-2.5 text-xs font-semibold text-center shadow-2xl border ${
+            className={`rounded-md px-4 py-2.5 text-xs font-medium text-center border bg-[#0b0d14]/95 ${
               adminToast.tone === 'gift'
-                ? 'bg-emerald-950/94 border-emerald-400/50 text-emerald-100'
+                ? 'border-emerald-400/45 text-emerald-200'
                 : adminToast.tone === 'warning'
-                  ? 'bg-amber-950/94 border-amber-400/55 text-amber-100'
-                  : 'bg-[#0b0e15]/95 border-sky-400/45 text-sky-100'
+                  ? 'border-amber-400/45 text-amber-200'
+                  : 'border-[#eef0f5]/16 text-[#eef0f5]'
             }`}
           >
             {adminToast.text}

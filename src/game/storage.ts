@@ -64,6 +64,10 @@ function getDailyClaimStorageKey(): string {
   return activeStorageScope === 'guest' ? DAILY_CLAIM_KEY : `${DAILY_CLAIM_KEY}_${activeStorageScope}`;
 }
 
+function getShopPaintsStorageKey(): string {
+  return activeStorageScope === 'guest' ? SHOP_PAINTS_KEY : `${SHOP_PAINTS_KEY}_${activeStorageScope}`;
+}
+
 export function hasSeenWelcomeGuide(): boolean {
   try {
     return window.localStorage.getItem(getWelcomeSeenStorageKey()) === '1';
@@ -136,6 +140,7 @@ export function clearStoredProfile(): void {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
     window.localStorage.removeItem(CASE_PAINTS_KEY);
+    window.localStorage.removeItem(SHOP_PAINTS_KEY);
     window.localStorage.removeItem(WELCOME_SEEN_KEY);
     window.localStorage.removeItem(STREAK_NOTICE_KEY);
     window.localStorage.removeItem(DAILY_CLAIM_KEY);
@@ -643,7 +648,7 @@ export function loadUnlockedShopPaints(currentPaintHex?: string): string[] {
   const base = new Set<string>(['#ff2e55']);
   if (currentPaintHex) base.add(currentPaintHex.toLowerCase());
   try {
-    const raw = window.localStorage.getItem(SHOP_PAINTS_KEY);
+    const raw = window.localStorage.getItem(getShopPaintsStorageKey());
     if (raw) {
       const arr = JSON.parse(raw);
       if (Array.isArray(arr)) {
@@ -663,7 +668,7 @@ export function loadUnlockedShopPaints(currentPaintHex?: string): string[] {
 export function unlockShopPaint(hex: string): string[] {
   const list = loadUnlockedShopPaints(hex);
   try {
-    window.localStorage.setItem(SHOP_PAINTS_KEY, JSON.stringify(list));
+    window.localStorage.setItem(getShopPaintsStorageKey(), JSON.stringify(list));
   } catch {
     // ignore storage errors
   }

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Send, X } from 'lucide-react';
 import type { ChatMessage } from '../shared/types';
 
-const QUICK_CHAT_PHRASES = ['GG!', 'Nice pass!', 'Watch out!', 'Rematch?'];
+const QUICK_CHAT_PHRASES = ['GG', 'Nice pass', 'Watch out', 'Rematch?'];
 
 function formatChatTime(ts: number): string {
   const d = new Date(ts);
@@ -45,11 +45,11 @@ export const RoomChatInline: React.FC<RoomChatInlineProps> = ({
   };
 
   return (
-    <div className="border-t border-white/10 pt-4 space-y-2.5">
+    <div className="border-t border-[#eef0f5]/10 pt-4 space-y-2.5">
       <div className="flex items-center justify-between text-xs">
-        <span className="font-semibold text-slate-200">Room Chat · {roomId}</span>
-        <span className="text-[11px] text-slate-500">
-          {connected ? 'Live room channel' : 'Offline'}
+        <span className="font-semibold text-[#eef0f5]">Room chat · {roomId}</span>
+        <span className="text-[11px] text-[#646b78]">
+          {connected ? 'Live channel' : 'Offline'}
         </span>
       </div>
 
@@ -58,23 +58,23 @@ export const RoomChatInline: React.FC<RoomChatInlineProps> = ({
         className="h-28 overflow-y-auto space-y-1.5 pr-1 text-xs"
       >
         {messages.length === 0 ? (
-          <div className="text-slate-500 text-[11px] py-2">
-            Say hello to players in this room.
+          <div className="text-[#646b78] text-[11px] py-2">
+            No messages in this room yet
           </div>
         ) : (
           messages.map((m) => (
             <div key={m.id} className="leading-snug break-words">
               {m.isSystem ? (
-                <span className="text-sky-300/85 italic text-[11px]">{m.text}</span>
+                <span className="text-sky-300/90 text-[11px]">{m.text}</span>
               ) : (
                 <>
-                  <span className="font-mono text-[10px] text-slate-500 mr-1.5 tabular-nums">
+                  <span className="font-mono text-[10px] text-[#646b78] mr-1.5 tabular-nums">
                     {formatChatTime(m.timestamp)}
                   </span>
-                  <span className="font-semibold mr-1.5" style={{ color: m.senderColor }}>
+                  <span className="font-medium mr-1.5" style={{ color: m.senderColor }}>
                     {m.senderName}:
                   </span>
-                  <span className="text-slate-100">{m.text}</span>
+                  <span className="text-[#eef0f5]">{m.text}</span>
                 </>
               )}
             </div>
@@ -88,16 +88,16 @@ export const RoomChatInline: React.FC<RoomChatInlineProps> = ({
           maxLength={160}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder={connected ? 'Message room...' : 'Type a message...'}
-          className="flex-1 rounded-md bg-white/[0.04] border border-white/12 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-white/40"
+          placeholder="Message"
+          className="flex-1 rounded-md bg-[#11141c] border border-[#eef0f5]/12 px-3 py-1.5 text-xs text-[#eef0f5] placeholder:text-[#646b78] focus:outline-none focus:border-[#eef0f5]/35"
         />
         <button
           type="submit"
           disabled={!draft.trim() || (!connected && !draft.trim().startsWith('/'))}
           aria-label="Send message"
-          className="rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-white/6 disabled:text-slate-500 text-white px-3 py-1.5 text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+          className="rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-[#11141c] disabled:text-[#646b78] text-white px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
         >
-          <Send className="w-3.5 h-3.5" />
+          <Send className="w-3.5 h-3.5" strokeWidth={1.75} />
           Send
         </button>
       </form>
@@ -149,7 +149,7 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
 
   return (
     <div
-      className="pointer-events-auto w-72 sm:w-80 rounded-lg bg-[#090b10]/94 border border-white/14 p-3.5 shadow-2xl space-y-2.5"
+      className="pointer-events-auto w-72 sm:w-80 rounded-lg bg-[#0b0d14]/95 border border-[#eef0f5]/12 p-4 shadow-2xl space-y-2.5"
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
@@ -157,36 +157,36 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
         }
       }}
     >
-      <div className="flex items-center justify-between pb-2 border-b border-white/10">
-        <div className="font-display text-xs font-bold text-white truncate">
-          Room Chat <span className="text-slate-400 font-sans font-normal">· {roomId}</span>
+      <div className="flex items-center justify-between pb-2 border-b border-[#eef0f5]/8">
+        <div className="font-display text-xs font-semibold text-[#eef0f5] truncate">
+          Room chat <span className="text-[#a1a7b3] font-sans font-normal">· {roomId}</span>
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close chat"
-          className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+          className="p-1 rounded-md text-[#a1a7b3] hover:text-[#eef0f5] cursor-pointer transition-colors duration-150"
         >
-          <X className="w-3.5 h-3.5" />
+          <X className="w-4 h-4" strokeWidth={1.75} />
         </button>
       </div>
 
       <div ref={listRef} className="h-36 overflow-y-auto space-y-1.5 pr-1 text-xs">
         {messages.length === 0 ? (
-          <div className="text-slate-400 text-[11px] py-2 leading-relaxed">
-            No messages yet. Say hello to racers in your room.
+          <div className="text-[#646b78] text-[11px] py-2 leading-relaxed">
+            No messages in this room yet
           </div>
         ) : (
           messages.map((m) => (
             <div key={m.id} className="leading-snug break-words">
               {m.isSystem ? (
-                <span className="text-sky-300/85 italic text-[11px]">{m.text}</span>
+                <span className="text-sky-300/90 text-[11px]">{m.text}</span>
               ) : (
                 <>
-                  <span className="font-semibold mr-1.5" style={{ color: m.senderColor }}>
+                  <span className="font-medium mr-1.5" style={{ color: m.senderColor }}>
                     {m.senderName}:
                   </span>
-                  <span className="text-slate-100">{m.text}</span>
+                  <span className="text-[#eef0f5]">{m.text}</span>
                 </>
               )}
             </div>
@@ -195,13 +195,13 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
       </div>
 
       {showQuickPhrases && connected && (
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap gap-1.5">
           {QUICK_CHAT_PHRASES.map((phrase) => (
             <button
               key={phrase}
               type="button"
               onClick={() => onSend(phrase)}
-              className="rounded border bg-white/[0.05] hover:bg-white/[0.12] border-white/10 text-slate-200 px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors"
+              className="rounded-md border bg-[#11141c] hover:bg-[#191d28] border-[#eef0f5]/10 text-[#a1a7b3] hover:text-[#eef0f5] px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors duration-150"
             >
               {phrase}
             </button>
@@ -209,23 +209,23 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="flex items-center gap-1.5">
+      <form onSubmit={handleSubmit} className="flex items-center gap-2">
         <input
           ref={inputRef}
           type="text"
           maxLength={160}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder={connected ? 'Send a message...' : 'Type a message...'}
-          className="flex-1 min-w-0 rounded-md bg-white/[0.04] border border-white/12 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-white/40"
+          placeholder="Message"
+          className="flex-1 min-w-0 rounded-md bg-[#11141c] border border-[#eef0f5]/12 px-2.5 py-1.5 text-xs text-[#eef0f5] placeholder:text-[#646b78] focus:outline-none focus:border-[#eef0f5]/35"
         />
         <button
           type="submit"
           disabled={!draft.trim() || (!connected && !draft.trim().startsWith('/'))}
           aria-label="Send message"
-          className="w-8 h-8 shrink-0 rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-white/6 disabled:text-slate-500 text-white flex items-center justify-center cursor-pointer transition-colors"
+          className="w-8 h-8 shrink-0 rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-[#11141c] disabled:text-[#646b78] text-white flex items-center justify-center cursor-pointer transition-colors duration-150"
         >
-          <Send className="w-3.5 h-3.5" />
+          <Send className="w-3.5 h-3.5" strokeWidth={1.75} />
         </button>
       </form>
     </div>
@@ -260,12 +260,12 @@ export const RecentChatFeed: React.FC<RecentChatFeedProps> = ({ messages }) => {
       {recent.map((m) => (
         <div
           key={m.id}
-          className="rounded bg-[#090b10]/76 border border-white/10 px-2.5 py-1 text-[11px] leading-snug truncate drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]"
+          className="rounded-md bg-[#0b0d14]/88 border border-[#eef0f5]/10 px-2.5 py-1 text-[11px] leading-snug truncate"
         >
-          <span className="font-semibold mr-1.5" style={{ color: m.senderColor }}>
+          <span className="font-medium mr-1.5" style={{ color: m.senderColor }}>
             {m.senderName}:
           </span>
-          <span className="text-slate-100">{m.text}</span>
+          <span className="text-[#eef0f5]">{m.text}</span>
         </div>
       ))}
     </div>

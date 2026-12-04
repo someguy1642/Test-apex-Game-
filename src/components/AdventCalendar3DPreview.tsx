@@ -412,21 +412,21 @@ export const AdventCalendar3DPreview: React.FC<AdventCalendar3DPreviewProps> = (
 
   if (contextLost) {
     return (
-      <div className="w-full h-full min-h-[260px] rounded-xl bg-gradient-to-b from-[#0b1929] to-[#060b14] border border-amber-400/30 flex flex-col items-center justify-center p-5 text-center">
-        <TreePine className="w-10 h-10 text-emerald-400 mb-2" />
-        <div className="text-sm font-bold text-amber-200">Door #24 Christmas Snow &amp; Tree Trail</div>
-        <div className="text-xs text-slate-400 mt-1">Powdery winter snow plume with pop-up mini Christmas trees.</div>
+      <div className="w-full h-full min-h-[260px] rounded-xl bg-[#07080d] border border-[#eef0f5]/12 flex flex-col items-center justify-center p-5 text-center">
+        <TreePine className="w-10 h-10 text-[#a1a7b3] mb-2" strokeWidth={1.75} />
+        <div className="text-sm font-semibold text-[#eef0f5]">Door #24 Christmas snow &amp; tree trail</div>
+        <div className="text-xs text-[#a1a7b3] mt-1">Powdery winter snow plume with pop-up mini Christmas trees</div>
       </div>
     );
   }
 
   return (
-    <div className="relative w-full h-full min-h-[260px] rounded-xl overflow-hidden border border-amber-400/30 bg-[#060c16]">
+    <div className="relative w-full h-full min-h-[260px] rounded-xl overflow-hidden border border-[#eef0f5]/12 bg-[#07080d]">
       <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
-      <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 rounded-md bg-slate-950/85 border border-amber-400/35 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-200">
-        Door #24 Live 3D Preview
+      <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 rounded-md bg-[#0b0d14]/90 border border-[#eef0f5]/12 px-2.5 py-1 text-[10px] font-medium text-[#a1a7b3]">
+        Door #24 live 3D preview
       </div>
-      <div className="pointer-events-none absolute bottom-2.5 right-3 text-[10px] font-medium text-slate-300/80">
+      <div className="pointer-events-none absolute bottom-2.5 right-3 text-[10px] font-medium text-[#a1a7b3]">
         Drag to orbit 360°
       </div>
     </div>

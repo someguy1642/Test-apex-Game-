@@ -541,10 +541,12 @@ export function buildCarRig(options: {
     paintTex.magFilter = THREE.LinearFilter;
     let currentPaintHex = paintColor;
     let disposed = false;
+    const livery = customization?.livery ?? 'none';
     const proBlueprint: any = !spec.noWheels ? ((PRO_CAR_BLUEPRINTS as Record<string, any>)[carModel] ?? PRO_CAR_BLUEPRINTS.viper) : null;
+    const useProLiveryTex = Boolean(proBlueprint && livery !== 'none');
     const paintMaterial = trackMat(new THREE.MeshPhysicalMaterial({
-        color: proBlueprint ? new THREE.Color(paintColor) : 0xffffff,
-        map: proBlueprint ? null : paintTex,
+        color: proBlueprint && !useProLiveryTex ? new THREE.Color(paintColor) : 0xffffff,
+        map: proBlueprint ? (useProLiveryTex ? paintTex : null) : paintTex,
         normalMap: proBlueprint ? getCarPaintFlakeNormalTexture() : null,
         normalScale: proBlueprint ? new THREE.Vector2(0.06, 0.06) : new THREE.Vector2(0, 0),
         metalness: proBlueprint ? 0.56 : 0.28,
@@ -639,7 +641,7 @@ export function buildCarRig(options: {
         metalness: 0.2,
     }));
     const underglowMat = trackMat(new THREE.MeshBasicMaterial({
-        color: spec.flameColor,
+        color: customization?.underglowColor || spec.flameColor,
         transparent: true,
         opacity: 0.55,
         side: THREE.DoubleSide,
@@ -660,7 +662,37 @@ export function buildCarRig(options: {
         currentPaintHex = hex;
         fallbackPaintMat.color.set(hex);
         if (proBlueprint) {
-            paintMaterial.color.set(hex);
+            if (!useProLiveryTex) {
+                paintMaterial.color.set(hex);
+                paintMaterial.needsUpdate = true;
+                return;
+            }
+            const baseCol = new THREE.Color(hex);
+            const hsl = { h: 0, s: 0, l: 0 };
+            baseCol.getHSL(hsl);
+            const baseHex = `#${baseCol.getHexString()}`;
+            paintMaterial.color.setHex(0xffffff);
+            paintCtx.fillStyle = baseHex;
+            paintCtx.fillRect(0, 0, 512, 512);
+            if (livery === 'stripes') {
+                const stripeHex = hsl.l > 0.65 ? '#12151f' : '#f8fafc';
+                paintCtx.fillStyle = stripeHex;
+                paintCtx.fillRect(224, 0, 24, 512);
+                paintCtx.fillRect(264, 0, 24, 512);
+            } else if (livery === 'carbon_hood') {
+                paintCtx.fillStyle = '#181c26';
+                paintCtx.fillRect(148, 28, 216, 178);
+                paintCtx.fillStyle = '#252b38';
+                for (let y = 32; y < 204; y += 8) {
+                    paintCtx.fillRect(152, y, 208, 3);
+                }
+            } else if (livery === 'two_tone') {
+                const trimCol = new THREE.Color().setHSL((hsl.h + 0.04) % 1, Math.min(1, hsl.s * 0.85), Math.max(0.08, hsl.l * 0.34));
+                paintCtx.fillStyle = `#${trimCol.getHexString()}`;
+                paintCtx.fillRect(0, 0, 128, 512);
+                paintCtx.fillRect(384, 0, 128, 512);
+            }
+            paintTex.needsUpdate = true;
             paintMaterial.needsUpdate = true;
             return;
         }

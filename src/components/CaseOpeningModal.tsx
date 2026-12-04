@@ -57,38 +57,38 @@ export const RARITY_STYLES: Record<
 > = {
   common: {
     label: 'Common',
-    cardBorder: 'border-slate-400/60',
-    cardSurface: 'bg-slate-900/75',
-    topStripe: 'bg-slate-400',
-    badge: 'bg-slate-400/15 text-slate-200 border-slate-400/40',
-    resultGlow: 'border-slate-300 bg-slate-900/90 shadow-[0_0_26px_rgba(148,163,184,0.28)]',
-    accentText: 'text-slate-200',
+    cardBorder: 'border-[#eef0f5]/20',
+    cardSurface: 'bg-[#11141c]',
+    topStripe: 'bg-[#a1a7b3]',
+    badge: 'bg-[#eef0f5]/10 text-[#eef0f5] border-[#eef0f5]/20',
+    resultGlow: 'border-[#eef0f5]/40 bg-[#11141c]',
+    accentText: 'text-[#eef0f5]',
   },
   rare: {
     label: 'Rare',
-    cardBorder: 'border-sky-400/80',
-    cardSurface: 'bg-sky-950/45',
+    cardBorder: 'border-sky-400/50',
+    cardSurface: 'bg-[#11141c]',
     topStripe: 'bg-sky-400',
-    badge: 'bg-sky-500/20 text-sky-300 border-sky-400/55',
-    resultGlow: 'border-sky-400 bg-sky-950/60 shadow-[0_0_30px_rgba(56,189,248,0.42)]',
+    badge: 'bg-sky-500/15 text-sky-300 border-sky-400/35',
+    resultGlow: 'border-sky-400/70 bg-[#11141c]',
     accentText: 'text-sky-300',
   },
   epic: {
     label: 'Epic',
-    cardBorder: 'border-purple-400/85',
-    cardSurface: 'bg-purple-950/50',
+    cardBorder: 'border-purple-400/55',
+    cardSurface: 'bg-[#11141c]',
     topStripe: 'bg-purple-400',
-    badge: 'bg-purple-500/25 text-purple-200 border-purple-400/65',
-    resultGlow: 'border-purple-400 bg-purple-950/65 shadow-[0_0_34px_rgba(168,85,247,0.48)]',
+    badge: 'bg-purple-500/15 text-purple-300 border-purple-400/40',
+    resultGlow: 'border-purple-400/75 bg-[#11141c]',
     accentText: 'text-purple-300',
   },
   legendary: {
     label: 'Legendary',
-    cardBorder: 'border-amber-400',
-    cardSurface: 'bg-amber-950/45',
+    cardBorder: 'border-amber-400/75',
+    cardSurface: 'bg-[#11141c]',
     topStripe: 'bg-amber-400',
-    badge: 'bg-amber-500/25 text-amber-200 border-amber-400/80',
-    resultGlow: 'border-amber-400 bg-amber-950/65 shadow-[0_0_44px_rgba(245,158,11,0.58)]',
+    badge: 'bg-amber-500/15 text-amber-300 border-amber-400/50',
+    resultGlow: 'border-amber-400 bg-[#11141c]',
     accentText: 'text-amber-300',
   },
 };
@@ -747,38 +747,38 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
   const isBusy = phase === 'unboxing3d' || phase === 'spinning' || phase === 'locked';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 overflow-y-auto">
-      <div className="w-full max-w-4xl rounded-xl bg-[#0b0e15] border border-white/15 p-6 shadow-2xl space-y-6 my-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080d]/86 p-4 overflow-y-auto">
+      <div className="w-full max-w-4xl rounded-xl bg-[#0b0d14] border border-[#eef0f5]/12 p-6 shadow-2xl space-y-6 my-auto">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#eef0f5]/10 pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-[#ff3b1f]/15 border border-[#ff3b1f]/40 flex items-center justify-center">
-              <Package className="w-5 h-5 text-[#ff3b1f]" />
+            <div className="w-10 h-10 rounded-lg bg-[#11141c] border border-[#eef0f5]/12 flex items-center justify-center">
+              <Package className="w-5 h-5 text-[#ff3b1f]" strokeWidth={1.75} />
             </div>
             <div>
-              <h2 className="font-display text-xl font-extrabold tracking-tight text-white">
-                Circuit Loot Cases
+              <h2 className="font-display text-xl font-semibold text-[#eef0f5]">
+                Circuit loot cases
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[#a1a7b3] mt-0.5">
                 Open cases for hypercars, exotic paints, upgrades, and CR. Duplicate items convert to CR automatically.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/[0.06] border border-white/12 text-amber-300 font-display text-sm font-bold tabular-nums">
-              <Coins className="w-4 h-4 text-amber-400" />
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#11141c] border border-[#eef0f5]/12 text-amber-300 font-mono text-sm font-semibold tabular-nums">
+              <Coins className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
               {infiniteTokens ? '∞ CR' : `${profile.coins.toLocaleString()} CR`}
             </div>
             <button
               type="button"
               disabled={isBusy}
               onClick={onClose}
-              className="w-9 h-9 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 disabled:cursor-not-allowed border border-white/12 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              className="w-9 h-9 rounded-lg bg-[#11141c] hover:bg-[#191d28] disabled:opacity-40 disabled:cursor-not-allowed border border-[#eef0f5]/12 text-[#a1a7b3] hover:text-[#eef0f5] flex items-center justify-center cursor-pointer transition-colors"
               title={isBusy ? 'Finish opening before closing' : 'Close'}
               aria-label="Close case shop"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
         </div>
@@ -798,26 +798,26 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                       setSelectedCase(c);
                       setErrorNotice(null);
                     }}
-                    className={`text-left rounded-xl border p-4 cursor-pointer transition-all flex flex-col justify-between ${
+                    className={`text-left rounded-xl border p-4 cursor-pointer transition-colors flex flex-col justify-between ${
                       isSelected
-                        ? 'border-[#ff3b1f] bg-[#ff3b1f]/10 shadow-[0_0_24px_rgba(255,59,31,0.2)]'
-                        : 'border-white/10 bg-white/[0.025] hover:border-white/25 hover:bg-white/[0.05]'
+                        ? 'border-[#ff3b1f] bg-[#191d28]'
+                        : 'border-[#eef0f5]/10 bg-[#11141c] hover:border-[#eef0f5]/25 hover:bg-[#191d28]'
                     }`}
                   >
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-slate-300">{c.tierLabel}</span>
-                        <span className="font-mono text-xs text-amber-300 font-bold tabular-nums">
+                        <span className="text-[11px] font-medium text-[#a1a7b3]">{c.tierLabel}</span>
+                        <span className="font-mono text-xs text-amber-300 font-semibold tabular-nums">
                           {c.price.toLocaleString()} CR
                         </span>
                       </div>
-                      <h3 className="font-display text-base font-bold text-white">{c.name}</h3>
-                      <p className="text-xs text-slate-400 leading-relaxed">{c.description}</p>
+                      <h3 className="font-display text-base font-semibold text-[#eef0f5]">{c.name}</h3>
+                      <p className="text-xs text-[#a1a7b3] leading-relaxed">{c.description}</p>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400">{c.items.length} possible drops</span>
-                      <span className={`font-semibold ${canAfford ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    <div className="mt-4 pt-3 border-t border-[#eef0f5]/10 flex items-center justify-between text-[11px]">
+                      <span className="text-[#646b78] tabular-nums">{c.items.length} possible drops</span>
+                      <span className={`font-medium ${canAfford ? 'text-emerald-400' : 'text-rose-400'}`}>
                         {canAfford ? 'Ready' : 'Insufficient CR'}
                       </span>
                     </div>
@@ -827,19 +827,19 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
             </div>
 
             {/* Rarity Drop Table */}
-            <div className="rounded-xl bg-white/[0.03] border border-white/10 p-4 space-y-4">
+            <div className="rounded-xl bg-[#11141c] border border-[#eef0f5]/10 p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="font-display text-sm font-bold text-white flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-amber-400" />
-                  {selectedCase.name} Contents
+                <h4 className="font-display text-sm font-semibold text-[#eef0f5] flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
+                  {selectedCase.name} contents
                 </h4>
                 <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium tabular-nums">
-                  <span className="text-slate-300">Common {selectedCase.weights.common}%</span>
-                  <span className="text-slate-600" aria-hidden="true">·</span>
+                  <span className="text-[#a1a7b3]">Common {selectedCase.weights.common}%</span>
+                  <span className="text-[#646b78]" aria-hidden="true">·</span>
                   <span className="text-sky-300">Rare {selectedCase.weights.rare}%</span>
-                  <span className="text-slate-600" aria-hidden="true">·</span>
+                  <span className="text-[#646b78]" aria-hidden="true">·</span>
                   <span className="text-purple-300">Epic {selectedCase.weights.epic}%</span>
-                  <span className="text-slate-600" aria-hidden="true">·</span>
+                  <span className="text-[#646b78]" aria-hidden="true">·</span>
                   <span className="text-amber-300">Legendary {selectedCase.weights.legendary}%</span>
                 </div>
               </div>
@@ -851,20 +851,20 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                   return (
                     <div
                       key={item.id}
-                      className={`rounded-lg border-2 p-3 flex flex-col justify-between gap-2 relative overflow-hidden ${style.cardBorder} ${style.cardSurface}`}
+                      className={`rounded-lg border p-3 flex flex-col justify-between gap-2 relative overflow-hidden ${style.cardBorder} ${style.cardSurface}`}
                     >
                       <div className={`absolute top-0 left-0 right-0 h-1 ${style.topStripe}`} />
                       <div className="flex items-center justify-between gap-1 pt-0.5">
                         <span
-                          className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${style.badge}`}
+                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${style.badge}`}
                         >
                           {style.label}
                         </span>
                         {renderItemIcon(item)}
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-white leading-snug">{item.name}</div>
-                        <p className="text-[11px] text-slate-300/80 leading-snug mt-0.5 line-clamp-2">
+                        <div className="text-xs font-semibold text-[#eef0f5] leading-snug">{item.name}</div>
+                        <p className="text-[11px] text-[#a1a7b3] leading-snug mt-0.5 line-clamp-2">
                           {owned && item.duplicateCredits
                             ? `Owned · Converts to +${item.duplicateCredits.toLocaleString()} CR`
                             : item.description}
@@ -876,7 +876,7 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
               </div>
 
               {errorNotice && (
-                <div className="rounded-lg bg-rose-500/15 border border-rose-500/40 px-4 py-2.5 text-xs text-rose-200 text-center">
+                <div className="rounded-lg bg-rose-500/12 border border-rose-500/35 px-4 py-2.5 text-xs text-rose-200 text-center">
                   {errorNotice}
                 </div>
               )}
@@ -886,9 +886,9 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                   type="button"
                   onClick={startOpening}
                   disabled={!infiniteTokens && profile.coins < selectedCase.price}
-                  className="rounded-lg bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-white/10 disabled:text-slate-400 disabled:cursor-not-allowed text-white px-7 py-3 text-sm font-bold flex items-center gap-2 cursor-pointer transition-colors shadow-[0_6px_24px_rgba(255,59,31,0.32)]"
+                  className="rounded-lg bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-[#191d28] disabled:text-[#646b78] disabled:cursor-not-allowed text-[#eef0f5] px-7 py-3 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors tabular-nums"
                 >
-                  <Package className="w-4 h-4" />
+                  <Package className="w-4 h-4" strokeWidth={1.75} />
                   Open {selectedCase.name} ({infiniteTokens ? 'Free' : `${selectedCase.price.toLocaleString()} CR`})
                 </button>
               </div>
@@ -900,10 +900,10 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
         {phase === 'unboxing3d' && activeWinnerRef.current && (
           <div className="py-4 flex flex-col items-center justify-center space-y-4">
             <div className="text-center space-y-1">
-              <h3 className="font-display text-xl font-extrabold text-white">
-                Unsealing {selectedCase.name}...
+              <h3 className="font-display text-xl font-semibold text-[#eef0f5]">
+                Unsealing {selectedCase.name}
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[#a1a7b3]">
                 Popping titanium latches before the item reel locks in
               </p>
             </div>
@@ -917,10 +917,10 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
             <button
               type="button"
               onClick={handleSkipAnimation}
-              className="rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-slate-200 px-4 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="rounded-lg bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#eef0f5] px-4 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
             >
-              <FastForward className="w-3.5 h-3.5" />
-              Skip to Drop
+              <FastForward className="w-3.5 h-3.5" strokeWidth={1.75} />
+              Skip to drop
             </button>
           </div>
         )}
@@ -929,24 +929,24 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
         {(phase === 'spinning' || phase === 'locked') && (
           <div className="py-10 flex flex-col items-center justify-center space-y-6">
             <div className="text-center space-y-1">
-              <h3 className="font-display text-xl font-extrabold text-white">
-                {phase === 'locked' ? 'Drop Locked' : `Opening ${selectedCase.name}...`}
+              <h3 className="font-display text-xl font-semibold text-[#eef0f5]">
+                {phase === 'locked' ? 'Drop locked' : `Opening ${selectedCase.name}`}
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[#a1a7b3]">
                 {phase === 'locked'
-                  ? 'Confirming reward...'
+                  ? 'Confirming reward'
                   : 'Rolling items across Common, Rare, Epic, and Legendary tiers'}
               </p>
             </div>
 
             {/* Viewport Container */}
-            <div className="relative w-full h-44 bg-[#05070b] border-2 border-white/15 rounded-xl overflow-hidden shadow-[inset_0_0_32px_rgba(0,0,0,0.9)]">
+            <div className="relative w-full h-44 bg-[#07080d] border border-[#eef0f5]/14 rounded-xl overflow-hidden">
               {/* Edge vignettes for depth */}
-              <div className="pointer-events-none absolute inset-y-0 left-0 w-20 bg-gradient-to-r from-[#05070b] to-transparent z-20" />
-              <div className="pointer-events-none absolute inset-y-0 right-0 w-20 bg-gradient-to-l from-[#05070b] to-transparent z-20" />
+              <div className="pointer-events-none absolute inset-y-0 left-0 w-20 bg-gradient-to-r from-[#07080d] to-transparent z-20" />
+              <div className="pointer-events-none absolute inset-y-0 right-0 w-20 bg-gradient-to-l from-[#07080d] to-transparent z-20" />
 
               {/* Exact Center Needle */}
-              <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[3px] bg-amber-400 z-30 shadow-[0_0_16px_rgba(245,158,11,0.95)]" />
+              <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[3px] bg-amber-400 z-30" />
               <div className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[7px] border-r-[7px] border-t-[9px] border-l-transparent border-r-transparent border-t-amber-400 z-30" />
               <div className="pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[7px] border-r-[7px] border-b-[9px] border-l-transparent border-r-transparent border-b-amber-400 z-30" />
 
@@ -970,17 +970,17 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                         <div className={`absolute top-0 left-0 right-0 h-1.5 ${style.topStripe}`} />
                         <div className="flex items-center justify-between pt-1">
                           <span
-                            className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${style.badge}`}
+                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${style.badge}`}
                           >
                             {style.label}
                           </span>
                           {renderItemIcon(item)}
                         </div>
                         <div className="space-y-0.5">
-                          <div className="text-xs font-bold text-white line-clamp-2 leading-snug">
+                          <div className="text-xs font-semibold text-[#eef0f5] line-clamp-2 leading-snug">
                             {item.name}
                           </div>
-                          <div className="text-[10px] text-slate-300/80 line-clamp-1">{item.description}</div>
+                          <div className="text-[10px] text-[#a1a7b3] line-clamp-1">{item.description}</div>
                         </div>
                       </div>
                     );
@@ -993,10 +993,10 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
               <button
                 type="button"
                 onClick={handleSkipAnimation}
-                className="rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-slate-200 px-4 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="rounded-lg bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#eef0f5] px-4 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
               >
-                <FastForward className="w-3.5 h-3.5" />
-                Skip Spin
+                <FastForward className="w-3.5 h-3.5" strokeWidth={1.75} />
+                Skip spin
               </button>
             )}
           </div>
@@ -1009,13 +1009,13 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
           return (
             <div className="py-6 flex flex-col items-center justify-center space-y-5 text-center">
               <div className="space-y-1.5">
-                <div className={`text-xs font-bold uppercase tracking-[0.2em] ${style.accentText}`}>
-                  {style.label} Drop
+                <div className={`text-xs font-semibold ${style.accentText}`}>
+                  {style.label} drop
                 </div>
-                <h3 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+                <h3 className="font-display text-2xl sm:text-3xl font-semibold text-[#eef0f5]">
                   {outcome.headline}
                 </h3>
-                <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto">
+                <p className="text-xs sm:text-sm text-[#a1a7b3] max-w-md mx-auto">
                   {outcome.detail}
                 </p>
               </div>
@@ -1024,9 +1024,9 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                 className={`w-80 rounded-xl border-2 p-6 flex flex-col items-center justify-center gap-4 relative overflow-hidden ${style.resultGlow}`}
               >
                 <div className={`absolute top-0 left-0 right-0 h-1.5 ${style.topStripe}`} />
-                <div className="w-16 h-16 rounded-full bg-white/10 border border-white/15 flex items-center justify-center">
+                <div className="w-16 h-16 rounded-full bg-[#191d28] border border-[#eef0f5]/15 flex items-center justify-center">
                   {outcome.isDuplicate ? (
-                    <Coins className="w-8 h-8 text-amber-400" />
+                    <Coins className="w-7 h-7 text-amber-400" strokeWidth={1.75} />
                   ) : (
                     renderItemIcon(outcome.item, true)
                   )}
@@ -1034,23 +1034,23 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
 
                 <div className="space-y-1.5">
                   <span
-                    className={`inline-block text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded border ${style.badge}`}
+                    className={`inline-block text-[11px] font-semibold px-2.5 py-0.5 rounded border ${style.badge}`}
                   >
                     {style.label}
                   </span>
-                  <div className="font-display text-lg font-bold text-white">{outcome.item.name}</div>
+                  <div className="font-display text-lg font-semibold text-[#eef0f5]">{outcome.item.name}</div>
                   {outcome.isDuplicate ? (
-                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                      <Repeat className="w-3.5 h-3.5" />
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 tabular-nums">
+                      <Repeat className="w-3.5 h-3.5" strokeWidth={1.75} />
                       Converted to +{outcome.creditsAwarded.toLocaleString()} CR
                     </div>
                   ) : outcome.appliedPaintHex ? (
-                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-                      <Paintbrush className="w-3.5 h-3.5" />
-                      Applied to Vehicle
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
+                      <Paintbrush className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      Applied to vehicle
                     </div>
                   ) : (
-                    <p className="text-xs text-slate-300">{outcome.item.description}</p>
+                    <p className="text-xs text-[#a1a7b3]">{outcome.item.description}</p>
                   )}
                 </div>
 
@@ -1059,14 +1059,14 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                     type="button"
                     disabled={isCarEquipped}
                     onClick={() => handleEquipUnlockedCar(outcome.unlockedCarId!)}
-                    className={`w-full rounded-lg py-2 px-4 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                    className={`w-full rounded-lg py-2 px-4 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                       isCarEquipped
-                        ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 cursor-default'
-                        : 'bg-white text-slate-950 hover:bg-slate-200 cursor-pointer'
+                        ? 'bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 cursor-default'
+                        : 'bg-[#eef0f5] text-[#07080d] hover:bg-white cursor-pointer'
                     }`}
                   >
-                    <Check className="w-3.5 h-3.5" />
-                    {isCarEquipped ? 'Equipped' : 'Equip Car Now'}
+                    <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    {isCarEquipped ? 'Equipped' : 'Equip car now'}
                   </button>
                 )}
               </div>
@@ -1075,19 +1075,19 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setPhase('browse')}
-                  className="rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-white px-5 py-2.5 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+                  className="rounded-lg bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#eef0f5] px-5 py-2.5 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors"
                 >
-                  <RotateCcw className="w-4 h-4" />
-                  Back to Cases
+                  <RotateCcw className="w-4 h-4" strokeWidth={1.75} />
+                  Back to cases
                 </button>
                 <button
                   type="button"
                   onClick={startOpening}
                   disabled={!infiniteTokens && profile.coins < selectedCase.price}
-                  className="rounded-lg bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-white/10 disabled:text-slate-400 disabled:cursor-not-allowed text-white px-7 py-2.5 text-sm font-bold flex items-center gap-2 cursor-pointer transition-colors shadow-[0_6px_20px_rgba(255,59,31,0.35)]"
+                  className="rounded-lg bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-[#191d28] disabled:text-[#646b78] disabled:cursor-not-allowed text-[#eef0f5] px-7 py-2.5 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors tabular-nums"
                 >
-                  <Package className="w-4 h-4" />
-                  Open Another ({infiniteTokens ? 'Free' : `${selectedCase.price.toLocaleString()} CR`})
+                  <Package className="w-4 h-4" strokeWidth={1.75} />
+                  Open another ({infiniteTokens ? 'Free' : `${selectedCase.price.toLocaleString()} CR`})
                 </button>
               </div>
             </div>

@@ -222,7 +222,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
       onValidationError({
         code: 'auth/invalid-email',
         field: 'email',
-        message: 'Please enter your email address.',
+        message: 'Please enter your email address',
         hint: 'Example: driver@example.com',
       });
       return;
@@ -234,8 +234,8 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
         field: 'password',
         message:
           authTab === 'signup'
-            ? 'Please create a password (at least 6 characters).'
-            : 'Please enter your password.',
+            ? 'Please create a password (at least 6 characters)'
+            : 'Please enter your password',
       });
       return;
     }
@@ -254,8 +254,8 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
       onValidationError({
         code: 'auth/invalid-email',
         field: 'email',
-        message: 'Enter your email address above first.',
-        hint: 'We will send a password reset link to that address.',
+        message: 'Enter your email address above first',
+        hint: 'A password reset link will be sent to that address',
       });
       return;
     }
@@ -289,17 +289,17 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
           : 'text-emerald-300';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#05070b]/88 p-4 overflow-y-auto">
-      <div className="w-full max-w-md rounded-lg bg-[#0b0e15] border border-white/12 p-6 shadow-2xl space-y-5 my-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080d]/85 p-4 overflow-y-auto">
+      <div className="w-full max-w-md rounded-lg bg-[#0b0d14] border border-[#eef0f5]/12 p-6 space-y-5 my-auto">
         {authChecking ? (
           <div className="py-6 flex flex-col items-center justify-center gap-3 text-center">
-            <Loader2 className="w-6 h-6 text-[#ff3b1f] animate-spin" />
+            <Loader2 className="w-6 h-6 text-[#ff3b1f] animate-spin" strokeWidth={1.75} />
             <div>
-              <div className="font-display text-base font-bold text-white">
-                Checking Driver Account
+              <div className="font-display text-base font-semibold text-[#eef0f5]">
+                Checking driver account
               </div>
-              <p className="text-xs text-slate-400 mt-1">
-                Restoring your profile, garage unlocks, and race stats...
+              <p className="text-xs text-[#a1a7b3] mt-1">
+                Restoring profile, garage unlocks, and race stats
               </p>
             </div>
           </div>
@@ -308,8 +308,8 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="inline-block w-4 h-1 bg-[#ff3b1f] -skew-x-12" aria-hidden="true" />
-                  <span className="font-display text-[11px] font-bold tracking-[0.18em] text-slate-300 uppercase">
+                  <span className="inline-block w-4 h-0.5 bg-[#ff3b1f]" aria-hidden="true" />
+                  <span className="font-display text-xs font-medium text-[#a1a7b3]">
                     Apex Overdrive
                   </span>
                 </div>
@@ -318,38 +318,38 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                     type="button"
                     onClick={onContinueAsGuest}
                     aria-label="Close sign-in dialog and continue as guest"
-                    className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+                    className="p-1.5 rounded-md text-[#a1a7b3] hover:text-[#eef0f5] hover:bg-[#191d28] cursor-pointer transition-colors duration-150"
                   >
-                    <X className="w-4 h-4" />
+                    <X className="w-4 h-4" strokeWidth={1.75} />
                   </button>
                 )}
               </div>
-              <h2 className="font-display text-2xl font-extrabold tracking-tight text-white">
-                {authTab === 'signin' ? 'Sign In to Race' : 'Create Driver Account'}
+              <h2 className="font-display text-2xl font-semibold tracking-tight text-[#eef0f5]">
+                {authTab === 'signin' ? 'Sign in to race' : 'Create driver account'}
               </h2>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Keep your tokens, unlocked cars, upgrades, and career stats synced across sessions.
+              <p className="text-xs text-[#a1a7b3] leading-relaxed">
+                Keep your credits, unlocked cars, upgrades, and career stats synced across sessions
               </p>
             </div>
 
             <ChristmasCountdownBanner compact />
 
             {/* Mode Tabs */}
-            <div className="flex items-center gap-5 border-b border-white/10">
+            <div className="flex items-center gap-5 border-b border-[#eef0f5]/10">
               {(
                 [
-                  { id: 'signin', label: 'Sign In' },
-                  { id: 'signup', label: 'Create Account' },
+                  { id: 'signin', label: 'Sign in' },
+                  { id: 'signup', label: 'Create account' },
                 ] as const
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => handleTabSwitch(tab.id)}
-                  className={`pb-2 text-xs font-semibold border-b-2 cursor-pointer transition-colors ${
+                  className={`pb-2 text-xs font-semibold border-b-2 cursor-pointer transition-colors duration-150 ${
                     authTab === tab.id
-                      ? 'border-[#ff3b1f] text-white'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                      ? 'border-[#ff3b1f] text-[#eef0f5]'
+                      : 'border-transparent text-[#646b78] hover:text-[#a1a7b3]'
                   }`}
                 >
                   {tab.label}
@@ -362,15 +362,15 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 <div className="flex items-center justify-between mb-1">
                   <label
                     htmlFor="auth-email-input"
-                    className={`block text-[11px] font-medium transition-colors ${
-                      emailError ? 'text-rose-300' : 'text-slate-400'
+                    className={`block text-[11px] font-medium transition-colors duration-150 ${
+                      emailError ? 'text-rose-300' : 'text-[#a1a7b3]'
                     }`}
                   >
-                    Email Address
+                    Email address
                   </label>
                   {emailError?.code === 'auth/invalid-email' && (
-                    <span className="text-[10px] font-semibold text-rose-400 uppercase tracking-wider">
-                      Invalid Format
+                    <span className="text-[11px] font-medium text-rose-400">
+                      Invalid format
                     </span>
                   )}
                 </div>
@@ -393,10 +393,10 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                       }
                     }}
                     placeholder="driver@example.com"
-                    className={`w-full rounded-md px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none transition-colors ${
+                    className={`w-full rounded-md px-3.5 py-2.5 text-sm text-[#eef0f5] placeholder:text-[#646b78] focus:outline-none transition-colors duration-150 ${
                       emailError
-                        ? 'bg-rose-500/[0.07] border border-rose-500/80 pr-10 focus:border-rose-400 ring-1 ring-rose-500/25'
-                        : 'bg-white/[0.04] border border-white/12 focus:border-white/40'
+                        ? 'bg-rose-500/[0.07] border border-rose-500/75 pr-10 focus:border-rose-400'
+                        : 'bg-[#11141c] border border-[#eef0f5]/12 focus:border-[#eef0f5]/35'
                     }`}
                   />
                   {emailError && (
@@ -404,7 +404,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                       className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-rose-400"
                       aria-hidden="true"
                     >
-                      <AlertCircle className="w-4 h-4" />
+                      <AlertCircle className="w-4 h-4" strokeWidth={1.75} />
                     </span>
                   )}
                 </div>
@@ -413,11 +413,11 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                   <div
                     id="auth-email-error"
                     role="alert"
-                    className="mt-1.5 flex items-start gap-2 rounded-md bg-rose-500/12 border border-rose-500/35 px-3 py-2 text-xs text-rose-200"
+                    className="mt-1.5 flex items-start gap-2 rounded-md bg-rose-500/10 border border-rose-500/35 px-3 py-2 text-xs text-rose-200"
                   >
-                    <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                    <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" strokeWidth={1.75} />
                     <div className="space-y-0.5 leading-snug">
-                      <div className="font-semibold text-rose-100">{emailError.message}</div>
+                      <div className="font-medium text-rose-100">{emailError.message}</div>
                       {emailError.hint && (
                         <div className="text-[11px] text-rose-200/85">{emailError.hint}</div>
                       )}
@@ -430,8 +430,8 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 <div className="flex items-center justify-between mb-1">
                   <label
                     htmlFor="auth-password-input"
-                    className={`text-[11px] font-medium transition-colors ${
-                      passwordError ? 'text-rose-300' : 'text-slate-400'
+                    className={`text-[11px] font-medium transition-colors duration-150 ${
+                      passwordError ? 'text-rose-300' : 'text-[#a1a7b3]'
                     }`}
                   >
                     Password
@@ -442,12 +442,12 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                       disabled={loadingStates.passwordReset}
                       aria-busy={loadingStates.passwordReset}
                       onClick={handleForgotPasswordClick}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-300 hover:text-sky-200 disabled:text-sky-300/70 cursor-pointer disabled:cursor-wait transition-colors"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-300 hover:text-sky-200 disabled:text-sky-300/70 cursor-pointer disabled:cursor-wait transition-colors duration-150"
                     >
                       {loadingStates.passwordReset ? (
                         <>
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                          Sending link...
+                          <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} />
+                          Sending link
                         </>
                       ) : (
                         'Forgot password?'
@@ -455,8 +455,8 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                     </button>
                   ) : (
                     passwordError?.code === 'auth/weak-password' && (
-                      <span className="text-[10px] font-semibold text-rose-400 uppercase tracking-wider">
-                        Too Weak
+                      <span className="text-[11px] font-medium text-rose-400">
+                        Too weak
                       </span>
                     )
                   )}
@@ -480,25 +480,25 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                       }
                     }}
                     placeholder={authTab === 'signup' ? 'At least 6 characters' : 'Enter password'}
-                    className={`w-full rounded-md pl-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none transition-colors ${
+                    className={`w-full rounded-md pl-3.5 py-2.5 text-sm text-[#eef0f5] placeholder:text-[#646b78] focus:outline-none transition-colors duration-150 ${
                       passwordError
-                        ? 'bg-rose-500/[0.07] border border-rose-500/80 pr-16 focus:border-rose-400 ring-1 ring-rose-500/25'
-                        : 'bg-white/[0.04] border border-white/12 pr-10 focus:border-white/40'
+                        ? 'bg-rose-500/[0.07] border border-rose-500/75 pr-16 focus:border-rose-400'
+                        : 'bg-[#11141c] border border-[#eef0f5]/12 pr-10 focus:border-[#eef0f5]/35'
                     }`}
                   />
                   <div className="absolute inset-y-0 right-0 flex items-center">
                     {passwordError && (
                       <span className="pointer-events-none pr-1 text-rose-400" aria-hidden="true">
-                        <ShieldAlert className="w-4 h-4" />
+                        <ShieldAlert className="w-4 h-4" strokeWidth={1.75} />
                       </span>
                     )}
                     <button
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="h-full px-3 flex items-center text-slate-400 hover:text-white cursor-pointer"
+                      className="h-full px-3 flex items-center text-[#a1a7b3] hover:text-[#eef0f5] cursor-pointer"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {showPassword ? <EyeOff className="w-4 h-4" strokeWidth={1.75} /> : <Eye className="w-4 h-4" strokeWidth={1.75} />}
                     </button>
                   </div>
                 </div>
@@ -509,14 +509,14 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                       {[1, 2, 3, 4].map((step) => (
                         <div
                           key={step}
-                          className={`h-1 flex-1 rounded-full transition-colors ${
-                            passwordStrength.score >= step ? strengthBarColor : 'bg-white/10'
+                          className={`h-1 flex-1 rounded-full transition-colors duration-150 ${
+                            passwordStrength.score >= step ? strengthBarColor : 'bg-[#eef0f5]/10'
                           }`}
                         />
                       ))}
                       {passwordStrength.label && (
                         <span
-                          className={`ml-1.5 text-[10px] font-semibold uppercase tracking-wider ${strengthLabelColor}`}
+                          className={`ml-1.5 text-[11px] font-medium ${strengthLabelColor}`}
                         >
                           {passwordStrength.label}
                         </span>
@@ -525,25 +525,25 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
                       <span
                         className={`inline-flex items-center gap-1 ${
-                          passwordStrength.hasMinLength ? 'text-emerald-300' : 'text-slate-400'
+                          passwordStrength.hasMinLength ? 'text-emerald-300' : 'text-[#a1a7b3]'
                         }`}
                       >
                         {passwordStrength.hasMinLength ? (
-                          <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                          <CheckCircle2 className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
                         ) : (
-                          <Circle className="w-3 h-3 text-slate-500" />
+                          <Circle className="w-3 h-3 text-[#646b78]" strokeWidth={1.75} />
                         )}
                         6+ characters
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 ${
-                          passwordStrength.hasVariety ? 'text-emerald-300' : 'text-slate-400'
+                          passwordStrength.hasVariety ? 'text-emerald-300' : 'text-[#a1a7b3]'
                         }`}
                       >
                         {passwordStrength.hasVariety ? (
-                          <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                          <CheckCircle2 className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
                         ) : (
-                          <Circle className="w-3 h-3 text-slate-500" />
+                          <Circle className="w-3 h-3 text-[#646b78]" strokeWidth={1.75} />
                         )}
                         Mix letters &amp; numbers or symbols
                       </span>
@@ -555,11 +555,11 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                   <div
                     id="auth-password-error"
                     role="alert"
-                    className="mt-1.5 flex items-start gap-2 rounded-md bg-rose-500/12 border border-rose-500/35 px-3 py-2 text-xs text-rose-200"
+                    className="mt-1.5 flex items-start gap-2 rounded-md bg-rose-500/10 border border-rose-500/35 px-3 py-2 text-xs text-rose-200"
                   >
-                    <ShieldAlert className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                    <ShieldAlert className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" strokeWidth={1.75} />
                     <div className="space-y-0.5 leading-snug">
-                      <div className="font-semibold text-rose-100">{passwordError.message}</div>
+                      <div className="font-medium text-rose-100">{passwordError.message}</div>
                       {passwordError.hint && (
                         <div className="text-[11px] text-rose-200/85">{passwordError.hint}</div>
                       )}
@@ -569,7 +569,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
               </div>
 
               {authNotice && (
-                <div className="rounded-md bg-emerald-500/12 border border-emerald-500/35 px-3 py-2 text-xs text-emerald-200">
+                <div className="rounded-md bg-emerald-500/10 border border-emerald-500/35 px-3 py-2 text-xs text-emerald-200">
                   {authNotice}
                 </div>
               )}
@@ -577,9 +577,9 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
               {generalError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-md bg-rose-500/12 border border-rose-500/35 px-3 py-2 text-xs text-rose-200"
+                  className="flex items-start gap-2 rounded-md bg-rose-500/10 border border-rose-500/35 px-3 py-2 text-xs text-rose-200"
                 >
-                  <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" strokeWidth={1.75} />
                   <div className="space-y-0.5 leading-snug">
                     <div className="font-medium text-rose-100">{generalError.message}</div>
                     {generalError.hint && (
@@ -593,26 +593,26 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 type="submit"
                 disabled={isEmailSubmitLoading}
                 aria-busy={isEmailSubmitLoading}
-                className="w-full rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-[#ff3b1f]/70 disabled:cursor-wait text-white px-5 py-2.5 text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-[0_6px_20px_rgba(255,59,31,0.3)]"
+                className="w-full rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-[#ff3b1f]/70 disabled:cursor-wait text-[#eef0f5] px-5 py-2.5 text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors duration-150"
               >
                 {isEmailSubmitLoading ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    {authTab === 'signup' ? 'Creating Account...' : 'Signing In...'}
+                    <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
+                    {authTab === 'signup' ? 'Creating account' : 'Signing in'}
                   </>
                 ) : (
                   <>
-                    <Mail className="w-4 h-4" />
-                    {authTab === 'signup' ? 'Create Account with Email' : 'Sign In with Email'}
+                    <Mail className="w-4 h-4" strokeWidth={1.75} />
+                    {authTab === 'signup' ? 'Create account with email' : 'Sign in with email'}
                   </>
                 )}
               </button>
             </form>
 
-            <div className="flex items-center gap-3 text-[11px] text-slate-500">
-              <div className="h-px flex-1 bg-white/10" />
+            <div className="flex items-center gap-3 text-[11px] text-[#646b78]">
+              <div className="h-px flex-1 bg-[#eef0f5]/10" />
               <span>or</span>
-              <div className="h-px flex-1 bg-white/10" />
+              <div className="h-px flex-1 bg-[#eef0f5]/10" />
             </div>
 
             <button
@@ -620,17 +620,17 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
               disabled={loadingStates.googleSignIn}
               aria-busy={loadingStates.googleSignIn}
               onClick={onGoogleSignIn}
-              className="w-full rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 disabled:bg-white/[0.08] disabled:text-slate-300 disabled:cursor-wait text-white px-5 py-2.5 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              className="w-full rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 disabled:text-[#a1a7b3] disabled:cursor-wait text-[#eef0f5] px-5 py-2.5 text-xs font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors duration-150"
             >
               {loadingStates.googleSignIn ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Connecting with Google...
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                  Connecting with Google
                 </>
               ) : (
                 <>
                   Continue with Google
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </>
               )}
             </button>
@@ -639,23 +639,23 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
               <button
                 type="button"
                 onClick={onContinueAsGuest}
-                className="w-full rounded-md bg-transparent hover:bg-white/[0.05] border border-white/10 text-slate-300 hover:text-white px-5 py-2 text-xs font-medium cursor-pointer transition-colors"
+                className="w-full rounded-md bg-transparent hover:bg-[#191d28] border border-[#eef0f5]/10 text-[#a1a7b3] hover:text-[#eef0f5] px-5 py-2 text-xs font-medium cursor-pointer transition-colors duration-150"
               >
-                Continue as Guest (Local Save)
+                Continue as guest (local save)
               </button>
             )}
           </>
         ) : needsProfileSetup ? (
           <>
             <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-sky-300">
-                New Account Setup
+              <div className="text-[11px] font-medium text-sky-300">
+                New account setup
               </div>
-              <h2 className="font-display text-xl font-extrabold tracking-tight text-white">
-                Choose Your Driver Callsign
+              <h2 className="font-display text-xl font-semibold tracking-tight text-[#eef0f5]">
+                Choose your driver callsign
               </h2>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                This registers your racer profile so your cars, tokens, and stats stay tied to your account.
+              <p className="text-xs text-[#a1a7b3] leading-relaxed">
+                This registers your racer profile so your cars, credits, and stats stay tied to your account
               </p>
             </div>
 
@@ -676,31 +676,36 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                     }
                     tryAdminBypass(next);
                   }}
-                  placeholder="Enter driver callsign..."
-                  className="flex-1 min-w-0 rounded-md bg-white/[0.04] border border-white/12 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:border-white/40"
+                  placeholder="Driver callsign"
+                  className="flex-1 min-w-0 rounded-md bg-[#11141c] border border-[#eef0f5]/12 px-3.5 py-2.5 text-sm font-semibold text-[#eef0f5] placeholder:text-[#646b78] focus:outline-none focus:border-[#eef0f5]/35"
                 />
                 <button
                   type="button"
                   onClick={pickRandom}
                   title="Random callsign"
                   aria-label="Generate random driver callsign"
-                  className="w-10 h-10 shrink-0 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+                  className="w-10 h-10 shrink-0 rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#a1a7b3] hover:text-[#eef0f5] flex items-center justify-center cursor-pointer transition-colors duration-150"
                 >
-                  <Dices className="w-4 h-4 text-sky-300" />
+                  <Dices className="w-4 h-4" strokeWidth={1.75} />
                 </button>
               </div>
 
-              <p className="text-[11px] text-slate-400 border-t border-white/10 pt-3 leading-relaxed">
-                New accounts start with <span className="text-amber-300 font-semibold">500 CR</span> and the starter Viper. Previously created accounts automatically restore the coins and garage progress you earned.
+              <p className="text-[11px] text-[#a1a7b3] border-t border-[#eef0f5]/10 pt-3 leading-relaxed">
+                New accounts start with <span className="text-amber-300 font-semibold tabular-nums">500 CR</span> and the starter Viper. Previously created accounts restore earned credits and garage progress automatically.
               </p>
 
               {authError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-md bg-rose-500/12 border border-rose-500/35 px-3 py-2 text-xs text-rose-200"
+                  className="flex items-start gap-2 rounded-md bg-rose-500/10 border border-rose-500/35 px-3 py-2 text-xs text-rose-200"
                 >
-                  <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
-                  <span>{authError.message}</span>
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" strokeWidth={1.75} />
+                  <div className="space-y-0.5 leading-snug">
+                    <div className="font-medium text-rose-100">{authError.message}</div>
+                    {authError.hint && (
+                      <div className="text-[11px] text-rose-200/85">{authError.hint}</div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -710,16 +715,16 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                   disabled={loadingStates.switchAccount}
                   aria-busy={loadingStates.switchAccount}
                   onClick={onSwitchAccount}
-                  className="rounded-md bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-70 disabled:cursor-wait border border-white/12 px-3.5 py-2.5 text-xs font-medium text-slate-200 flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                  className="rounded-md bg-[#11141c] hover:bg-[#191d28] disabled:opacity-70 disabled:cursor-wait border border-[#eef0f5]/12 px-3.5 py-2.5 text-xs font-medium text-[#a1a7b3] hover:text-[#eef0f5] flex items-center gap-1.5 cursor-pointer transition-colors duration-150 whitespace-nowrap"
                 >
                   {loadingStates.switchAccount ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      Switching...
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                      Switching
                     </>
                   ) : (
                     <>
-                      <LogOut className="w-3.5 h-3.5" />
+                      <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
                       Switch
                     </>
                   )}
@@ -728,17 +733,17 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                   type="submit"
                   disabled={!callsign.trim() || loadingStates.createProfile}
                   aria-busy={loadingStates.createProfile}
-                  className="flex-1 rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-white/6 disabled:text-slate-500 text-white px-5 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                  className="flex-1 rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-[#11141c] disabled:text-[#646b78] text-[#eef0f5] px-5 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150 whitespace-nowrap"
                 >
                   {loadingStates.createProfile ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Creating Account...
+                      <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
+                      Creating account
                     </>
                   ) : (
                     <>
-                      Create Account &amp; Race
-                      <ArrowRight className="w-4 h-4" />
+                      Create account &amp; race
+                      <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
                     </>
                   )}
                 </button>

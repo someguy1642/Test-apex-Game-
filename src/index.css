@@ -15,16 +15,17 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #090b10;
-    color: #f4f6fb;
+    background-color: #07080d;
+    color: #eef0f5;
     font-family: var(--font-sans);
     user-select: none;
     -webkit-user-select: none;
+    -webkit-font-smoothing: antialiased;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+    scrollbar-color: rgba(238, 240, 245, 0.14) transparent;
   }
 }
 

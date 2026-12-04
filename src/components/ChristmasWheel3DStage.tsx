@@ -799,22 +799,22 @@ export const ChristmasWheel3DStage: React.FC<ChristmasWheel3DStageProps> = ({
 
   if (fallbackActive) {
     return (
-      <div className="w-full h-72 rounded-xl bg-[#070a12] border border-amber-400/35 flex flex-col items-center justify-center gap-2">
-        <div className="font-display text-sm font-bold tracking-wider uppercase text-amber-300">
-          3D Holiday Wheel Ready
+      <div className="w-full h-72 rounded-xl bg-[#07080d] border border-[#eef0f5]/12 flex flex-col items-center justify-center gap-2">
+        <div className="font-display text-sm font-semibold text-amber-300">
+          3D holiday wheel ready
         </div>
-        <div className="text-xs text-slate-400">
-          {spinCommand ? 'Spinning Holiday Wheel...' : 'Click Spin below to roll for the 359-copy Sleigh!'}
+        <div className="text-xs text-[#a1a7b3]">
+          {spinCommand ? 'Spinning holiday wheel' : 'Click Spin below to roll for the 359-copy Sleigh'}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="relative w-full h-72 sm:h-80 rounded-xl overflow-hidden border border-amber-400/35 bg-[#070a12] shadow-[0_0_32px_rgba(245,158,11,0.18)]">
+    <div className="relative w-full h-72 sm:h-80 rounded-xl overflow-hidden border border-[#eef0f5]/12 bg-[#07080d]">
       <div ref={mountRef} className="w-full h-full" />
-      <div className="pointer-events-none absolute top-2.5 left-3 rounded bg-[#090d16]/85 border border-white/12 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-amber-200">
-        3D Holiday Wheel · Sleigh Showcase
+      <div className="pointer-events-none absolute top-2.5 left-3 rounded-md bg-[#0b0d14]/90 border border-[#eef0f5]/12 px-2 py-0.5 font-mono text-[10px] text-[#a1a7b3]">
+        3D holiday wheel · Sleigh showcase
       </div>
     </div>
   );

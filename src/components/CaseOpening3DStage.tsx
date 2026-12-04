@@ -428,19 +428,19 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
 
   if (fallbackActive) {
     return (
-      <div className="w-full h-56 rounded-xl bg-[#060910] border border-white/15 flex items-center justify-center">
-        <div className="text-xs font-display font-bold tracking-widest uppercase text-amber-300">
-          Unlocking Vault Crate...
+      <div className="w-full h-56 rounded-xl bg-[#07080d] border border-[#eef0f5]/12 flex items-center justify-center">
+        <div className="text-xs font-display font-semibold text-amber-300">
+          Unlocking vault crate
         </div>
       </div>
     );
   }
 
   return (
-    <div className="relative w-full h-56 rounded-xl overflow-hidden border border-white/15 bg-[#060910]">
+    <div className="relative w-full h-56 rounded-xl overflow-hidden border border-[#eef0f5]/12 bg-[#07080d]">
       <div ref={mountRef} className="w-full h-full" />
-      <div className="pointer-events-none absolute top-2.5 left-3 font-mono text-[10px] uppercase tracking-widest text-slate-300/85">
-        3D Crate Unsealing
+      <div className="pointer-events-none absolute top-2.5 left-3 font-mono text-[10px] text-[#a1a7b3]">
+        3D crate unsealing
       </div>
     </div>
   );

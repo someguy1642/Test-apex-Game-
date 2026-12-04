@@ -48,17 +48,17 @@ export const NamePickerModal: React.FC<NamePickerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#05070b]/82 p-4">
-      <div className="w-full max-w-sm rounded-lg bg-[#0b0e15] border border-white/12 p-6 shadow-2xl space-y-4">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#07080d]/85 p-4">
+      <div className="w-full max-w-sm rounded-xl bg-[#0b0d14] border border-[#eef0f5]/12 p-6 shadow-2xl space-y-4">
         <div className="space-y-1">
-          <div className="text-[11px] font-semibold text-[#ff3b1f]">
+          <div className="text-[11px] font-medium text-[#ff3b1f]">
             Apex Overdrive
           </div>
-          <h2 className="font-display text-xl font-bold tracking-tight text-white">
-            {isFirstVisit ? 'Choose Your Driver Name' : 'Change Driver Name'}
+          <h2 className="font-display text-xl font-semibold tracking-tight text-[#eef0f5]">
+            {isFirstVisit ? 'Choose your driver callsign' : 'Update driver callsign'}
           </h2>
-          <p className="text-xs text-slate-400">
-            Shown on the race grid, leaderboard, and multiplayer chat.
+          <p className="text-xs text-[#a1a7b3]">
+            Shown on the race grid, leaderboard, and multiplayer chat
           </p>
         </div>
 
@@ -70,17 +70,17 @@ export const NamePickerModal: React.FC<NamePickerModalProps> = ({
               maxLength={14}
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              placeholder="Enter callsign..."
-              className="flex-1 min-w-0 rounded-md bg-white/[0.04] border border-white/12 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:border-white/40"
+              placeholder="Callsign"
+              className="flex-1 min-w-0 rounded-md bg-[#11141c] border border-[#eef0f5]/12 px-3.5 py-2.5 text-sm font-medium text-[#eef0f5] placeholder:text-[#646b78] focus:outline-none focus:border-[#eef0f5]/35"
             />
             <button
               type="button"
               onClick={pickRandom}
               title="Random callsign"
               aria-label="Generate random driver name"
-              className="w-10 h-10 shrink-0 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-slate-200 flex items-center justify-center cursor-pointer transition-colors"
+              className="w-10 h-10 shrink-0 rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#a1a7b3] hover:text-[#eef0f5] flex items-center justify-center cursor-pointer transition-colors duration-150"
             >
-              <Dices className="w-4 h-4 text-sky-300" />
+              <Dices className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
 
@@ -89,7 +89,7 @@ export const NamePickerModal: React.FC<NamePickerModalProps> = ({
               <button
                 type="button"
                 onClick={onCancel}
-                className="rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 px-4 py-2.5 text-xs font-medium text-slate-200 cursor-pointer transition-colors whitespace-nowrap"
+                className="rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 px-4 py-2.5 text-xs font-medium text-[#eef0f5] cursor-pointer transition-colors duration-150 whitespace-nowrap"
               >
                 Cancel
               </button>
@@ -97,10 +97,10 @@ export const NamePickerModal: React.FC<NamePickerModalProps> = ({
             <button
               type="submit"
               disabled={!value.trim()}
-              className="flex-1 rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-white/6 disabled:text-slate-500 text-white px-5 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+              className="flex-1 rounded-md bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-[#11141c] disabled:text-[#646b78] text-white px-5 py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150 whitespace-nowrap"
             >
-              Start Racing
-              <ArrowRight className="w-4 h-4" />
+              {isFirstVisit ? 'Start racing' : 'Save callsign'}
+              <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
         </form>

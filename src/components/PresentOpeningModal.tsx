@@ -78,7 +78,7 @@ export const PresentOpeningModal: React.FC<PresentOpeningModalProps> = ({
         if (!result.ok || !result.nextProfile) {
           setStage('sealed');
           setClaiming(false);
-          setErrorMsg(result.errorMessage ?? 'Could not open this present right now.');
+          setErrorMsg(result.errorMessage ?? 'Could not open this present right now');
           return;
         }
 
@@ -97,7 +97,7 @@ export const PresentOpeningModal: React.FC<PresentOpeningModalProps> = ({
         }, 950);
         timersRef.current.push(revealTimer);
       } catch (err) {
-        let friendly = 'Could not open this present right now.';
+        let friendly = 'Could not open this present right now';
         if (err instanceof Error && err.message) {
           try {
             const parsed = JSON.parse(err.message) as { error?: string };
@@ -128,26 +128,26 @@ export const PresentOpeningModal: React.FC<PresentOpeningModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060c]/88 p-4">
-      <div className="w-full max-w-2xl rounded-xl bg-[#0b101b] border border-amber-400/35 p-5 sm:p-6 shadow-2xl space-y-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080d]/88 p-4">
+      <div className="w-full max-w-2xl rounded-xl bg-[#0b0d14] border border-[#eef0f5]/12 p-5 sm:p-6 shadow-2xl space-y-4">
         {/* Clean Header */}
         <div className="flex items-start justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-xs text-amber-300 font-semibold">
-              <Gift className="w-3.5 h-3.5" />
-              <span>Special Delivery</span>
-              <span className="text-slate-500" aria-hidden="true">·</span>
-              <span className="text-slate-300">{WRAP_LABEL[currentGift.wrapStyle]}</span>
+            <div className="flex items-center gap-2 text-xs text-amber-300 font-medium">
+              <Gift className="w-4 h-4" strokeWidth={1.75} />
+              <span>Special delivery</span>
+              <span className="text-[#646b78]" aria-hidden="true">·</span>
+              <span className="text-[#a1a7b3]">{WRAP_LABEL[currentGift.wrapStyle]}</span>
               {gifts.length > 1 && (
                 <>
-                  <span className="text-slate-500" aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums text-slate-300">
+                  <span className="text-[#646b78]" aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums text-[#a1a7b3]">
                     Present {activeIndex + 1} of {gifts.length}
                   </span>
                 </>
               )}
             </div>
-            <h2 className="font-display text-2xl font-bold tracking-tight text-white mt-0.5">
+            <h2 className="font-display text-2xl font-semibold tracking-tight text-[#eef0f5] mt-0.5">
               Present from {currentGift.senderName}
             </h2>
           </div>
@@ -155,9 +155,9 @@ export const PresentOpeningModal: React.FC<PresentOpeningModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close Present Window"
-            className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+            className="p-2 rounded-md text-[#a1a7b3] hover:text-[#eef0f5] hover:bg-[#11141c] cursor-pointer transition-colors duration-150"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" strokeWidth={1.75} />
           </button>
         </div>
 
@@ -175,43 +175,43 @@ export const PresentOpeningModal: React.FC<PresentOpeningModalProps> = ({
 
         {/* Sender Note & Reward Banner */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
-          <div className="rounded-lg bg-white/[0.03] border border-white/10 p-3.5 flex flex-col justify-between">
-            <div className="flex items-center gap-2 text-[11px] font-medium text-slate-400">
+          <div className="rounded-lg bg-[#11141c] border border-[#eef0f5]/10 p-3.5 flex flex-col justify-between">
+            <div className="flex items-center gap-2 text-[11px] font-medium text-[#a1a7b3]">
               <span
                 className="w-2.5 h-2.5 rounded-xs shrink-0"
                 style={{ backgroundColor: currentGift.senderColor }}
               />
               <span>From {currentGift.senderName}</span>
             </div>
-            <p className="text-sm text-slate-100 mt-1.5 leading-snug">
-              {currentGift.message ? `"${currentGift.message}"` : 'Enjoy these racing credits on the track!'}
+            <p className="text-sm text-[#eef0f5] mt-1.5 leading-snug">
+              {currentGift.message ? `"${currentGift.message}"` : 'Credits for the next race'}
             </p>
           </div>
 
-          <div className="rounded-lg bg-amber-500/10 border border-amber-400/35 p-3.5 flex items-center justify-between gap-3">
+          <div className="rounded-lg bg-[#11141c] border border-amber-400/35 p-3.5 flex items-center justify-between gap-3">
             <div>
-              <div className="text-[11px] font-semibold text-amber-200/85">
-                {alreadyClaimedHere ? 'Added to Balance' : 'Gift Inside'}
+              <div className="text-[11px] font-medium text-[#a1a7b3]">
+                {alreadyClaimedHere ? 'Added to balance' : 'Gift inside'}
               </div>
-              <div className="font-display text-2xl font-extrabold text-amber-300 tabular-nums mt-0.5">
+              <div className="font-mono text-2xl font-semibold text-amber-300 tabular-nums mt-0.5">
                 {stage === 'sealed' ? '??? CR' : `+${currentGift.amount.toLocaleString()} CR`}
               </div>
             </div>
-            <div className="w-10 h-10 rounded-lg bg-amber-400/20 border border-amber-300/40 flex items-center justify-center shrink-0">
-              <Coins className="w-5 h-5 text-amber-300" />
+            <div className="w-10 h-10 rounded-lg bg-[#0b0d14] border border-[#eef0f5]/12 flex items-center justify-center shrink-0">
+              <Coins className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
             </div>
           </div>
         </div>
 
         {errorMsg && (
-          <div className="rounded-md bg-rose-500/15 border border-rose-400/40 px-3.5 py-2 text-xs text-rose-200">
+          <div className="rounded-md bg-rose-500/12 border border-rose-400/35 px-3.5 py-2 text-xs text-rose-200">
             {errorMsg}
           </div>
         )}
 
         {/* Action Row */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <span className="text-xs text-slate-400 tabular-nums">
+          <span className="text-xs text-[#a1a7b3] tabular-nums">
             {remainingUnopened > 0
               ? `${remainingUnopened} unopened ${remainingUnopened === 1 ? 'present' : 'presents'} waiting`
               : 'All presents opened'}
@@ -223,27 +223,27 @@ export const PresentOpeningModal: React.FC<PresentOpeningModalProps> = ({
                 type="button"
                 disabled={claiming}
                 onClick={() => void handleOpenPresent()}
-                className="rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 px-5 py-2.5 text-sm font-extrabold flex items-center gap-2 cursor-pointer transition-colors shadow-[0_6px_22px_rgba(251,191,36,0.3)]"
+                className="rounded-md bg-[#eef0f5] hover:bg-white disabled:opacity-60 text-[#07080d] px-5 py-2.5 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors duration-150"
               >
-                <Sparkles className="w-4 h-4" />
-                {claiming ? 'Unwrapping Present...' : 'Open Present'}
+                <Sparkles className="w-4 h-4" strokeWidth={1.75} />
+                {claiming ? 'Unwrapping present' : 'Open present'}
               </button>
             ) : remainingUnopened > 0 ? (
               <button
                 type="button"
                 onClick={handleNextPresent}
-                className="rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-5 py-2.5 text-sm font-extrabold flex items-center gap-2 cursor-pointer transition-colors"
+                className="rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#07080d] px-5 py-2.5 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors duration-150"
               >
-                <Gift className="w-4 h-4" />
-                Open Next Present ({remainingUnopened})
+                <Gift className="w-4 h-4" strokeWidth={1.75} />
+                Open next ({remainingUnopened})
               </button>
             ) : (
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg bg-white/12 hover:bg-white/20 border border-white/15 text-white px-5 py-2.5 text-sm font-semibold cursor-pointer transition-colors"
+                className="rounded-md bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#eef0f5] px-5 py-2.5 text-sm font-medium cursor-pointer transition-colors duration-150"
               >
-                Collect &amp; Close
+                Collect and close
               </button>
             )}
           </div>
