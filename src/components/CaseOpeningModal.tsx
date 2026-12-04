@@ -11,6 +11,7 @@ import {
   FastForward,
   Check,
   Repeat,
+  Layers,
 } from 'lucide-react';
 import type { CarModelId, PlayerProfile, UpgradeKey } from '../shared/types';
 import { CAR_MODELS, UPGRADE_META } from '../game/catalog';
@@ -57,38 +58,38 @@ export const RARITY_STYLES: Record<
 > = {
   common: {
     label: 'Common',
-    cardBorder: 'border-[#eef0f5]/20',
-    cardSurface: 'bg-[#11141c]',
-    topStripe: 'bg-[#a1a7b3]',
-    badge: 'bg-[#eef0f5]/10 text-[#eef0f5] border-[#eef0f5]/20',
-    resultGlow: 'border-[#eef0f5]/40 bg-[#11141c]',
-    accentText: 'text-[#eef0f5]',
+    cardBorder: 'border-cyan-500/20',
+    cardSurface: 'bg-slate-950/80 backdrop-blur-md',
+    topStripe: 'bg-slate-400',
+    badge: 'bg-slate-800/80 text-slate-200 border-slate-700/50',
+    resultGlow: 'border-cyan-500/40 bg-slate-950/90 shadow-lg shadow-cyan-500/10',
+    accentText: 'text-slate-200',
   },
   rare: {
     label: 'Rare',
-    cardBorder: 'border-sky-400/50',
-    cardSurface: 'bg-[#11141c]',
-    topStripe: 'bg-sky-400',
-    badge: 'bg-sky-500/15 text-sky-300 border-sky-400/35',
-    resultGlow: 'border-sky-400/70 bg-[#11141c]',
-    accentText: 'text-sky-300',
+    cardBorder: 'border-cyan-400/50',
+    cardSurface: 'bg-slate-950/80 backdrop-blur-md',
+    topStripe: 'bg-cyan-400',
+    badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40',
+    resultGlow: 'border-cyan-400/70 bg-slate-950/90 shadow-xl shadow-cyan-500/20',
+    accentText: 'text-cyan-300',
   },
   epic: {
     label: 'Epic',
-    cardBorder: 'border-purple-400/55',
-    cardSurface: 'bg-[#11141c]',
+    cardBorder: 'border-purple-400/60',
+    cardSurface: 'bg-slate-950/80 backdrop-blur-md',
     topStripe: 'bg-purple-400',
-    badge: 'bg-purple-500/15 text-purple-300 border-purple-400/40',
-    resultGlow: 'border-purple-400/75 bg-[#11141c]',
+    badge: 'bg-purple-500/20 text-purple-300 border-purple-400/50',
+    resultGlow: 'border-purple-400/80 bg-slate-950/90 shadow-xl shadow-purple-500/25',
     accentText: 'text-purple-300',
   },
   legendary: {
     label: 'Legendary',
-    cardBorder: 'border-amber-400/75',
-    cardSurface: 'bg-[#11141c]',
+    cardBorder: 'border-amber-400/80',
+    cardSurface: 'bg-slate-950/80 backdrop-blur-md',
     topStripe: 'bg-amber-400',
-    badge: 'bg-amber-500/15 text-amber-300 border-amber-400/50',
-    resultGlow: 'border-amber-400 bg-[#11141c]',
+    badge: 'bg-amber-500/20 text-amber-300 border-amber-400/60',
+    resultGlow: 'border-amber-400 bg-slate-950/90 shadow-2xl shadow-amber-500/35',
     accentText: 'text-amber-300',
   },
 };
@@ -102,86 +103,15 @@ export const LOOT_CASES: LootCaseDefinition[] = [
     tierLabel: 'Circuit Tier',
     weights: { common: 64, rare: 27, epic: 8.2, legendary: 0.8 },
     items: [
-      {
-        id: 'std-1',
-        name: '+200 CR Stipend',
-        rarity: 'common',
-        type: 'coins',
-        value: 200,
-        description: 'Quick pit-lane payout.',
-      },
-      {
-        id: 'std-2',
-        name: '+300 CR Purse',
-        rarity: 'common',
-        type: 'coins',
-        value: 300,
-        description: 'Clean lap cash reward.',
-      },
-      {
-        id: 'std-3',
-        name: 'Cobalt Metallic Paint',
-        rarity: 'common',
-        type: 'paint',
-        value: 0,
-        duplicateCredits: 320,
-        paintHex: '#1e40af',
-        description: 'Deep oceanic metallic finish.',
-      },
-      {
-        id: 'std-4',
-        name: '+600 CR Podium Cash',
-        rarity: 'rare',
-        type: 'coins',
-        value: 600,
-        description: 'Solid podium race purse.',
-      },
-      {
-        id: 'std-5',
-        name: 'Turbo +1 Stage',
-        rarity: 'rare',
-        type: 'upgrade',
-        value: 0,
-        duplicateCredits: 550,
-        upgradeKey: 'turbo',
-        description: 'Upgrades Turbo by +1 level.',
-      },
-      {
-        id: 'std-6',
-        name: 'Titanium Silver Paint',
-        rarity: 'epic',
-        type: 'paint',
-        value: 0,
-        duplicateCredits: 900,
-        paintHex: '#94a3b8',
-        description: 'Brushed aerospace armor finish.',
-      },
-      {
-        id: 'std-7',
-        name: '+1,500 CR Circuit Bounty',
-        rarity: 'epic',
-        type: 'coins',
-        value: 1500,
-        description: 'High-stakes feature race purse.',
-      },
-      {
-        id: 'std-8',
-        name: 'Apex Interceptor',
-        rarity: 'legendary',
-        type: 'car',
-        value: 0,
-        duplicateCredits: 1800,
-        carModel: 'interceptor',
-        description: 'Unlocks the Apex Interceptor supercar.',
-      },
-      {
-        id: 'std-9',
-        name: '+8,000 CR Vault Jackpot',
-        rarity: 'legendary',
-        type: 'coins',
-        value: 8000,
-        description: 'Grand Prix vault payout.',
-      },
+      { id: 'std-1', name: '+200 CR Stipend', rarity: 'common', type: 'coins', value: 200, description: 'Quick pit-lane payout.' },
+      { id: 'std-2', name: '+300 CR Purse', rarity: 'common', type: 'coins', value: 300, description: 'Clean lap cash reward.' },
+      { id: 'std-3', name: 'Cobalt Metallic Paint', rarity: 'common', type: 'paint', value: 0, duplicateCredits: 320, paintHex: '#1e40af', description: 'Deep oceanic metallic finish.' },
+      { id: 'std-4', name: '+600 CR Podium Cash', rarity: 'rare', type: 'coins', value: 600, description: 'Solid podium race purse.' },
+      { id: 'std-5', name: 'Turbo +1 Stage', rarity: 'rare', type: 'upgrade', value: 0, duplicateCredits: 550, upgradeKey: 'turbo', description: 'Upgrades Turbo by +1 level.' },
+      { id: 'std-6', name: 'Titanium Silver Paint', rarity: 'epic', type: 'paint', value: 0, duplicateCredits: 900, paintHex: '#94a3b8', description: 'Brushed aerospace armor finish.' },
+      { id: 'std-7', name: '+1,500 CR Circuit Bounty', rarity: 'epic', type: 'coins', value: 1500, description: 'High-stakes feature race purse.' },
+      { id: 'std-8', name: 'Apex Interceptor', rarity: 'legendary', type: 'car', value: 0, duplicateCredits: 1800, carModel: 'interceptor', description: 'Unlocks the Apex Interceptor supercar.' },
+      { id: 'std-9', name: '+8,000 CR Vault Jackpot', rarity: 'legendary', type: 'coins', value: 8000, description: 'Grand Prix vault payout.' },
     ],
   },
   {
@@ -192,80 +122,14 @@ export const LOOT_CASES: LootCaseDefinition[] = [
     tierLabel: 'Overdrive Tier',
     weights: { common: 55, rare: 31.5, epic: 12, legendary: 1.5 },
     items: [
-      {
-        id: 'neo-1',
-        name: '+650 CR Plasma Cash',
-        rarity: 'common',
-        type: 'coins',
-        value: 650,
-        description: 'Grid battery stipend.',
-      },
-      {
-        id: 'neo-2',
-        name: 'Laser Cyan Paint',
-        rarity: 'common',
-        type: 'paint',
-        value: 0,
-        duplicateCredits: 750,
-        paintHex: '#00f0ff',
-        description: 'Electric cyan hyper-finish.',
-      },
-      {
-        id: 'neo-3',
-        name: '+1,500 CR Overclock Purse',
-        rarity: 'rare',
-        type: 'coins',
-        value: 1500,
-        description: 'Overclocked qualifier bonus.',
-      },
-      {
-        id: 'neo-4',
-        name: 'Acid Neon Paint',
-        rarity: 'rare',
-        type: 'paint',
-        value: 0,
-        duplicateCredits: 1400,
-        paintHex: '#39ff14',
-        description: 'Radioactive high-vis track coat.',
-      },
-      {
-        id: 'neo-5',
-        name: 'Engine +1 Stage',
-        rarity: 'epic',
-        type: 'upgrade',
-        value: 0,
-        duplicateCredits: 2200,
-        upgradeKey: 'engine',
-        description: 'Upgrades Engine by +1 level.',
-      },
-      {
-        id: 'neo-6',
-        name: 'Titan Striker',
-        rarity: 'epic',
-        type: 'car',
-        value: 0,
-        duplicateCredits: 2400,
-        carModel: 'titan',
-        description: 'Unlocks the Titan Striker bruiser.',
-      },
-      {
-        id: 'neo-7',
-        name: 'Volt Hyperion',
-        rarity: 'legendary',
-        type: 'car',
-        value: 0,
-        duplicateCredits: 4200,
-        carModel: 'volt',
-        description: 'Unlocks the Volt Hyperion hypercar.',
-      },
-      {
-        id: 'neo-8',
-        name: '+25,000 CR Apex Jackpot',
-        rarity: 'legendary',
-        type: 'coins',
-        value: 25000,
-        description: 'Maximum voltage championship vault.',
-      },
+      { id: 'neo-1', name: '+650 CR Plasma Cash', rarity: 'common', type: 'coins', value: 650, description: 'Grid battery stipend.' },
+      { id: 'neo-2', name: 'Laser Cyan Paint', rarity: 'common', type: 'paint', value: 0, duplicateCredits: 750, paintHex: '#00f0ff', description: 'Electric cyan hyper-finish.' },
+      { id: 'neo-3', name: '+1,500 CR Overclock Purse', rarity: 'rare', type: 'coins', value: 1500, description: 'Overclocked qualifier bonus.' },
+      { id: 'neo-4', name: 'Acid Neon Paint', rarity: 'rare', type: 'paint', value: 0, duplicateCredits: 1400, paintHex: '#39ff14', description: 'Radioactive high-vis track coat.' },
+      { id: 'neo-5', name: 'Engine +1 Stage', rarity: 'epic', type: 'upgrade', value: 0, duplicateCredits: 2200, upgradeKey: 'engine', description: 'Upgrades Engine by +1 level.' },
+      { id: 'neo-6', name: 'Titan Striker', rarity: 'epic', type: 'car', value: 0, duplicateCredits: 2400, carModel: 'titan', description: 'Unlocks the Titan Striker bruiser.' },
+      { id: 'neo-7', name: 'Volt Hyperion', rarity: 'legendary', type: 'car', value: 0, duplicateCredits: 4200, carModel: 'volt', description: 'Unlocks the Volt Hyperion hypercar.' },
+      { id: 'neo-8', name: '+25,000 CR Apex Jackpot', rarity: 'legendary', type: 'coins', value: 25000, description: 'Maximum voltage championship vault.' },
     ],
   },
   {
@@ -276,78 +140,14 @@ export const LOOT_CASES: LootCaseDefinition[] = [
     tierLabel: 'Elite Tier',
     weights: { common: 45, rare: 36, epic: 16.5, legendary: 2.5 },
     items: [
-      {
-        id: 'sov-1',
-        name: '+2,400 CR Elite Stipend',
-        rarity: 'common',
-        type: 'coins',
-        value: 2400,
-        description: 'Pro driver retainer payout.',
-      },
-      {
-        id: 'sov-2',
-        name: 'Handling +1 Stage',
-        rarity: 'common',
-        type: 'upgrade',
-        value: 0,
-        duplicateCredits: 2800,
-        upgradeKey: 'handling',
-        description: 'Upgrades Handling by +1 level.',
-      },
-      {
-        id: 'sov-3',
-        name: '+5,500 CR VIP Grant',
-        rarity: 'rare',
-        type: 'coins',
-        value: 5500,
-        description: 'VIP circuit championship purse.',
-      },
-      {
-        id: 'sov-4',
-        name: 'Sovereign Gold Paint',
-        rarity: 'rare',
-        type: 'paint',
-        value: 0,
-        duplicateCredits: 4800,
-        paintHex: '#d97706',
-        description: '24k metallic gold alloy coat.',
-      },
-      {
-        id: 'sov-5',
-        name: 'Phantom LMP',
-        rarity: 'epic',
-        type: 'car',
-        value: 0,
-        duplicateCredits: 6500,
-        carModel: 'phantom',
-        description: 'Unlocks the Phantom LMP prototype.',
-      },
-      {
-        id: 'sov-6',
-        name: '+14,000 CR High Roller Vault',
-        rarity: 'epic',
-        type: 'coins',
-        value: 14000,
-        description: 'High-stakes grand prix payout.',
-      },
-      {
-        id: 'sov-7',
-        name: 'Apex Valkyrie',
-        rarity: 'legendary',
-        type: 'car',
-        value: 0,
-        duplicateCredits: 12000,
-        carModel: 'valkyrie',
-        description: 'Unlocks the flagship Apex Valkyrie.',
-      },
-      {
-        id: 'sov-8',
-        name: '+75,000 CR Sovereign Jackpot',
-        rarity: 'legendary',
-        type: 'coins',
-        value: 75000,
-        description: 'Ultimate sovereign vault jackpot.',
-      },
+      { id: 'sov-1', name: '+2,400 CR Elite Stipend', rarity: 'common', type: 'coins', value: 2400, description: 'Pro driver retainer payout.' },
+      { id: 'sov-2', name: 'Handling +1 Stage', rarity: 'common', type: 'upgrade', value: 0, duplicateCredits: 2800, upgradeKey: 'handling', description: 'Upgrades Handling by +1 level.' },
+      { id: 'sov-3', name: '+5,500 CR VIP Grant', rarity: 'rare', type: 'coins', value: 5500, description: 'VIP circuit championship purse.' },
+      { id: 'sov-4', name: 'Sovereign Gold Paint', rarity: 'rare', type: 'paint', value: 0, duplicateCredits: 4800, paintHex: '#d97706', description: '24k metallic gold alloy coat.' },
+      { id: 'sov-5', name: 'Phantom LMP', rarity: 'epic', type: 'car', value: 0, duplicateCredits: 6500, carModel: 'phantom', description: 'Unlocks the Phantom LMP prototype.' },
+      { id: 'sov-6', name: '+14,000 CR High Roller Vault', rarity: 'epic', type: 'coins', value: 14000, description: 'High-stakes grand prix payout.' },
+      { id: 'sov-7', name: 'Apex Valkyrie', rarity: 'legendary', type: 'car', value: 0, duplicateCredits: 12000, carModel: 'valkyrie', description: 'Unlocks the flagship Apex Valkyrie.' },
+      { id: 'sov-8', name: '+75,000 CR Sovereign Jackpot', rarity: 'legendary', type: 'coins', value: 75000, description: 'Ultimate sovereign vault jackpot.' },
     ],
   },
 ];
@@ -371,7 +171,7 @@ interface CaseOpeningModalProps {
 
 const CARD_WIDTH = 176;
 const CARD_GAP = 12;
-const CARD_STRIDE = CARD_WIDTH + CARD_GAP; // 188px
+const CARD_STRIDE = CARD_WIDTH + CARD_GAP;
 const TOTAL_CARDS = 54;
 const WIN_INDEX = 44;
 const START_OFFSET_PX = 3 * CARD_STRIDE + CARD_WIDTH / 2;
@@ -396,10 +196,7 @@ function resolveItemOutcome(prev: PlayerProfile, item: CaseItem): { nextProfile:
   if (item.type === 'coins') {
     const amount = Math.max(0, Math.floor(item.value));
     return {
-      nextProfile: {
-        ...prev,
-        coins: prev.coins + amount,
-      },
+      nextProfile: { ...prev, coins: prev.coins + amount },
       outcome: {
         item,
         headline: `+${amount.toLocaleString()} CR Credited`,
@@ -416,10 +213,7 @@ function resolveItemOutcome(prev: PlayerProfile, item: CaseItem): { nextProfile:
     if (prev.unlockedCars.includes(item.carModel)) {
       const dupCredits = item.duplicateCredits ?? Math.max(500, carSpec?.cost ?? 1000);
       return {
-        nextProfile: {
-          ...prev,
-          coins: prev.coins + dupCredits,
-        },
+        nextProfile: { ...prev, coins: prev.coins + dupCredits },
         outcome: {
           item,
           headline: `Already Owned — +${dupCredits.toLocaleString()} CR`,
@@ -431,10 +225,7 @@ function resolveItemOutcome(prev: PlayerProfile, item: CaseItem): { nextProfile:
     }
 
     return {
-      nextProfile: {
-        ...prev,
-        unlockedCars: [...prev.unlockedCars, item.carModel],
-      },
+      nextProfile: { ...prev, unlockedCars: [...prev.unlockedCars, item.carModel] },
       outcome: {
         item,
         headline: `${carLabel} Unlocked`,
@@ -454,10 +245,7 @@ function resolveItemOutcome(prev: PlayerProfile, item: CaseItem): { nextProfile:
     if (alreadyOwned) {
       const dupCredits = item.duplicateCredits ?? 500;
       return {
-        nextProfile: {
-          ...prev,
-          coins: prev.coins + dupCredits,
-        },
+        nextProfile: { ...prev, coins: prev.coins + dupCredits },
         outcome: {
           item,
           headline: `Already Owned — +${dupCredits.toLocaleString()} CR`,
@@ -470,10 +258,7 @@ function resolveItemOutcome(prev: PlayerProfile, item: CaseItem): { nextProfile:
 
     unlockCasePaint(item.paintHex, item.name);
     return {
-      nextProfile: {
-        ...prev,
-        paintColor: item.paintHex,
-      },
+      nextProfile: { ...prev, paintColor: item.paintHex },
       outcome: {
         item,
         headline: `${item.name} Unlocked & Applied`,
@@ -491,10 +276,7 @@ function resolveItemOutcome(prev: PlayerProfile, item: CaseItem): { nextProfile:
     if (currentLv >= 5) {
       const dupCredits = item.duplicateCredits ?? 900;
       return {
-        nextProfile: {
-          ...prev,
-          coins: prev.coins + dupCredits,
-        },
+        nextProfile: { ...prev, coins: prev.coins + dupCredits },
         outcome: {
           item,
           headline: `${upgradeLabel} Maxed — +${dupCredits.toLocaleString()} CR`,
@@ -509,10 +291,7 @@ function resolveItemOutcome(prev: PlayerProfile, item: CaseItem): { nextProfile:
     return {
       nextProfile: {
         ...prev,
-        upgrades: {
-          ...prev.upgrades,
-          [item.upgradeKey]: nextLv,
-        },
+        upgrades: { ...prev.upgrades, [item.upgradeKey]: nextLv },
       },
       outcome: {
         item,
@@ -526,13 +305,7 @@ function resolveItemOutcome(prev: PlayerProfile, item: CaseItem): { nextProfile:
 
   return {
     nextProfile: prev,
-    outcome: {
-      item,
-      headline: item.name,
-      detail: item.description,
-      isDuplicate: false,
-      creditsAwarded: 0,
-    },
+    outcome: { item, headline: item.name, detail: item.description, isDuplicate: false, creditsAwarded: 0 },
   };
 }
 
@@ -563,9 +336,11 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
   onClose,
 }) => {
   const [selectedCase, setSelectedCase] = useState<LootCaseDefinition>(LOOT_CASES[0]);
-  const [phase, setPhase] = useState<'browse' | 'unboxing3d' | 'spinning' | 'locked' | 'result'>('browse');
+  const [openCountInput, setOpenCountInput] = useState<string>('1');
+  const [phase, setPhase] = useState<'browse' | 'unboxing3d' | 'spinning' | 'locked' | 'result' | 'clusterResult'>('browse');
   const [tickerItems, setTickerItems] = useState<CaseItem[]>([]);
   const [outcome, setOutcome] = useState<RewardOutcome | null>(null);
+  const [clusterOutcomes, setClusterOutcomes] = useState<RewardOutcome[]>([]);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -578,6 +353,10 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
   latestProfileRef.current = profile;
 
   const infiniteTokens = hasInfiniteCoins(profile, userEmail);
+
+  const parsedOpenCount = Math.max(1, Math.min(1000, parseInt(openCountInput, 10) || 1));
+  const totalCost = selectedCase.price * parsedOpenCount;
+  const canAfford = infiniteTokens || profile.coins >= totalCost;
 
   const stopTimers = () => {
     if (rafRef.current !== null) {
@@ -672,22 +451,55 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
     const current = latestProfileRef.current;
     const isFree = hasInfiniteCoins(current, userEmail);
 
-    if (!isFree && current.coins < selectedCase.price) {
-      setErrorNotice(`Need ${selectedCase.price.toLocaleString()} CR to open ${selectedCase.name}.`);
+    if (!isFree && current.coins < totalCost) {
+      setErrorNotice(`Need ${totalCost.toLocaleString()} CR to open ${parsedOpenCount}x ${selectedCase.name}.`);
       return;
     }
 
     soundFX.ensureUnlocked();
     setErrorNotice(null);
-    setOutcome(null);
-    settledRef.current = false;
 
+    // If cluster opening (parsedOpenCount > 1), run batch calculation instantly and show cluster results
+    if (parsedOpenCount > 1) {
+      if (!isFree) {
+        onUpdateProfile((prev) => ({
+          ...prev,
+          coins: Math.max(0, prev.coins - totalCost),
+        }));
+      }
+
+      let cur = latestProfileRef.current;
+      const results: RewardOutcome[] = [];
+      let bestRarity: CaseRarity = 'common';
+      const rarityRank: Record<CaseRarity, number> = { common: 1, rare: 2, epic: 3, legendary: 4 };
+
+      for (let i = 0; i < parsedOpenCount; i++) {
+        const winner = rollWeightedWinner(selectedCase);
+        const { nextProfile, outcome: resOutcome } = resolveItemOutcome(cur, winner);
+        cur = nextProfile;
+        results.push(resOutcome);
+        if (rarityRank[winner.rarity] > rarityRank[bestRarity]) {
+          bestRarity = winner.rarity;
+        }
+      }
+
+      onUpdateProfile(() => cur);
+      setClusterOutcomes(results);
+      setPhase('clusterResult');
+      soundFX.playCaseWin(bestRarity);
+      return;
+    }
+
+    // Single case opening with 3D animation
     if (!isFree) {
       onUpdateProfile((prev) => ({
         ...prev,
         coins: Math.max(0, prev.coins - selectedCase.price),
       }));
     }
+
+    setOutcome(null);
+    settledRef.current = false;
 
     const winner = rollWeightedWinner(selectedCase);
     activeWinnerRef.current = winner;
@@ -703,7 +515,6 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
     }
     setTickerItems(sequence);
 
-    // Random landing within [-38, +38] px inside the 176px card so the needle always locks strictly inside WIN_INDEX
     const jitter = Math.round((Math.random() - 0.5) * 76);
     const endPx = WIN_INDEX * CARD_STRIDE + CARD_WIDTH / 2 + jitter;
     targetOffsetRef.current = endPx;
@@ -747,26 +558,26 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
   const isBusy = phase === 'unboxing3d' || phase === 'spinning' || phase === 'locked';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080d]/86 p-4 overflow-y-auto">
-      <div className="w-full max-w-4xl rounded-xl bg-[#0b0d14] border border-[#eef0f5]/12 p-6 shadow-2xl space-y-6 my-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4 overflow-y-auto">
+      <div className="w-full max-w-4xl rounded-2xl bg-slate-900/95 border border-cyan-500/30 p-6 shadow-2xl shadow-cyan-500/10 space-y-6 my-auto">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#eef0f5]/10 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-[#11141c] border border-[#eef0f5]/12 flex items-center justify-center">
-              <Package className="w-5 h-5 text-[#ff3b1f]" strokeWidth={1.75} />
+            <div className="w-10 h-10 rounded-xl bg-slate-800/80 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+              <Package className="w-5 h-5" strokeWidth={1.75} />
             </div>
             <div>
-              <h2 className="font-display text-xl font-semibold text-[#eef0f5]">
-                Circuit loot cases
+              <h2 className="font-display italic text-xl font-bold text-white tracking-wider">
+                CIRCUIT LOOT CASES
               </h2>
-              <p className="text-xs text-[#a1a7b3] mt-0.5">
-                Open cases for hypercars, exotic paints, upgrades, and CR. Duplicate items convert to CR automatically.
+              <p className="text-xs text-slate-400 mt-0.5">
+                Open single or custom cluster quantities of cases instantly.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#11141c] border border-[#eef0f5]/12 text-amber-300 font-mono text-sm font-semibold tabular-nums">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800/80 border border-cyan-500/30 text-amber-300 font-mono text-sm font-semibold tabular-nums">
               <Coins className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
               {infiniteTokens ? '∞ CR' : `${profile.coins.toLocaleString()} CR`}
             </div>
@@ -774,7 +585,7 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
               type="button"
               disabled={isBusy}
               onClick={onClose}
-              className="w-9 h-9 rounded-lg bg-[#11141c] hover:bg-[#191d28] disabled:opacity-40 disabled:cursor-not-allowed border border-[#eef0f5]/12 text-[#a1a7b3] hover:text-[#eef0f5] flex items-center justify-center cursor-pointer transition-colors"
+              className="w-9 h-9 rounded-lg bg-slate-800/80 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed border border-white/10 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
               title={isBusy ? 'Finish opening before closing' : 'Close'}
               aria-label="Close case shop"
             >
@@ -789,7 +600,7 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {LOOT_CASES.map((c) => {
                 const isSelected = selectedCase.id === c.id;
-                const canAfford = infiniteTokens || profile.coins >= c.price;
+                const caseAfford = infiniteTokens || profile.coins >= c.price * parsedOpenCount;
                 return (
                   <button
                     key={c.id}
@@ -798,27 +609,27 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                       setSelectedCase(c);
                       setErrorNotice(null);
                     }}
-                    className={`text-left rounded-xl border p-4 cursor-pointer transition-colors flex flex-col justify-between ${
+                    className={`text-left rounded-xl border p-4 cursor-pointer transition-all flex flex-col justify-between ${
                       isSelected
-                        ? 'border-[#ff3b1f] bg-[#191d28]'
-                        : 'border-[#eef0f5]/10 bg-[#11141c] hover:border-[#eef0f5]/25 hover:bg-[#191d28]'
+                        ? 'border-cyan-400 bg-cyan-500/10 shadow-lg shadow-cyan-500/20'
+                        : 'border-white/10 bg-slate-950/60 hover:border-cyan-500/40 hover:bg-slate-950/90'
                     }`}
                   >
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium text-[#a1a7b3]">{c.tierLabel}</span>
-                        <span className="font-mono text-xs text-amber-300 font-semibold tabular-nums">
-                          {c.price.toLocaleString()} CR
+                        <span className="text-[11px] font-medium text-cyan-300 tracking-wide">{c.tierLabel}</span>
+                        <span className="font-mono text-xs text-amber-300 font-bold tabular-nums">
+                          {c.price.toLocaleString()} CR / ea
                         </span>
                       </div>
-                      <h3 className="font-display text-base font-semibold text-[#eef0f5]">{c.name}</h3>
-                      <p className="text-xs text-[#a1a7b3] leading-relaxed">{c.description}</p>
+                      <h3 className="font-display italic text-base font-bold text-white">{c.name}</h3>
+                      <p className="text-xs text-slate-400 leading-relaxed">{c.description}</p>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-[#eef0f5]/10 flex items-center justify-between text-[11px]">
-                      <span className="text-[#646b78] tabular-nums">{c.items.length} possible drops</span>
-                      <span className={`font-medium ${canAfford ? 'text-emerald-400' : 'text-rose-400'}`}>
-                        {canAfford ? 'Ready' : 'Insufficient CR'}
+                    <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400 tabular-nums">{c.items.length} items in pool</span>
+                      <span className={`font-semibold ${caseAfford ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {caseAfford ? 'Ready' : 'Need CR'}
                       </span>
                     </div>
                   </button>
@@ -826,86 +637,135 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
               })}
             </div>
 
-            {/* Rarity Drop Table */}
-            <div className="rounded-xl bg-[#11141c] border border-[#eef0f5]/10 p-4 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="font-display text-sm font-semibold text-[#eef0f5] flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
-                  {selectedCase.name} contents
-                </h4>
-                <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium tabular-nums">
-                  <span className="text-[#a1a7b3]">Common {selectedCase.weights.common}%</span>
-                  <span className="text-[#646b78]" aria-hidden="true">·</span>
-                  <span className="text-sky-300">Rare {selectedCase.weights.rare}%</span>
-                  <span className="text-[#646b78]" aria-hidden="true">·</span>
-                  <span className="text-purple-300">Epic {selectedCase.weights.epic}%</span>
-                  <span className="text-[#646b78]" aria-hidden="true">·</span>
-                  <span className="text-amber-300">Legendary {selectedCase.weights.legendary}%</span>
+            {/* Custom Quantity Selector & Drop Table */}
+            <div className="rounded-xl bg-slate-950/80 border border-white/10 p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <h4 className="font-display italic text-sm font-bold text-white flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-cyan-400" strokeWidth={1.75} />
+                    Custom Quantity Open
+                  </h4>
+                  <p className="text-xs text-slate-400">Select preset or enter custom case amount to open at once</p>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  {[1, 5, 10, 25, 50].map((cnt) => {
+                    const active = parsedOpenCount === cnt;
+                    return (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => {
+                          setOpenCountInput(String(cnt));
+                          setErrorNotice(null);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/30'
+                            : 'bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700'
+                        }`}
+                      >
+                        {cnt}x
+                      </button>
+                    );
+                  })}
+                  <div className="flex items-center gap-1.5 bg-slate-900 border border-cyan-500/40 rounded-lg px-2.5 py-1">
+                    <span className="text-[11px] text-slate-400 font-mono">Custom:</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="500"
+                      value={openCountInput}
+                      onChange={(e) => {
+                        setOpenCountInput(e.target.value);
+                        setErrorNotice(null);
+                      }}
+                      className="w-16 bg-slate-950 text-cyan-300 font-mono text-xs font-bold text-center rounded px-1 py-0.5 outline-none focus:ring-1 focus:ring-cyan-400"
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-                {selectedCase.items.map((item) => {
-                  const style = RARITY_STYLES[item.rarity];
-                  const owned = isItemCurrentlyOwned(item, profile);
-                  return (
-                    <div
-                      key={item.id}
-                      className={`rounded-lg border p-3 flex flex-col justify-between gap-2 relative overflow-hidden ${style.cardBorder} ${style.cardSurface}`}
-                    >
-                      <div className={`absolute top-0 left-0 right-0 h-1 ${style.topStripe}`} />
-                      <div className="flex items-center justify-between gap-1 pt-0.5">
-                        <span
-                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${style.badge}`}
-                        >
-                          {style.label}
-                        </span>
-                        {renderItemIcon(item)}
+              {/* Rarity Drop Table */}
+              <div className="space-y-3 pt-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
+                    Drop Probabilities
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium tabular-nums">
+                    <span className="text-slate-300">Common {selectedCase.weights.common}%</span>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-cyan-300">Rare {selectedCase.weights.rare}%</span>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-purple-300">Epic {selectedCase.weights.epic}%</span>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-amber-300">Legendary {selectedCase.weights.legendary}%</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 max-h-56 overflow-y-auto pr-1">
+                  {selectedCase.items.map((item) => {
+                    const style = RARITY_STYLES[item.rarity];
+                    const owned = isItemCurrentlyOwned(item, profile);
+                    return (
+                      <div
+                        key={item.id}
+                        className={`rounded-lg border p-2.5 flex flex-col justify-between gap-1.5 relative overflow-hidden ${style.cardBorder} ${style.cardSurface}`}
+                      >
+                        <div className={`absolute top-0 left-0 right-0 h-1 ${style.topStripe}`} />
+                        <div className="flex items-center justify-between gap-1 pt-0.5">
+                          <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${style.badge}`}>
+                            {style.label}
+                          </span>
+                          {renderItemIcon(item)}
+                        </div>
+                        <div>
+                          <div className="text-xs font-semibold text-white leading-snug">{item.name}</div>
+                          <p className="text-[10px] text-slate-400 leading-snug mt-0.5 line-clamp-2">
+                            {owned && item.duplicateCredits
+                              ? `Owned (+${item.duplicateCredits.toLocaleString()} CR)`
+                              : item.description}
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <div className="text-xs font-semibold text-[#eef0f5] leading-snug">{item.name}</div>
-                        <p className="text-[11px] text-[#a1a7b3] leading-snug mt-0.5 line-clamp-2">
-                          {owned && item.duplicateCredits
-                            ? `Owned · Converts to +${item.duplicateCredits.toLocaleString()} CR`
-                            : item.description}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
 
               {errorNotice && (
-                <div className="rounded-lg bg-rose-500/12 border border-rose-500/35 px-4 py-2.5 text-xs text-rose-200 text-center">
+                <div className="rounded-lg bg-rose-500/15 border border-rose-500/40 px-4 py-2.5 text-xs text-rose-200 text-center">
                   {errorNotice}
                 </div>
               )}
 
-              <div className="pt-1 flex justify-end">
+              <div className="pt-2 flex items-center justify-between flex-wrap gap-3">
+                <div className="text-xs text-slate-400 font-mono">
+                  Total cost ({parsedOpenCount}x): <span className="text-amber-300 font-bold">{totalCost.toLocaleString()} CR</span>
+                </div>
                 <button
                   type="button"
                   onClick={startOpening}
-                  disabled={!infiniteTokens && profile.coins < selectedCase.price}
-                  className="rounded-lg bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-[#191d28] disabled:text-[#646b78] disabled:cursor-not-allowed text-[#eef0f5] px-7 py-3 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors tabular-nums"
+                  disabled={!canAfford}
+                  className="rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:from-slate-800 disabled:to-slate-900 disabled:text-slate-600 disabled:cursor-not-allowed text-slate-950 font-bold px-8 py-3 text-sm flex items-center gap-2 cursor-pointer transition-all shadow-lg shadow-cyan-500/25 tabular-nums"
                 >
-                  <Package className="w-4 h-4" strokeWidth={1.75} />
-                  Open {selectedCase.name} ({infiniteTokens ? 'Free' : `${selectedCase.price.toLocaleString()} CR`})
+                  <Package className="w-4 h-4" strokeWidth={2} />
+                  Open {parsedOpenCount}x {selectedCase.name} ({infiniteTokens ? 'Free' : `${totalCost.toLocaleString()} CR`})
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* Quick 3D Crate Unboxing Phase */}
+        {/* Quick 3D Crate Unboxing Phase (for 1x) */}
         {phase === 'unboxing3d' && activeWinnerRef.current && (
           <div className="py-4 flex flex-col items-center justify-center space-y-4">
             <div className="text-center space-y-1">
-              <h3 className="font-display text-xl font-semibold text-[#eef0f5]">
+              <h3 className="font-display italic text-xl font-bold text-white tracking-wide">
                 Unsealing {selectedCase.name}
               </h3>
-              <p className="text-xs text-[#a1a7b3]">
-                Popping titanium latches before the item reel locks in
-              </p>
+              <p className="text-xs text-slate-400">Popping titanium latches before the reel locks in</p>
             </div>
 
             <CaseOpening3DStage
@@ -917,7 +777,7 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
             <button
               type="button"
               onClick={handleSkipAnimation}
-              className="rounded-lg bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#eef0f5] px-4 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-white px-4 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               <FastForward className="w-3.5 h-3.5" strokeWidth={1.75} />
               Skip to drop
@@ -925,32 +785,26 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
           </div>
         )}
 
-        {/* CS2 Rolling Animation Viewport */}
+        {/* CS2 Rolling Animation Viewport (for 1x) */}
         {(phase === 'spinning' || phase === 'locked') && (
           <div className="py-10 flex flex-col items-center justify-center space-y-6">
             <div className="text-center space-y-1">
-              <h3 className="font-display text-xl font-semibold text-[#eef0f5]">
-                {phase === 'locked' ? 'Drop locked' : `Opening ${selectedCase.name}`}
+              <h3 className="font-display italic text-xl font-bold text-white tracking-wide">
+                {phase === 'locked' ? 'Drop Locked' : `Opening ${selectedCase.name}`}
               </h3>
-              <p className="text-xs text-[#a1a7b3]">
-                {phase === 'locked'
-                  ? 'Confirming reward'
-                  : 'Rolling items across Common, Rare, Epic, and Legendary tiers'}
+              <p className="text-xs text-slate-400">
+                {phase === 'locked' ? 'Confirming reward' : 'Rolling items across Rarity tiers'}
               </p>
             </div>
 
-            {/* Viewport Container */}
-            <div className="relative w-full h-44 bg-[#07080d] border border-[#eef0f5]/14 rounded-xl overflow-hidden">
-              {/* Edge vignettes for depth */}
-              <div className="pointer-events-none absolute inset-y-0 left-0 w-20 bg-gradient-to-r from-[#07080d] to-transparent z-20" />
-              <div className="pointer-events-none absolute inset-y-0 right-0 w-20 bg-gradient-to-l from-[#07080d] to-transparent z-20" />
+            <div className="relative w-full h-44 bg-slate-950 border border-cyan-500/30 rounded-xl overflow-hidden shadow-inner">
+              <div className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-slate-950 to-transparent z-20" />
+              <div className="pointer-events-none absolute inset-y-0 right-0 w-24 bg-gradient-to-l from-slate-950 to-transparent z-20" />
 
-              {/* Exact Center Needle */}
-              <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[3px] bg-amber-400 z-30" />
+              <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[3px] bg-amber-400 z-30 shadow-lg shadow-amber-400/50" />
               <div className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[7px] border-r-[7px] border-t-[9px] border-l-transparent border-r-transparent border-t-amber-400 z-30" />
               <div className="pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[7px] border-r-[7px] border-b-[9px] border-l-transparent border-r-transparent border-b-amber-400 z-30" />
 
-              {/* Zero-width center anchor ensures card WIN_INDEX lands under the center needle on every screen width */}
               <div className="absolute left-1/2 top-0 bottom-0 w-0">
                 <div
                   ref={trackRef}
@@ -963,24 +817,20 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                     return (
                       <div
                         key={`${item.id}-${idx}`}
-                        className={`w-[176px] h-32 rounded-lg border-2 p-3 flex flex-col justify-between shrink-0 relative overflow-hidden transition-transform ${
+                        className={`w-[176px] h-32 rounded-xl border-2 p-3 flex flex-col justify-between shrink-0 relative overflow-hidden transition-transform ${
                           isLockedWinner ? `${style.resultGlow} scale-105` : `${style.cardBorder} ${style.cardSurface}`
                         }`}
                       >
                         <div className={`absolute top-0 left-0 right-0 h-1.5 ${style.topStripe}`} />
                         <div className="flex items-center justify-between pt-1">
-                          <span
-                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${style.badge}`}
-                          >
+                          <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${style.badge}`}>
                             {style.label}
                           </span>
                           {renderItemIcon(item)}
                         </div>
                         <div className="space-y-0.5">
-                          <div className="text-xs font-semibold text-[#eef0f5] line-clamp-2 leading-snug">
-                            {item.name}
-                          </div>
-                          <div className="text-[10px] text-[#a1a7b3] line-clamp-1">{item.description}</div>
+                          <div className="text-xs font-bold text-white line-clamp-2 leading-snug">{item.name}</div>
+                          <div className="text-[10px] text-slate-400 line-clamp-1">{item.description}</div>
                         </div>
                       </div>
                     );
@@ -993,7 +843,7 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
               <button
                 type="button"
                 onClick={handleSkipAnimation}
-                className="rounded-lg bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#eef0f5] px-4 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-white px-4 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <FastForward className="w-3.5 h-3.5" strokeWidth={1.75} />
                 Skip spin
@@ -1002,29 +852,25 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
           </div>
         )}
 
-        {/* Result Celebration View */}
+        {/* Single Result View (for 1x) */}
         {phase === 'result' && outcome && (() => {
           const style = RARITY_STYLES[outcome.item.rarity];
           const isCarEquipped = outcome.unlockedCarId ? profile.carModel === outcome.unlockedCarId : false;
           return (
             <div className="py-6 flex flex-col items-center justify-center space-y-5 text-center">
               <div className="space-y-1.5">
-                <div className={`text-xs font-semibold ${style.accentText}`}>
-                  {style.label} drop
+                <div className={`text-xs font-bold tracking-wider ${style.accentText}`}>
+                  {style.label.toUpperCase()} DROP
                 </div>
-                <h3 className="font-display text-2xl sm:text-3xl font-semibold text-[#eef0f5]">
+                <h3 className="font-display italic text-2xl sm:text-3xl font-bold text-white">
                   {outcome.headline}
                 </h3>
-                <p className="text-xs sm:text-sm text-[#a1a7b3] max-w-md mx-auto">
-                  {outcome.detail}
-                </p>
+                <p className="text-xs sm:text-sm text-slate-400 max-w-md mx-auto">{outcome.detail}</p>
               </div>
 
-              <div
-                className={`w-80 rounded-xl border-2 p-6 flex flex-col items-center justify-center gap-4 relative overflow-hidden ${style.resultGlow}`}
-              >
+              <div className={`w-80 rounded-2xl border-2 p-6 flex flex-col items-center justify-center gap-4 relative overflow-hidden ${style.resultGlow}`}>
                 <div className={`absolute top-0 left-0 right-0 h-1.5 ${style.topStripe}`} />
-                <div className="w-16 h-16 rounded-full bg-[#191d28] border border-[#eef0f5]/15 flex items-center justify-center">
+                <div className="w-16 h-16 rounded-2xl bg-slate-900 border border-white/20 flex items-center justify-center shadow-lg">
                   {outcome.isDuplicate ? (
                     <Coins className="w-7 h-7 text-amber-400" strokeWidth={1.75} />
                   ) : (
@@ -1033,24 +879,22 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <span
-                    className={`inline-block text-[11px] font-semibold px-2.5 py-0.5 rounded border ${style.badge}`}
-                  >
+                  <span className={`inline-block text-[11px] font-semibold px-2.5 py-0.5 rounded border ${style.badge}`}>
                     {style.label}
                   </span>
-                  <div className="font-display text-lg font-semibold text-[#eef0f5]">{outcome.item.name}</div>
+                  <div className="font-display italic text-lg font-bold text-white">{outcome.item.name}</div>
                   {outcome.isDuplicate ? (
-                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 tabular-nums">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300 tabular-nums">
                       <Repeat className="w-3.5 h-3.5" strokeWidth={1.75} />
                       Converted to +{outcome.creditsAwarded.toLocaleString()} CR
                     </div>
                   ) : outcome.appliedPaintHex ? (
-                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400">
                       <Paintbrush className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      Applied to vehicle
+                      Applied to Vehicle
                     </div>
                   ) : (
-                    <p className="text-xs text-[#a1a7b3]">{outcome.item.description}</p>
+                    <p className="text-xs text-slate-400">{outcome.item.description}</p>
                   )}
                 </div>
 
@@ -1059,14 +903,14 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                     type="button"
                     disabled={isCarEquipped}
                     onClick={() => handleEquipUnlockedCar(outcome.unlockedCarId!)}
-                    className={`w-full rounded-lg py-2 px-4 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                    className={`w-full rounded-xl py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
                       isCarEquipped
-                        ? 'bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 cursor-default'
-                        : 'bg-[#eef0f5] text-[#07080d] hover:bg-white cursor-pointer'
+                        ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 cursor-default'
+                        : 'bg-white text-slate-950 hover:bg-slate-200 cursor-pointer shadow-md'
                     }`}
                   >
-                    <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    {isCarEquipped ? 'Equipped' : 'Equip car now'}
+                    <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                    {isCarEquipped ? 'Equipped' : 'Equip Car Now'}
                   </button>
                 )}
               </div>
@@ -1075,24 +919,100 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setPhase('browse')}
-                  className="rounded-lg bg-[#11141c] hover:bg-[#191d28] border border-[#eef0f5]/12 text-[#eef0f5] px-5 py-2.5 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+                  className="rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-white px-5 py-2.5 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors"
                 >
                   <RotateCcw className="w-4 h-4" strokeWidth={1.75} />
-                  Back to cases
+                  Back to Cases
                 </button>
                 <button
                   type="button"
                   onClick={startOpening}
                   disabled={!infiniteTokens && profile.coins < selectedCase.price}
-                  className="rounded-lg bg-[#ff3b1f] hover:bg-[#ff5138] disabled:bg-[#191d28] disabled:text-[#646b78] disabled:cursor-not-allowed text-[#eef0f5] px-7 py-2.5 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors tabular-nums"
+                  className="rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold px-7 py-2.5 text-sm flex items-center gap-2 cursor-pointer transition-all shadow-lg shadow-cyan-500/25 tabular-nums"
                 >
-                  <Package className="w-4 h-4" strokeWidth={1.75} />
-                  Open another ({infiniteTokens ? 'Free' : `${selectedCase.price.toLocaleString()} CR`})
+                  <Package className="w-4 h-4" strokeWidth={2} />
+                  Open Another ({infiniteTokens ? 'Free' : `${selectedCase.price.toLocaleString()} CR`})
                 </button>
               </div>
             </div>
           );
         })()}
+
+        {/* Cluster Results View (for parsedOpenCount > 1) */}
+        {phase === 'clusterResult' && clusterOutcomes.length > 0 && (
+          <div className="py-4 space-y-5">
+            <div className="text-center space-y-1">
+              <div className="text-xs font-bold tracking-wider text-cyan-400">
+                CLUSTER OPENING COMPLETE · {clusterOutcomes.length}X CASES
+              </div>
+              <h3 className="font-display italic text-2xl font-bold text-white">
+                Batch Rewards Unsealed
+              </h3>
+              <p className="text-xs text-slate-400">
+                All duplicates and maxed parts converted to CR automatically.
+              </p>
+            </div>
+
+            {/* Grid of pulled items */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 max-h-80 overflow-y-auto p-1">
+              {clusterOutcomes.map((res, idx) => {
+                const style = RARITY_STYLES[res.item.rarity];
+                return (
+                  <div
+                    key={`${res.item.id}-${idx}`}
+                    className={`rounded-xl border-2 p-3 flex flex-col justify-between gap-2 relative overflow-hidden ${style.cardBorder} ${style.cardSurface}`}
+                  >
+                    <div className={`absolute top-0 left-0 right-0 h-1.5 ${style.topStripe}`} />
+                    <div className="flex items-center justify-between pt-0.5">
+                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${style.badge}`}>
+                        {style.label}
+                      </span>
+                      {renderItemIcon(res.item)}
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-xs font-bold text-white leading-snug line-clamp-2">{res.item.name}</div>
+                      {res.isDuplicate ? (
+                        <div className="text-[10px] text-amber-300 font-mono font-bold tabular-nums">
+                          +{res.creditsAwarded.toLocaleString()} CR
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-slate-400 line-clamp-1">{res.item.description}</div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-white/10">
+              <div className="text-xs text-slate-300 font-mono">
+                Total CR won from duplicates: <span className="text-amber-300 font-bold">
+                  {clusterOutcomes.reduce((acc, r) => acc + (r.isDuplicate ? r.creditsAwarded : 0), 0).toLocaleString()} CR
+                </span>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPhase('browse')}
+                  className="rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-white px-5 py-2.5 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <RotateCcw className="w-4 h-4" strokeWidth={1.75} />
+                  Back to Cases
+                </button>
+                <button
+                  type="button"
+                  onClick={startOpening}
+                  disabled={!canAfford}
+                  className="rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:opacity-40 text-slate-950 font-bold px-7 py-2.5 text-sm flex items-center gap-2 cursor-pointer transition-all shadow-lg shadow-cyan-500/25 tabular-nums"
+                >
+                  <Package className="w-4 h-4" strokeWidth={2} />
+                  Open Another {parsedOpenCount}x ({infiniteTokens ? 'Free' : `${totalCost.toLocaleString()} CR`})
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
