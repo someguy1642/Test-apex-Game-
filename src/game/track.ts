@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import type { TrackMapId } from '../shared/types';
 import { DEFAULT_TRACK_MAP_ID, getTrackMapConfig, type TrackMapConfig } from './maps';
 import { createMapSurfaceTextures, type ProceduralTextureSet } from './materials';
+import {
+  HOLIDAY_PROP_NAMES,
+  HOLIDAY_PROP_SCALE,
+  loadHolidayProp,
+  type HolidayPropName,
+} from './holidayProps';
 
 export const TRACK_HALF_WIDTH = 11.0; // 22m wide road
 export const TRACK_SAMPLES = 480;
@@ -1406,11 +1412,24 @@ export function createTrackWorld(
 
     const decorIndices: number[] = [];
     for (let i = 18; i < TRACK_SAMPLES; i += 24) decorIndices.push(i);
+    // Each roadside decoration is replaced by a Kenney CC0 prop when it loads.
+    const holidaySlots: Array<{
+      fallback: THREE.Object3D;
+      name: HolidayPropName;
+      position: THREE.Vector3;
+      yaw: number;
+      scale: number;
+    }> = [];
     decorIndices.forEach((si, idx) => {
       const s = samples[si];
       const side = idx % 2 === 0 ? 1 : -1;
       const basePos = s.point.clone().addScaledVector(s.right, side * (TRACK_HALF_WIDTH + 5.6));
       const yaw = Math.atan2(s.tangent.x, s.tangent.z);
+      const propName = HOLIDAY_PROP_NAMES[idx % HOLIDAY_PROP_NAMES.length];
+      const propYaw =
+        propName === 'snowman' || propName === 'reindeer'
+          ? Math.atan2(s.point.x - basePos.x, s.point.z - basePos.z)
+          : yaw + idx * 0.61;
 
       if (idx % 3 === 0) {
         // Giant Candy Cane
@@ -1423,6 +1442,7 @@ export function createTrackWorld(
         cane.position.copy(basePos);
         cane.rotation.y = yaw + (side === 1 ? Math.PI : 0);
         group.add(cane);
+        holidaySlots.push({ fallback: cane, name: propName, position: basePos, yaw: propYaw, scale: HOLIDAY_PROP_SCALE[propName] });
       } else if (idx % 3 === 1) {
         // Frosty Roadside Snowman facing the track
         const sm = new THREE.Group();
@@ -1444,6 +1464,7 @@ export function createTrackWorld(
         sm.position.copy(basePos);
         sm.lookAt(s.point.x, basePos.y, s.point.z);
         group.add(sm);
+        holidaySlots.push({ fallback: sm, name: propName, position: basePos, yaw: propYaw, scale: HOLIDAY_PROP_SCALE[propName] });
       } else {
         // Stacked Giant Holiday Gift Boxes
         const stack = new THREE.Group();
@@ -1471,8 +1492,23 @@ export function createTrackWorld(
         stack.position.copy(basePos);
         stack.rotation.y = yaw + 0.3;
         group.add(stack);
+        holidaySlots.push({ fallback: stack, name: propName, position: basePos, yaw: propYaw, scale: HOLIDAY_PROP_SCALE[propName] });
       }
     });
+
+    // Load the props in the background. The procedural decoration stays until
+    // a prop is ready, and stays for good when a file is missing or fails.
+    for (const slot of holidaySlots.slice(0, 24)) {
+      void loadHolidayProp(slot.name).then((prop) => {
+        if (!prop)
+          return;
+        prop.position.copy(slot.position);
+        prop.rotation.y = slot.yaw;
+        prop.scale.setScalar(slot.scale);
+        group.add(prop);
+        slot.fallback.removeFromParent();
+      });
+    }
   }
 
   // Trackside Themed Light Pylons + Luminaires (InstancedMesh)
