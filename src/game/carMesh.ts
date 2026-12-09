@@ -338,7 +338,8 @@ const CAR_ASSET_SPECS: Record<CarModelId, CarAssetSpec> = {
         accentHex: 0xc084fc,
     },
     sleigh: {
-        url: './assets/models/cars/sleigh.glb',
+        // CC0 Kenney Holiday Kit sled (visual only; physics and rig stay the same)
+        url: './assets/models/holiday/sled-long.glb',
         scale: 2.35,
         paintCell: [6, 1],
         width: 2.38,
