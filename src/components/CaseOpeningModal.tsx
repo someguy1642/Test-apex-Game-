@@ -382,6 +382,13 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
     ? MAX_CASE_OPEN
     : Math.max(1, Math.min(MAX_CASE_OPEN, Math.floor(profile.coins / selectedCase.price)));
 
+  // One entry point for every way to set the amount (buttons, keyboard, presets).
+  const setOpenCount = (value: number) => {
+    const safe = Number.isFinite(value) ? Math.floor(value) : 1;
+    setOpenCountInput(String(Math.max(1, Math.min(MAX_CASE_OPEN, safe))));
+    setErrorNotice(null);
+  };
+
   const stopTimers = () => {
     if (rafRef.current !== null) {
       window.cancelAnimationFrame(rafRef.current);
@@ -735,53 +742,63 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
                     MAX
                   </button>
 
-                  {/* Sleek Stepper + Numeric Input */}
-                  <div className="flex items-center rounded-xl bg-slate-900 border border-cyan-500/35 focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-400/20 overflow-hidden transition-all">
+                  {/* Game-styled quantity stepper: big number, clear + / − buttons */}
+                  <div className="group flex items-stretch gap-1.5 rounded-2xl border border-white/10 bg-gradient-to-b from-slate-900 to-slate-950 p-1.5 transition-all duration-200 hover:border-cyan-400/40 focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-400/25 focus-within:shadow-[0_0_26px_-8px_rgba(34,211,238,0.7)]">
                     <button
                       type="button"
                       disabled={parsedOpenCount <= 1}
-                      onClick={() => {
-                        setOpenCountInput(String(Math.max(1, parsedOpenCount - 1)));
-                        setErrorNotice(null);
-                      }}
+                      onClick={() => setOpenCount(parsedOpenCount - 1)}
                       aria-label="Decrease case quantity"
-                      className="w-8 h-9 flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                      className="flex h-12 w-10 items-center justify-center rounded-xl border border-white/10 bg-slate-800/80 text-slate-200 transition-all cursor-pointer hover:border-cyan-400/50 hover:bg-cyan-500/15 hover:text-cyan-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:border-white/10 disabled:hover:bg-slate-800/80 disabled:hover:text-slate-200"
                     >
-                      <Minus className="w-3.5 h-3.5" strokeWidth={2} />
+                      <Minus className="w-4 h-4" strokeWidth={2.5} />
                     </button>
-                    <div className="flex items-center border-x border-white/10 bg-slate-950/90 px-2">
+                    <div className="flex min-w-[5.5rem] flex-col items-center justify-center rounded-xl bg-slate-950/70 px-3">
                       <input
-                        type="number"
+                        type="text"
                         inputMode="numeric"
-                        min={1}
-                        max={MAX_CASE_OPEN}
-                        value={openCountInput}
+                        pattern="[0-9]*"
+                        enterKeyHint="done"
+                        role="spinbutton"
+                        aria-valuemin={1}
+                        aria-valuemax={MAX_CASE_OPEN}
+                        aria-valuenow={parsedOpenCount}
                         aria-label="Custom case open quantity"
+                        value={openCountInput}
                         onChange={(e) => {
-                          const v = e.target.value;
-                          if (v === '' || /^\d{1,3}$/.test(v)) {
-                            setOpenCountInput(v);
-                            setErrorNotice(null);
+                          const digits = e.target.value.replace(/[^0-9]/g, '').slice(0, 3);
+                          setOpenCountInput(digits);
+                          setErrorNotice(null);
+                        }}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            setOpenCount(parsedOpenCount + 1);
+                          } else if (e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            setOpenCount(parsedOpenCount - 1);
+                          } else if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.currentTarget.blur();
                           }
                         }}
-                        onBlur={() => {
-                          setOpenCountInput(String(parsedOpenCount));
-                        }}
-                        className="w-14 h-9 bg-transparent text-cyan-300 font-mono text-sm font-bold text-center tabular-nums outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        onBlur={() => setOpenCountInput(String(parsedOpenCount))}
+                        placeholder="1"
+                        className="w-full bg-transparent text-center font-display italic text-2xl font-bold leading-none text-cyan-200 tabular-nums caret-cyan-300 outline-none placeholder:text-slate-600 selection:bg-cyan-500/40"
                       />
-                      <span className="text-[11px] font-mono text-slate-500 pr-0.5">x</span>
+                      <span className="mt-1 text-[9px] font-semibold uppercase tracking-[0.22em] text-slate-500 transition-colors group-focus-within:text-cyan-400/80">
+                        cases
+                      </span>
                     </div>
                     <button
                       type="button"
                       disabled={parsedOpenCount >= MAX_CASE_OPEN}
-                      onClick={() => {
-                        setOpenCountInput(String(Math.min(MAX_CASE_OPEN, parsedOpenCount + 1)));
-                        setErrorNotice(null);
-                      }}
+                      onClick={() => setOpenCount(parsedOpenCount + 1)}
                       aria-label="Increase case quantity"
-                      className="w-8 h-9 flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                      className="flex h-12 w-10 items-center justify-center rounded-xl border border-white/10 bg-slate-800/80 text-slate-200 transition-all cursor-pointer hover:border-cyan-400/50 hover:bg-cyan-500/15 hover:text-cyan-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:border-white/10 disabled:hover:bg-slate-800/80 disabled:hover:text-slate-200"
                     >
-                      <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                      <Plus className="w-4 h-4" strokeWidth={2.5} />
                     </button>
                   </div>
                 </div>

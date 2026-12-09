@@ -407,6 +407,13 @@ export class RaceSimulationEngine {
     up: false,
     down: false,
   };
+  // Frozen car controls while the camera is free. The car keeps the exact
+  // steering and throttle the player had at that moment. No AI drives it.
+  private freeCamCarThrottle = 0;
+  private freeCamCarSteer = 0;
+  // The race fog suits the chase view but hides the map from far away, so the
+  // free camera keeps a lighter copy and puts the race value back on exit.
+  private freeCamFogDensity: number | null = null;
   private hitstopTimer = 0;
   private netSyncAccum = 0;
   private hudAccum = 0;
@@ -1325,8 +1332,20 @@ export class RaceSimulationEngine {
     this.freeCamDragging = false;
     this.freeCamPointerId = null;
     this.resetFreeCamKeys();
-    // Hand the car to the autopilot with no key held.
-    this.clearInputs();
+    // Freeze the player's own controls. The car coasts on the same steering and
+    // throttle it has right now; no autopilot and no AI take over.
+    const kbThrottle = (this.input.forward ? 1 : 0) - (this.input.backward ? 1 : 0);
+    this.freeCamCarThrottle =
+      kbThrottle !== 0 ? kbThrottle : this.input.joystickActive ? this.input.joystickThrottle : 0;
+    this.freeCamCarSteer = this.playerSmoothedSteer;
+    // The free camera can cross the whole map, so widen the far clip plane.
+    this.camera.near = 0.5;
+    this.camera.far = 6000;
+    this.camera.updateProjectionMatrix();
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.freeCamFogDensity = this.scene.fog.density;
+      this.scene.fog.density = Math.min(this.scene.fog.density, 0.0006);
+    }
   }
 
   private exitFreeCamera(): void {
@@ -1337,6 +1356,19 @@ export class RaceSimulationEngine {
     this.freeCamVel.set(0, 0, 0);
     this.resetFreeCamKeys();
     this.cameraShake = 0;
+    // Hand control back with the keys the player holds now. Only the smoothed
+    // steering is carried over, so the car does not snap to a new angle.
+    this.playerSmoothedSteer = this.freeCamCarSteer;
+    this.freeCamCarThrottle = 0;
+    this.freeCamCarSteer = 0;
+    // Back to the normal race camera clip planes.
+    this.camera.near = 0.4;
+    this.camera.far = 950;
+    this.camera.updateProjectionMatrix();
+    if (this.freeCamFogDensity !== null && this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = this.freeCamFogDensity;
+    }
+    this.freeCamFogDensity = null;
   }
 
   private resetFreeCamKeys(): void {
@@ -1443,7 +1475,7 @@ export class RaceSimulationEngine {
     if (!this.freeCamActive) return;
     e.preventDefault();
     const factor = Math.exp(-e.deltaY * 0.0015);
-    this.freeCamSpeed = THREE.MathUtils.clamp(this.freeCamSpeed * factor, 4, 140);
+    this.freeCamSpeed = THREE.MathUtils.clamp(this.freeCamSpeed * factor, 4, 400);
     this.hudAccum = 1;
   };
 
@@ -2693,21 +2725,26 @@ export class RaceSimulationEngine {
     let wantDrift = false;
     let wantUseItem = false;
 
-    // Under the free camera the player car drives itself with the same autopilot
-    // that spectator mode uses, so the race keeps running while the view is free.
-    if (r.isPlayer && !r.finished && !this.isSpectating && !this.freeCamActive) {
-      const kbThrottle = (this.input.forward ? 1 : 0) - (this.input.backward ? 1 : 0);
-      const kbSteer = (this.input.left ? 1 : 0) - (this.input.right ? 1 : 0);
-      throttle = kbThrottle !== 0 ? kbThrottle : this.input.joystickActive ? this.input.joystickThrottle : 0;
-      const rawSteer =
-        kbSteer !== 0 ? kbSteer : this.input.joystickActive ? this.input.joystickSteer * 0.95 : 0;
-      const steerDampRate = kbSteer !== 0 ? 11.5 : 15.0;
-      this.playerSmoothedSteer = THREE.MathUtils.damp(this.playerSmoothedSteer, rawSteer, steerDampRate, dt);
-      steerInput = this.playerSmoothedSteer;
-      wantDrift = this.input.drift;
-      if (this.input.useItemPressed) {
-        wantUseItem = true;
-        this.input.useItemPressed = false;
+    if (r.isPlayer && !r.finished && !this.isSpectating) {
+      if (this.freeCamActive) {
+        // The camera is free: keep the player's last steering and throttle and
+        // let the car coast on them. Nothing else drives it.
+        throttle = this.freeCamCarThrottle;
+        steerInput = this.freeCamCarSteer;
+      } else {
+        const kbThrottle = (this.input.forward ? 1 : 0) - (this.input.backward ? 1 : 0);
+        const kbSteer = (this.input.left ? 1 : 0) - (this.input.right ? 1 : 0);
+        throttle = kbThrottle !== 0 ? kbThrottle : this.input.joystickActive ? this.input.joystickThrottle : 0;
+        const rawSteer =
+          kbSteer !== 0 ? kbSteer : this.input.joystickActive ? this.input.joystickSteer * 0.95 : 0;
+        const steerDampRate = kbSteer !== 0 ? 11.5 : 15.0;
+        this.playerSmoothedSteer = THREE.MathUtils.damp(this.playerSmoothedSteer, rawSteer, steerDampRate, dt);
+        steerInput = this.playerSmoothedSteer;
+        wantDrift = this.input.drift;
+        if (this.input.useItemPressed) {
+          wantUseItem = true;
+          this.input.useItemPressed = false;
+        }
       }
     } else {
       // Smarter AI Navigation with Difficulty Tiers + Hazard/Item Awareness
@@ -3849,8 +3886,6 @@ export class RaceSimulationEngine {
   }
 
   private updateFreeCamera(dt: number): void {
-    const step = Math.min(dt, 0.05);
-
     _euler.set(this.freeCamPitch, this.freeCamYaw, 0, 'YXZ');
     _q2.setFromEuler(_euler);
     _forward.set(0, 0, -1).applyQuaternion(_q2);
@@ -3866,18 +3901,21 @@ export class RaceSimulationEngine {
     if (k.down) _v1.y -= 1;
     if (_v1.lengthSq() > 0) _v1.normalize().multiplyScalar(this.freeCamSpeed);
 
-    // Damped velocity gives a smooth start and stop with no snapping.
-    this.freeCamVel.x = THREE.MathUtils.damp(this.freeCamVel.x, _v1.x, 9, step);
-    this.freeCamVel.y = THREE.MathUtils.damp(this.freeCamVel.y, _v1.y, 9, step);
-    this.freeCamVel.z = THREE.MathUtils.damp(this.freeCamVel.z, _v1.z, 9, step);
-    this.freeCamPos.addScaledVector(this.freeCamVel, step);
-
-    const floorY = this.track.findNearestSample(this.freeCamPos, this.getPlayerRacer()?.nearestIdx).surfaceY + 1.2;
-    if (this.freeCamPos.y < floorY) this.freeCamPos.y = floorY;
+    // Fixed substeps keep the flight identical at any frame rate. There is no
+    // position, height, track or world limit: the camera can cross the whole map.
+    let remaining = Math.min(Math.max(dt, 0), 0.25);
+    while (remaining > 0) {
+      const step = Math.min(remaining, 1 / 60);
+      remaining -= step;
+      this.freeCamVel.x = THREE.MathUtils.damp(this.freeCamVel.x, _v1.x, 9, step);
+      this.freeCamVel.y = THREE.MathUtils.damp(this.freeCamVel.y, _v1.y, 9, step);
+      this.freeCamVel.z = THREE.MathUtils.damp(this.freeCamVel.z, _v1.z, 9, step);
+      this.freeCamPos.addScaledVector(this.freeCamVel, step);
+    }
 
     this.camera.position.copy(this.freeCamPos);
     this.camera.rotation.set(this.freeCamPitch, this.freeCamYaw, 0, 'YXZ');
-    this.setCameraFov(70, 6, step);
+    this.setCameraFov(70, 6, dt);
   }
 
   private updateSpectatorHeliCamera(target: RacerEntity, dt: number): void {
