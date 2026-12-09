@@ -1,34 +1,6 @@
 import { type ChangeEvent, useEffect, useRef, useState, useCallback } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import {
-  Play,
-  Wrench,
-  Users,
-  Coins,
-  Volume2,
-  VolumeX,
-  Target,
-  CheckCircle2,
-  MessageSquare,
-  Pencil,
-  AlertTriangle,
-  RefreshCw,
-  Crown,
-  Infinity as InfinityIcon,
-  LogIn,
-  LogOut,
-  Film,
-  Upload,
-  Package,
-  CalendarDays,
-  MapPin,
-  Clock,
-  Lock,
-  Car,
-  Gift,
-  Snowflake,
-  Sparkles,
-} from 'lucide-react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -140,19 +112,17 @@ import {
   saveStoredMultiplayerUrl,
 } from './game/multiplayerConfig';
 import { RaceHud, type TouchActionKey } from './components/RaceHud';
+import { BroadcastMenu } from './components/BroadcastMenu';
 import { GarageOverlay } from './components/GarageOverlay';
 import { LobbyModal } from './components/LobbyModal';
 import { PauseModal, PodiumModal } from './components/PodiumModal';
 import { RoomChatDrawer } from './components/ChatPanel';
 import { NamePickerModal } from './components/NamePickerModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
-import { GlobalLeaderboardCard } from './components/GlobalLeaderboardCard';
 import { ReplayOverlay } from './components/ReplayOverlay';
 import { CaseOpeningModal } from './components/CaseOpeningModal';
 import { WelcomeModal } from './components/WelcomeModal';
-import { LoginStreakCard } from './components/LoginStreakCard';
 import { LoginStreakHistoryModal } from './components/LoginStreakHistoryModal';
-import { ChristmasCountdownBanner } from './components/ChristmasCountdownBanner';
 import { ChristmasWheelModal } from './components/ChristmasWheelModal';
 import { AdventCalendarModal } from './components/AdventCalendarModal';
 import { SendMoneyModal } from './components/SendMoneyModal';
@@ -1810,6 +1780,8 @@ export default function App() {
           return;
         }
         soundFX.playUpgradeClick();
+        saveSelectedMapId(mapId);
+        setSelectedMapId(mapId);
         socketRef.current.emit('arena:vote_map', { mapId });
         return;
       }
@@ -3299,576 +3271,43 @@ export default function App() {
       )}
 
       {/* Subtle GPU Snowfall on Title & Garage Screens once Christmas update releases */}
-      {christmasReleased && (screen === 'title' || screen === 'garage') && <SnowfallOverlay />}
+      {christmasReleased && screen === 'garage' && <SnowfallOverlay />}
 
-      {/* TITLE SCREEN OVERLAY — perimeter motorsport layout keeping center 3D car open */}
-      {screen === 'title' && !replayHud.active && (() => {
-        const todayMissions = ensureTodayMissions(profile.dailyMissions);
-        return (
-        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-5 sm:p-7 md:p-9 overflow-y-auto">
-          {christmasReleased && (
-            <div className="xmas-candy-bar fixed inset-x-0 top-0 h-[3px] z-30 opacity-90" aria-hidden="true" />
-          )}
-          {/* Minimal Unboxed Top Bar */}
-          <div className="flex items-center justify-between shrink-0 gap-4">
-            <div className="pointer-events-auto flex items-center gap-2.5 text-xs font-medium text-[#a1a7b3] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
-              <button
-                type="button"
-                onClick={() => setShowNamePicker(true)}
-                title="Change driver callsign"
-                className="flex items-center gap-1.5 text-[#eef0f5] hover:text-sky-300 transition-colors duration-150 cursor-pointer"
-              >
-                <span className="font-semibold">{profile.playerName}</span>
-                <Pencil className="w-3 h-3 text-[#a1a7b3]" strokeWidth={1.75} />
-              </button>
-              <span className="text-[#646b78]" aria-hidden="true">·</span>
-              <span className="font-mono text-[11px] text-[#a1a7b3] tabular-nums">
-                {profile.wins}W · {profile.racesPlayed ?? 0}R
-                {profile.bestLapMs !== null ? ` · ${(profile.bestLapMs / 1000).toFixed(2)}s` : ''}
-              </span>
-              <span className="hidden md:inline text-[#646b78]" aria-hidden="true">·</span>
-              <span className="hidden md:inline text-[#a1a7b3]">{getTrackMapConfig(selectedMapId).name}</span>
-              {authUser || adminBypassAuth ? (
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  title="Sign out or switch account"
-                  className="ml-1 text-[#a1a7b3] hover:text-[#eef0f5] transition-colors duration-150 cursor-pointer flex items-center gap-1"
-                >
-                  <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthError(null);
-                    setAuthNotice(null);
-                    setShowAuthModal(true);
-                  }}
-                  title="Sign in to sync cloud save"
-                  className="ml-1 text-sky-300 hover:text-sky-200 transition-colors duration-150 cursor-pointer flex items-center gap-1 text-[11px] font-medium"
-                >
-                  <LogIn className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span>Sign in</span>
-                </button>
-              )}
-            </div>
-            <div className="pointer-events-auto flex items-center gap-2">
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setAdminOpen(true)}
-                  className="h-9 px-3 rounded-md bg-[#0b0d14]/88 border border-amber-400/35 hover:bg-[#191d28] text-amber-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
-                  title="Admin panel"
-                >
-                  <Crown className="w-3.5 h-3.5 text-amber-300" strokeWidth={1.75} />
-                  Admin
-                </button>
-              )}
-              <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-amber-300 tabular-nums drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] mr-1">
-                {infiniteTokens ? (
-                  <>
-                    <InfinityIcon className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
-                    CR
-                  </>
-                ) : (
-                  <>
-                    <Coins className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
-                    {profile.coins.toLocaleString()} CR
-                  </>
-                )}
-              </div>
-              {(christmasReleased || isChristmasEarlyAccess(authUser?.email, profile.playerName, isAdmin)) && (
-                <button
-                  type="button"
-                  onClick={handleOpenChristmasWheel}
-                  className="h-9 px-3 rounded-md bg-[#0b0d14]/88 border border-[#eef0f5]/12 hover:border-[#eef0f5]/25 hover:bg-[#191d28] text-[#eef0f5] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150 whitespace-nowrap"
-                  title="Holiday Wheel & Sleigh Countdown (359 copies)"
-                >
-                  <Gift className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
-                  Holiday Wheel
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setSendMoneyRecipientName(null);
-                  setShowSendMoney(true);
-                }}
-                className="h-9 px-3 rounded-md bg-[#0b0d14]/88 border border-[#eef0f5]/12 hover:border-[#eef0f5]/25 hover:bg-[#191d28] text-[#eef0f5] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150 whitespace-nowrap"
-                title="Send CR credits and 3D presents"
-              >
-                <Gift className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
-                Send CR
-              </button>
-              {incomingGifts.some((g) => g.status === 'pending') && (
-                <button
-                  type="button"
-                  onClick={() => setActivePresentModalOpen(true)}
-                  className="h-9 px-3 rounded-md bg-[#0b0d14]/88 border border-emerald-400/45 hover:bg-[#191d28] text-emerald-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150 whitespace-nowrap"
-                  title="Open waiting 3D presents"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-300" strokeWidth={1.75} />
-                  Presents ({incomingGifts.filter((g) => g.status === 'pending').length})
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setChatOpen(false);
-                  setShowStreakHistory(true);
-                }}
-                className="h-9 px-3 rounded-md bg-[#0b0d14]/88 border border-[#eef0f5]/12 hover:border-[#eef0f5]/25 hover:bg-[#191d28] text-[#eef0f5] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150 whitespace-nowrap shrink-0"
-                title="View login streak calendar and milestones"
-              >
-                <CalendarDays className="w-3.5 h-3.5 text-[#a1a7b3]" strokeWidth={1.75} />
-                <span>Calendar</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleChat}
-                className={`relative w-9 h-9 rounded-md bg-[#0b0d14]/88 border flex items-center justify-center cursor-pointer transition-colors duration-150 ${
-                  chatOpen
-                    ? 'border-sky-400/60 text-sky-300'
-                    : 'border-[#eef0f5]/12 hover:border-[#eef0f5]/25 text-[#a1a7b3] hover:text-[#eef0f5]'
-                }`}
-                title="Room chat (T)"
-              >
-                <MessageSquare className="w-4 h-4" strokeWidth={1.75} />
-                {unreadChatCount > 0 && !chatOpen && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#ff3b1f] text-[#eef0f5] text-[9px] font-semibold flex items-center justify-center tabular-nums">
-                    {unreadChatCount > 9 ? '9+' : unreadChatCount}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                className="w-9 h-9 rounded-md bg-[#0b0d14]/88 border border-[#eef0f5]/12 hover:border-[#eef0f5]/25 flex items-center justify-center text-[#a1a7b3] hover:text-[#eef0f5] cursor-pointer transition-colors duration-150"
-                title="Toggle audio"
-              >
-                {muted ? <VolumeX className="w-4 h-4 text-rose-400" strokeWidth={1.75} /> : <Volume2 className="w-4 h-4" strokeWidth={1.75} />}
-              </button>
-            </div>
-          </div>
-
-          {chatOpen && (
-            <div className="fixed top-16 right-5 sm:right-7 md:right-9 z-30">
-              <RoomChatDrawer
-                messages={chatMessages}
-                connected={socketConnected}
-                roomId={roomState?.roomId ?? 'APEX-1'}
-                onSend={handleSendChat}
-                onClose={() => setChatOpen(false)}
-              />
-            </div>
-          )}
-
-          {/* Bottom Row: Motorsport Wordmark & Actions (Left) + Hairline Daily Missions (Right) */}
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mt-auto pt-6">
-            <div className="space-y-4 max-w-md">
-              <div className="drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)] select-none" aria-label="Apex Overdrive">
-                {christmasReleased && (
-                  <div className="flex items-center gap-2 mb-1">
-                    <Snowflake className="w-3.5 h-3.5 text-sky-300" strokeWidth={1.75} aria-hidden="true" />
-                    <span className="text-xs font-medium text-amber-200">
-                      Winter holiday Grand Prix
-                    </span>
-                  </div>
-                )}
-                <div className="font-display font-semibold tracking-tight leading-[0.88] text-5xl sm:text-6xl text-[#eef0f5]">
-                  APEX
-                </div>
-                <div className="font-display font-medium tracking-wide leading-none text-2xl sm:text-3xl mt-1 text-[#eef0f5]/90">
-                  OVERDRIVE
-                </div>
-                <div className="mt-2.5 h-[2px] w-44 bg-[#ff3b1f]" />
-              </div>
-
-              {/* Compact 4-Map Voting / Selector Strip */}
-              {(() => {
-                const totalVotes = socketConnected && arenaState ? arenaState.totalMapVotes : 0;
-                const myVote =
-                  socketConnected && localSocketId && arenaState
-                    ? (arenaState.playerMapVotes[localSocketId] ?? null)
-                    : null;
-                const leadingMapId = socketConnected && arenaState ? arenaState.mapId : selectedMapId;
-                return (
-                  <div className="pointer-events-auto space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#a1a7b3] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
-                      <span className="flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-[#ff3b1f]" strokeWidth={1.75} />
-                        {socketConnected ? (
-                          arenaState?.phase === 'racing' ? (
-                            <span>Circuit: {getTrackMapConfig(leadingMapId).name} · Voting locked</span>
-                          ) : totalVotes === 0 ? (
-                            <span className="text-amber-200">Vote for a map to select the circuit</span>
-                          ) : (
-                            <span>
-                              Map vote · Leading: {getTrackMapConfig(leadingMapId).name} ({totalVotes}{' '}
-                              {totalVotes === 1 ? 'vote' : 'votes'})
-                            </span>
-                          )
-                        ) : (
-                          <span>Circuit: {getTrackMapConfig(selectedMapId).name}</span>
-                        )}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {TRACK_MAPS.map((map) => {
-                        const mapUnlocked =
-                          isTrackMapUnlocked(map.id, Date.now(), authUser?.email, profile.playerName, isAdmin) ||
-                          christmasReleased;
-                        const voteCount = socketConnected && arenaState ? (arenaState.mapVotes[map.id] ?? 0) : 0;
-                        const votePct = totalVotes > 0 ? Math.round((voteCount / totalVotes) * 100) : 0;
-                        const isMyVote = socketConnected ? myVote === map.id : false;
-                        const isLeading = socketConnected
-                          ? totalVotes > 0 && leadingMapId === map.id
-                          : selectedMapId === map.id;
-                        const locked = !mapUnlocked || (socketConnected && arenaState?.phase === 'racing');
-                        return (
-                          <button
-                            key={map.id}
-                            type="button"
-                            disabled={locked}
-                            onClick={() => handleSelectMap(map.id)}
-                            title={
-                              !mapUnlocked
-                                ? `${map.name} · Unlocks in ${christmasCountdown.formatted}`
-                                : `${map.name} · ${map.difficulty} (${map.lengthLabel})`
-                            }
-                            className={`rounded-md border px-2.5 py-2 text-left transition-colors duration-150 ${
-                              locked ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer'
-                            } ${
-                              !mapUnlocked
-                                ? 'bg-[#0b0d14]/82 border-[#eef0f5]/10 text-[#646b78]'
-                                : isMyVote
-                                  ? 'bg-[#191d28]/95 border-sky-400/70 text-[#eef0f5]'
-                                  : isLeading
-                                    ? 'bg-[#11141c]/95 border-[#eef0f5]/40 text-[#eef0f5]'
-                                    : 'bg-[#0b0d14]/85 hover:bg-[#191d28]/90 border-[#eef0f5]/10 text-[#a1a7b3] hover:text-[#eef0f5]'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-1 text-[11px] font-medium">
-                              <span className="flex items-center gap-1.5 truncate">
-                                {!mapUnlocked ? (
-                                  <Lock className="w-3 h-3 text-amber-300 shrink-0" strokeWidth={1.75} />
-                                ) : map.id === 'christmas' ? (
-                                  <Snowflake className="w-3 h-3 text-sky-300 shrink-0" strokeWidth={1.75} />
-                                ) : (
-                                  <span
-                                    className="w-2 h-2 rounded-xs shrink-0"
-                                    style={{ backgroundColor: map.accentHex }}
-                                  />
-                                )}
-                                <span className="truncate">{map.shortName}</span>
-                              </span>
-                              {!mapUnlocked ? (
-                                <span className="font-mono text-[10px] text-amber-300 tabular-nums shrink-0">
-                                  Soon
-                                </span>
-                              ) : (
-                                socketConnected && (
-                                  <span className="font-mono text-[10px] text-[#a1a7b3] tabular-nums shrink-0">
-                                    {voteCount}v
-                                  </span>
-                                )
-                              )}
-                            </div>
-                            {mapUnlocked && socketConnected && (
-                              <>
-                                <div className="mt-1.5 h-0.5 w-full rounded-full bg-[#eef0f5]/10 overflow-hidden">
-                                  <div
-                                    className="h-full transition-[width] duration-200"
-                                    style={{ width: `${votePct}%`, backgroundColor: map.accentHex }}
-                                  />
-                                </div>
-                                {(isMyVote || isLeading) && (
-                                  <div
-                                    className={`text-[10px] font-medium mt-0.5 ${
-                                      isMyVote ? 'text-sky-300' : 'text-amber-300'
-                                    }`}
-                                  >
-                                    {isMyVote && isLeading ? 'You · Lead' : isMyVote ? 'Your vote' : 'Leading'}
-                                  </div>
-                                )}
-                              </>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Single-Race Lock / 45-Second Post-Race Join Status */}
-              {socketConnected && arenaState?.phase === 'racing' && (
-                <div className="pointer-events-auto rounded-md bg-[#0b0d14]/92 border border-amber-400/40 px-3 py-2 text-xs text-amber-100 flex items-center gap-2">
-                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={1.75} />
-                  <span>
-                    Race live in <span className="font-mono font-semibold">{arenaState.activeRoomId ?? 'ARENA'}</span> — wait until finished to join next race
-                  </span>
-                </div>
-              )}
-
-              {socketConnected && arenaState?.phase === 'joining' && (() => {
-                const inQueue = Boolean(
-                  localSocketId && arenaState.nextRaceRoster.some((r) => r.socketId === localSocketId),
-                );
-                return (
-                  <div className="pointer-events-auto rounded-md bg-[#0b0d14]/92 border border-sky-400/40 px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                    <span className="flex items-center gap-1.5 text-[#eef0f5] font-medium">
-                      <Clock className="w-3.5 h-3.5 text-sky-300 shrink-0" strokeWidth={1.75} />
-                      Next race in <span className="font-mono text-amber-300 font-semibold tabular-nums">{arenaCountdownSec}s</span> · {arenaState.nextRaceRoster.length}/7 joined
-                    </span>
-                    {inQueue ? (
-                      <button
-                        type="button"
-                        onClick={handleLeaveNextRace}
-                        className="rounded bg-[#191d28] hover:bg-[#191d28]/80 border border-[#eef0f5]/12 px-2 py-0.5 text-[11px] font-medium text-[#eef0f5] cursor-pointer transition-colors duration-150"
-                      >
-                        Leave
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleJoinNextRace}
-                        className="rounded bg-[#eef0f5] hover:bg-[#eef0f5]/90 px-2.5 py-0.5 text-[11px] font-semibold text-[#07080d] cursor-pointer transition-colors duration-150"
-                      >
-                        Join
-                      </button>
-                    )}
-                  </div>
-                );
-              })()}
-
-              <div className="pointer-events-auto flex flex-wrap items-center gap-2">
-                {(() => {
-                  const racingLock = socketConnected && arenaState?.phase === 'racing';
-                  const joiningOpen = socketConnected && arenaState?.phase === 'joining';
-                  const needsMapVote =
-                    socketConnected &&
-                    (!arenaState || arenaState.phase === 'idle') &&
-                    (arenaState?.totalMapVotes ?? 0) === 0;
-                  const inQueue = Boolean(
-                    localSocketId && arenaState?.nextRaceRoster.some((r) => r.socketId === localSocketId),
-                  );
-                  return (
-                    <button
-                      onClick={() => startSoloOrLobbyRace(false)}
-                      className={`rounded-md px-5 py-3 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap ${
-                        racingLock
-                          ? 'bg-[#0b0d14]/90 border border-amber-400/40 text-amber-200 hover:bg-[#191d28]'
-                          : joiningOpen
-                            ? inQueue
-                              ? 'bg-[#0b0d14]/90 border border-emerald-400/50 text-emerald-200 hover:bg-[#191d28]'
-                              : 'bg-emerald-500 hover:bg-emerald-400 text-[#07080d]'
-                            : needsMapVote
-                              ? 'bg-[#0b0d14]/90 border border-amber-400/50 text-amber-200 hover:bg-[#191d28]'
-                              : 'bg-[#ff3b1f] hover:bg-[#ff5138] text-[#eef0f5]'
-                      }`}
-                    >
-                      {racingLock ? (
-                        <>
-                          <Lock className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
-                          Race in progress
-                        </>
-                      ) : joiningOpen ? (
-                        <>
-                          <Clock className="w-4 h-4" strokeWidth={1.75} />
-                          {inQueue ? `Joined (${arenaCountdownSec}s)` : `Join next race (${arenaCountdownSec}s)`}
-                        </>
-                      ) : needsMapVote ? (
-                        <>
-                          <MapPin className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
-                          Vote map to race
-                        </>
-                      ) : (
-                        <>
-                          <Play className="w-4 h-4 fill-current" strokeWidth={1.75} />
-                          Race now
-                        </>
-                      )}
-                    </button>
-                  );
-                })()}
-
-                <button
-                  type="button"
-                  onClick={enterTrackWait}
-                  className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
-                >
-                  <Car className="w-4 h-4 text-[#a1a7b3]" strokeWidth={1.75} />
-                  {socketConnected ? 'Wait in track' : 'Free drive'}
-                </button>
-
-                <button
-                  onClick={() => setScreen('garage')}
-                  className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
-                >
-                  <Wrench className="w-4 h-4 text-[#a1a7b3]" strokeWidth={1.75} />
-                  Garage
-                </button>
-
-                <button
-                  onClick={() => {
-                    setChatOpen(false);
-                    setUnreadChatCount(0);
-                    socketRef.current?.emit('presence:request_directory');
-                    setShowLobby(true);
-                  }}
-                  className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
-                >
-                  <Users className="w-4 h-4 text-[#a1a7b3]" strokeWidth={1.75} />
-                  <span>Multiplayer</span>
-                  {socketConnected && publicOnlinePlayers.length > 0 && (
-                    <span className="font-mono text-[11px] font-semibold text-emerald-300 tabular-nums">
-                      · {publicOnlinePlayers.length}
-                    </span>
-                  )}
-                </button>
-
-                <button
-                  onClick={() => setShowCases(true)}
-                  className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
-                >
-                  <Package className="w-4 h-4 text-[#a1a7b3]" strokeWidth={1.75} />
-                  Cases
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChatOpen(false);
-                    setShowAdventCalendar(true);
-                  }}
-                  className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
-                >
-                  <Gift className="w-4 h-4 text-[#a1a7b3]" strokeWidth={1.75} />
-                  Advent 24
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReplayError(null);
-                    replayFileInputRef.current?.click();
-                  }}
-                  className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-[#eef0f5] px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
-                >
-                  <Upload className="w-4 h-4 text-[#a1a7b3]" strokeWidth={1.75} />
-                  Load replay
-                </button>
-
-                {lastReplay && (
-                  <button
-                    type="button"
-                    onClick={() => handleStartTitleReplay(lastReplay)}
-                    className="rounded-md bg-[#0b0d14]/88 hover:bg-[#191d28] border border-[#eef0f5]/14 text-sky-200 px-4 py-3 text-sm font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 whitespace-nowrap"
-                  >
-                    <Film className="w-4 h-4 text-sky-300" strokeWidth={1.75} />
-                    Last replay
-                  </button>
-                )}
-              </div>
-
-              {replayError && (
-                <div className="pointer-events-auto rounded-md bg-[#0b0d14]/94 border border-rose-400/40 px-3 py-2 text-xs text-rose-200 flex items-center justify-between gap-2">
-                  <span>{replayError}</span>
-                  <button
-                    type="button"
-                    onClick={() => setReplayError(null)}
-                    className="text-[11px] font-medium text-rose-200 hover:text-[#eef0f5] cursor-pointer shrink-0"
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              )}
-
-              <ChristmasCountdownBanner onOpenModal={handleOpenChristmasWheel} />
-
-              <div className="text-xs text-[#a1a7b3] drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-                WASD or Joystick · Shift Drift · T Chat
-              </div>
-            </div>
-
-            {/* Right Perimeter Column: Global Top 10 Leaderboard + Daily Missions */}
-            <div className="flex flex-col gap-3 w-full md:w-[292px] shrink-0">
-              <GlobalLeaderboardCard
-                entries={leaderboard}
-                loading={leaderboardLoading}
-                error={leaderboardError}
-                currentUserUid={authUser?.uid ?? null}
-                playerBestLapMs={profile.bestLapMs}
-                isGuest={!authUser}
-                onSignInClick={() => {
-                  setAuthError(null);
-                  setAuthNotice(null);
-                  setShowAuthModal(true);
-                }}
-                onRefresh={() => void loadLeaderboard(true)}
-              />
-
-              <LoginStreakCard
-                loginStreak={profile.loginStreak}
-                dailyRewardClaimed={dailyRewardClaimed}
-                onClaimDailyReward={handleClaimDailyLoginReward}
-                onOpenCalendar={() => {
-                  setChatOpen(false);
-                  setShowStreakHistory(true);
-                }}
-              />
-
-              {/* Compact Single-Surface Daily Missions Ledger */}
-              <div className="pointer-events-auto w-full rounded-lg border border-[#eef0f5]/10 bg-[#0b0d14]/88 px-4 py-3">
-                <div className="flex items-center justify-between pb-2 border-b border-[#eef0f5]/10">
-                  <div className="flex items-center gap-1.5">
-                    <Target className="w-3.5 h-3.5 text-[#ff3b1f]" strokeWidth={1.75} />
-                    <span className="font-display text-xs font-semibold text-[#eef0f5]">
-                      {christmasReleased ? 'Holiday missions' : 'Daily missions'}
-                    </span>
-                  </div>
-                  <span className="font-mono text-[11px] tabular-nums text-[#646b78]">
-                    {todayMissions.dateKey}
-                  </span>
-                </div>
-
-                <div className="divide-y divide-[#eef0f5]/8">
-                  {todayMissions.missions.map((m) => {
-                    const pct = Math.min(100, (m.progress / m.target) * 100);
-                    return (
-                      <div key={m.id} className="py-2 first:pt-2.5 last:pb-0.5 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-medium text-[#eef0f5] flex items-center gap-1.5 truncate">
-                            {m.claimed && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />}
-                            <span className="truncate" title={m.description}>{m.title}</span>
-                          </span>
-                          <span className="font-mono text-[11px] font-semibold text-amber-300 tabular-nums shrink-0">
-                            {m.claimed ? 'Done' : `+${m.rewardCoins} CR`}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 h-1 rounded-full bg-[#eef0f5]/10 overflow-hidden">
-                            <div
-                              className={`h-full transition-[width] duration-200 ${m.claimed ? 'bg-emerald-400' : 'bg-sky-400'}`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                          <span className="font-mono text-[11px] text-[#646b78] tabular-nums">
-                            {m.progress}/{m.target}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-        );
-      })()}
+      {/* MAIN MENU — broadcast layout, flat sheet over the 3D scene */}
+      {screen === 'title' && !replayHud.active && (
+        <BroadcastMenu
+          selectedMapId={selectedMapId}
+          profile={profile}
+          signedIn={Boolean(authUser || adminBypassAuth)}
+          leaderboard={leaderboard}
+          isMapUnlocked={(mapId) =>
+            isTrackMapUnlocked(mapId, Date.now(), authUser?.email, profile.playerName, isAdmin) ||
+            christmasReleased
+          }
+          onSelectMap={handleSelectMap}
+          onRace={() => startSoloOrLobbyRace(false)}
+          onFreeDrive={enterTrackWait}
+          onGarage={() => setScreen('garage')}
+          onMultiplayer={() => {
+            setUnreadChatCount(0);
+            socketRef.current?.emit('presence:request_directory');
+            setShowLobby(true);
+          }}
+          onCases={() => setShowCases(true)}
+          onAdvent={() => setShowAdventCalendar(true)}
+          onLoadReplay={() => {
+            setReplayError(null);
+            replayFileInputRef.current?.click();
+          }}
+          onSignIn={() => {
+            setAuthError(null);
+            setAuthNotice(null);
+            setShowAuthModal(true);
+          }}
+          onSignOut={() => void handleSignOut()}
+          onEditName={() => setShowNamePicker(true)}
+        />
+      )}
 
       {/* 3D GARAGE OVERLAY */}
       {screen === 'garage' && (

@@ -167,15 +167,15 @@ function createWheelFaceTexture(maxAnisotropy: number): THREE.CanvasTexture {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
     ctx.font =
       i === 0
-        ? '900 64px "Oxanium", system-ui, -apple-system, sans-serif'
-        : '800 60px "Oxanium", system-ui, -apple-system, sans-serif';
+        ? '700 64px "Barlow Condensed", system-ui, -apple-system, sans-serif'
+        : '700 60px "Barlow Condensed", system-ui, -apple-system, sans-serif';
     ctx.fillText(seg.shortLabel, 0, -outerR * 0.72 + 4);
 
     ctx.fillStyle = seg.textColor;
     ctx.fillText(seg.shortLabel, 0, -outerR * 0.72);
 
     ctx.fillStyle = seg.accent;
-    ctx.font = '700 38px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
+    ctx.font = '600 38px "Inter", system-ui, -apple-system, sans-serif';
     ctx.fillText(i === 0 ? '★ GRAND PRIZE ★' : 'HOLIDAY SPIN', 0, -outerR * 0.54);
     ctx.restore();
   }
