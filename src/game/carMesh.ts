@@ -499,6 +499,14 @@ export function preloadPublicCarModels(): void {
     getDrilledRotorTexture();
     // Wheeled cars use sculpted pro automotive meshes. The sleigh is built in code.
 }
+/**
+ * The Kenney reindeer.glb faces +Z, but the game drives toward -Z.
+ * Both reindeer get this same quaternion, so they always face the sleigh's
+ * front. Copy it onto the model; never add to rotation.y, because a clone of
+ * an already turned model reports its angles as (PI, 0, PI) and setting .y
+ * again would cancel the turn.
+ */
+const REINDEER_FACING = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
 function buildProceduralSleigh(options: {
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T;
   trackMat: <T extends THREE.Material>(m: T) => T;
@@ -854,7 +862,7 @@ export function buildCarRig(options: {
             buildProceduralSleigh({ trackGeo, trackMat, isSoftwareGl, redMat: sleighRedMat, goldMat: sleighGoldMat }),
         );
         bodyGroup.add(fallbackChassisGroup);
-        // Two Kenney reindeer and a simple harness. The GLB faces +Z, so turn them to face -Z.
+        // Two Kenney reindeer and a simple harness. Both face the shared REINDEER_FACING direction.
         const reindeerTeam = new THREE.Group();
         reindeerTeam.position.set(0, 0, -3.85);
         root.add(reindeerTeam);
@@ -881,7 +889,7 @@ export function buildCarRig(options: {
             for (let i = 0; i < 2; i++) {
                 const model = i === 0 ? source : source.clone(true);
                 model.scale.setScalar(1.55);
-                model.rotation.y = Math.PI;
+                model.quaternion.copy(REINDEER_FACING);
                 model.position.y = -1.02;
                 model.traverse((obj) => {
                     const mesh = obj as THREE.Mesh;
