@@ -250,6 +250,14 @@ function getInitialRoomFromUrl(): string | null {
   }
 }
 
+function resolveCircuitMapId(
+  socketConnected: boolean,
+  arenaState: ArenaStatePayload | null,
+  selectedMapId: TrackMapId,
+): TrackMapId {
+  return socketConnected && arenaState?.mapId ? arenaState.mapId : selectedMapId;
+}
+
 export default function App() {
   const initialInviteRoomRef = useRef<string | null>(getInitialRoomFromUrl());
   const pendingInviteLobbyRef = useRef<boolean>(Boolean(initialInviteRoomRef.current));
@@ -3327,7 +3335,9 @@ export default function App() {
                 {profile.bestLapMs !== null ? ` · ${(profile.bestLapMs / 1000).toFixed(2)}s` : ''}
               </span>
               <span className="hidden md:inline text-[#646b78]" aria-hidden="true">·</span>
-              <span className="hidden md:inline text-[#a1a7b3]">{getTrackMapConfig(selectedMapId).name}</span>
+              <span className="hidden md:inline text-[#a1a7b3]">
+                {getTrackMapConfig(resolveCircuitMapId(socketConnected, arenaState, selectedMapId)).name}
+              </span>
               {authUser || adminBypassAuth ? (
                 <button
                   type="button"
@@ -3492,7 +3502,7 @@ export default function App() {
                   socketConnected && localSocketId && arenaState
                     ? (arenaState.playerMapVotes[localSocketId] ?? null)
                     : null;
-                const leadingMapId = socketConnected && arenaState ? arenaState.mapId : selectedMapId;
+                const leadingMapId = resolveCircuitMapId(socketConnected, arenaState, selectedMapId);
                 return (
                   <div className="pointer-events-auto space-y-2">
                     <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#a1a7b3] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
