@@ -1985,6 +1985,16 @@ export default function App() {
         return;
       }
 
+      // Cmd+F (or Ctrl+F) belongs to the free camera. Stop the browser find bar
+      // every time, and toggle the camera only during a live race.
+      if (e.code === 'KeyF' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        if (!e.repeat && screenRef.current === 'playing') {
+          raceEngineRef.current?.toggleFreeCamera();
+        }
+        return;
+      }
+
       if (
         e.code === 'ArrowUp' ||
         e.code === 'ArrowDown' ||
@@ -2137,7 +2147,7 @@ export default function App() {
       if (e.code === 'KeyC' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
         eng.setInput({ jetDive: true });
       }
-      if (e.code === 'KeyF' && !e.repeat) {
+      if (e.code === 'KeyF' && !e.repeat && !eng.isFreeCameraActive()) {
         eng.toggleMilitaryJet();
       }
       if (e.code === 'KeyR' && !e.repeat && eng.getMilitaryMode() !== 'none') {
