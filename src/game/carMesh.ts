@@ -15,6 +15,7 @@ import {
   getDrilledRotorTexture,
   getTireTreadTexture,
 } from './proCarGeometry';
+import { loadHolidayProp } from './holidayProps';
 
 export interface CarRig {
   root: THREE.Group;
@@ -71,6 +72,7 @@ interface CarAssetSpec {
   flameColor: number;
   accentHex: number;
   preserveGltfMaterials?: boolean;
+  proceduralSleigh?: boolean;
   noWheels?: boolean;
   targetLength?: number;
 }
@@ -338,8 +340,8 @@ const CAR_ASSET_SPECS: Record<CarModelId, CarAssetSpec> = {
         accentHex: 0xc084fc,
     },
     sleigh: {
-        // CC0 Kenney Holiday Kit sled (visual only; physics and rig stay the same)
-        url: './assets/models/holiday/sled-long.glb',
+        // The old GLB stays in the repo, but the sleigh is now built in code.
+        url: './assets/models/cars/sleigh.glb',
         scale: 2.35,
         paintCell: [6, 1],
         width: 2.38,
@@ -373,6 +375,7 @@ const CAR_ASSET_SPECS: Record<CarModelId, CarAssetSpec> = {
         flameColor: 0xff6b1a,
         accentHex: 0xfbbf24,
         preserveGltfMaterials: true,
+        proceduralSleigh: true,
         noWheels: true,
         targetLength: 4.45,
     },
@@ -494,9 +497,113 @@ export function preloadPublicCarModels(): void {
     getCarPaintFlakeNormalTexture();
     getTireTreadTexture();
     getDrilledRotorTexture();
-    // Preload the Santa Sleigh GLB (wheeled cars use sculpted pro automotive meshes)
-    void loadPublicGltf(CAR_ASSET_SPECS.sleigh.url).catch(() => { });
+    // Wheeled cars use sculpted pro automotive meshes. The sleigh is built in code.
 }
+function buildProceduralSleigh(options: {
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T;
+  trackMat: <T extends THREE.Material>(m: T) => T;
+  isSoftwareGl: boolean;
+  redMat: THREE.Material;
+  goldMat: THREE.Material;
+}): THREE.Group {
+  const { trackGeo, trackMat, isSoftwareGl, redMat, goldMat } = options;
+  const group = new THREE.Group();
+  const darkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.5, roughness: 0.55 }));
+  const lampMat = trackMat(new THREE.MeshStandardMaterial({
+    color: 0xfff4c8,
+    emissive: 0xffb347,
+    emissiveIntensity: 1.8,
+    roughness: 0.32,
+  }));
+
+  // Two curved runners, lifted at the front like a real sleigh.
+  const runnerCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.46, -1.98),
+    new THREE.Vector3(0, 0.16, -1.78),
+    new THREE.Vector3(0, 0.07, -1.2),
+    new THREE.Vector3(0, 0.07, 0.7),
+    new THREE.Vector3(0, 0.07, 1.62),
+    new THREE.Vector3(0, 0.24, 1.9),
+  ]);
+  const runnerGeo = trackGeo(new THREE.TubeGeometry(runnerCurve, 20, 0.055, 6, false));
+  const braceGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 1.48, 6));
+  braceGeo.rotateZ(Math.PI / 2);
+  const uprightGeo = trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 0.42, 6));
+  for (const side of [-1, 1]) {
+    const runner = new THREE.Mesh(runnerGeo, goldMat);
+    runner.position.x = side * 0.74;
+    group.add(runner);
+    for (const z of [-0.85, 1.2]) {
+      const upright = new THREE.Mesh(uprightGeo, darkMat);
+      upright.position.set(side * 0.74, 0.3, z);
+      group.add(upright);
+    }
+  }
+  for (const z of [-0.85, 1.2]) {
+    const brace = new THREE.Mesh(braceGeo, darkMat);
+    brace.position.set(0, 0.11, z);
+    group.add(brace);
+  }
+
+  // Raised red body: floor, side panels with gold rails, dash, bench seat and backrest.
+  const floor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.62, 0.14, 2.92)), redMat);
+  floor.position.set(0, 0.54, 0.1);
+  group.add(floor);
+  const sideGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.52, 2.88));
+  const railGeo = trackGeo(new THREE.BoxGeometry(0.17, 0.08, 2.92));
+  for (const side of [-1, 1]) {
+    const panel = new THREE.Mesh(sideGeo, redMat);
+    panel.position.set(side * 0.75, 0.86, 0.1);
+    const rail = new THREE.Mesh(railGeo, goldMat);
+    rail.position.set(side * 0.78, 1.14, 0.1);
+    group.add(panel, rail);
+  }
+  const dash = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.58, 0.66, 0.14)), redMat);
+  dash.position.set(0, 0.88, -1.36);
+  dash.rotation.x = -0.1;
+  const backrest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.5, 0.8, 0.14)), redMat);
+  backrest.position.set(0, 1.18, 1.38);
+  backrest.rotation.x = 0.16;
+  const seat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.36, 0.18, 0.88)), redMat);
+  seat.position.set(0, 0.98, 0.7);
+  const seatTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.42, 0.06, 0.94)), goldMat);
+  seatTrim.position.set(0, 1.09, 0.7);
+  group.add(dash, backrest, seat, seatTrim);
+
+  // Front bar where the harness attaches.
+  const barGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 1.92, 6));
+  barGeo.rotateZ(Math.PI / 2);
+  const bar = new THREE.Mesh(barGeo, goldMat);
+  bar.position.set(0, 1.0, -1.66);
+  group.add(bar);
+  const postGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 0.52, 6));
+  for (const side of [-1, 1]) {
+    const post = new THREE.Mesh(postGeo, goldMat);
+    post.position.set(side * 0.62, 0.75, -1.64);
+    group.add(post);
+  }
+
+  // Small lantern on the front plate.
+  const lantern = new THREE.Group();
+  const glass = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.13, 0.26, 8)), lampMat);
+  const lampBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 8)), goldMat);
+  lampBase.position.y = -0.15;
+  const cap = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.15, 0.12, 8)), goldMat);
+  cap.position.y = 0.18;
+  lantern.add(glass, lampBase, cap);
+  lantern.position.set(0, 1.38, -1.42);
+  group.add(lantern);
+
+  group.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh) {
+      mesh.castShadow = !isSoftwareGl;
+      mesh.receiveShadow = true;
+    }
+  });
+  return group;
+}
+
 export function buildCarRig(options: {
   carModel: CarModelId;
   paintColor: string;
@@ -736,47 +843,64 @@ export function buildCarRig(options: {
     const frontPivots: THREE.Group[] = [];
     const wheelPivotsByName = new Map<string, { pivot: THREE.Group; spin: THREE.Group }>();
     const preservedGltfMaterials: THREE.Material[] = [];
-    // Fallback placeholder silhouette while GLB loads asynchronously on cold start
     const fallbackChassisGroup = new THREE.Group();
     const fallbackWheelMeshes: THREE.Object3D[] = [];
+    // Reindeer that pull the sleigh. The model is loaded after the first render.
+    const reindeerRig: Array<{ pivot: THREE.Group; rocker: THREE.Group; phase: number }> = [];
     if (spec.noWheels) {
-        // Sculpted curved sleigh hull & arched runners while sleigh.glb loads
-        const sleighSide = new THREE.Shape();
-        sleighSide.moveTo(-1.55, 0.22);
-        sleighSide.quadraticCurveTo(-1.85, 0.55, -1.65, 0.92);
-        sleighSide.quadraticCurveTo(-1.2, 0.74, -0.55, 0.62);
-        sleighSide.quadraticCurveTo(0.35, 0.56, 0.9, 1.05);
-        sleighSide.quadraticCurveTo(1.35, 1.24, 1.55, 1.06);
-        sleighSide.lineTo(1.45, 0.24);
-        sleighSide.closePath();
-        const fbHullGeo = trackGeo(new THREE.ExtrudeGeometry(sleighSide, {
-            depth: spec.width * 0.64,
-            bevelEnabled: true,
-            bevelThickness: 0.06,
-            bevelSize: 0.05,
-            bevelSegments: 2,
-        }));
-        fbHullGeo.center();
-        fbHullGeo.rotateY(Math.PI / 2);
-        const fbSleighHull = new THREE.Mesh(fbHullGeo, fallbackPaintMat);
-        fbSleighHull.position.set(0, 0.64, 0.04);
-        fbSleighHull.castShadow = !isSoftwareGl;
-
-        const runnerCurve = new THREE.CatmullRomCurve3([
-            new THREE.Vector3(0, 0.42, -1.95),
-            new THREE.Vector3(0, 0.1, -1.45),
-            new THREE.Vector3(0, 0.08, 0.2),
-            new THREE.Vector3(0, 0.12, 1.65),
-            new THREE.Vector3(0, 0.26, 1.95),
-        ]);
-        const fbRunnerGeo = trackGeo(new THREE.TubeGeometry(runnerCurve, 20, 0.055, 8, false));
-        for (const rx of [-0.68, 0.68]) {
-            const runner = new THREE.Mesh(fbRunnerGeo, accentMaterial);
-            runner.position.x = rx;
-            fallbackChassisGroup.add(runner);
-        }
-        fallbackChassisGroup.add(fbSleighHull);
+        const sleighRedMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xb91c1c, metalness: 0.3, roughness: 0.46 }));
+        const sleighGoldMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xe0a92b, metalness: 0.85, roughness: 0.26 }));
+        fallbackChassisGroup.add(
+            buildProceduralSleigh({ trackGeo, trackMat, isSoftwareGl, redMat: sleighRedMat, goldMat: sleighGoldMat }),
+        );
         bodyGroup.add(fallbackChassisGroup);
+        // Two Kenney reindeer and a simple harness. The GLB faces +Z, so turn them to face -Z.
+        const reindeerTeam = new THREE.Group();
+        reindeerTeam.position.set(0, 0, -3.85);
+        root.add(reindeerTeam);
+        const yokeGeo = trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 2.2, 6));
+        yokeGeo.rotateZ(Math.PI / 2);
+        const yoke = new THREE.Mesh(yokeGeo, sleighGoldMat);
+        yoke.position.set(0, 1.18, 0.35);
+        reindeerTeam.add(yoke);
+        const traceGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 1, 5));
+        const upAxis = new THREE.Vector3(0, 1, 0);
+        for (const side of [-1, 1]) {
+            const start = new THREE.Vector3(side * 1.0, 1.18, -3.5);
+            const end = new THREE.Vector3(side * 0.62, 1.0, -1.66);
+            const dir = end.clone().sub(start);
+            const trace = new THREE.Mesh(traceGeo, sleighGoldMat);
+            trace.scale.y = dir.length();
+            trace.position.copy(start).add(end).multiplyScalar(0.5);
+            trace.quaternion.setFromUnitVectors(upAxis, dir.normalize());
+            root.add(trace);
+        }
+        void loadHolidayProp('reindeer').then((source) => {
+            if (!source || disposed)
+                return;
+            for (let i = 0; i < 2; i++) {
+                const model = i === 0 ? source : source.clone(true);
+                model.scale.setScalar(1.55);
+                model.rotation.y = Math.PI;
+                model.position.y = -1.02;
+                model.traverse((obj) => {
+                    const mesh = obj as THREE.Mesh;
+                    if (mesh.isMesh) {
+                        mesh.castShadow = !isSoftwareGl;
+                        mesh.receiveShadow = true;
+                    }
+                });
+                // The rocker pivots at the chest, so the nod reads as a head dip.
+                const rocker = new THREE.Group();
+                rocker.position.y = 1.02;
+                rocker.add(model);
+                const pivot = new THREE.Group();
+                pivot.position.set(i === 0 ? -0.95 : 0.95, 0, 0);
+                pivot.add(rocker);
+                reindeerTeam.add(pivot);
+                reindeerRig.push({ pivot, rocker, phase: i * Math.PI });
+            }
+        });
     }
     else {
         // Sculpted Pro Automotive Chassis + Deep-Dish Forged Alloy Wheels
@@ -1406,8 +1530,8 @@ export function buildCarRig(options: {
         bodyGroup.add(chassisWrapper);
         onModelLoaded?.();
     };
-    // Only load external GLB for the Santa Sleigh; wheeled cars already use sculpted pro automotive meshes
-    if (spec.noWheels) {
+    // Wheeled cars use sculpted pro automotive meshes. The sleigh is built in code.
+    if (spec.noWheels && !spec.proceduralSleigh) {
         const cachedGltf = resolvedGltfs.get(spec.url);
         if (cachedGltf) {
             attachPublicGltf(cachedGltf);
@@ -1422,6 +1546,7 @@ export function buildCarRig(options: {
         onModelLoaded?.();
     }
     let spinAngle = 0;
+    let gaitPhase = 0;
     let shieldOrbitAngle = 0;
     let strobeTimer = 0;
     return {
@@ -1444,6 +1569,18 @@ export function buildCarRig(options: {
             }
             for (const fp of frontPivots) {
                 fp.rotation.y = THREE.MathUtils.damp(fp.rotation.y, steerAngle * 0.55, 14, dt);
+            }
+            if (reindeerRig.length > 0) {
+                const speedAbs = Math.abs(speed);
+                const gait = Math.min(1, speedAbs / 26);
+                gaitPhase += dt * (2.1 + speedAbs * 0.55);
+                const bobAmp = 0.025 + gait * 0.075;
+                const nodAmp = 0.02 + gait * 0.09;
+                for (const rig of reindeerRig) {
+                    const wave = gaitPhase * 2 + rig.phase;
+                    rig.pivot.position.y = Math.sin(wave) * bobAmp;
+                    rig.rocker.rotation.x = Math.sin(wave + 0.9) * nodAmp;
+                }
             }
             if (spinning) {
                 spinAngle = (spinAngle + dt * 13.5) % (Math.PI * 2);
