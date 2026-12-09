@@ -265,6 +265,8 @@ const _visOpts = {
 };
 const _jetVisOpts = { dt: 0, throttle: 0, afterburner: false, airborne: false };
 
+type FreeCamKey = 'forward' | 'back' | 'left' | 'right' | 'up' | 'down';
+
 export interface RaceEngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
   onRaceFinished: (
@@ -385,6 +387,26 @@ export class RaceSimulationEngine {
   private bannerTone: HudSnapshot['bannerTone'] = 'info';
   private bannerTimer = 0;
   private cameraShake = 0;
+
+  // Optional race-only free camera. It moves only the camera, never the race state.
+  private freeCamActive = false;
+  private freeCamPos = new THREE.Vector3();
+  private freeCamVel = new THREE.Vector3();
+  private freeCamYaw = 0;
+  private freeCamPitch = 0;
+  private freeCamSpeed = 18;
+  private freeCamDragging = false;
+  private freeCamPointerId: number | null = null;
+  private freeCamLastX = 0;
+  private freeCamLastY = 0;
+  private freeCamKeys: Record<FreeCamKey, boolean> = {
+    forward: false,
+    back: false,
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+  };
   private hitstopTimer = 0;
   private netSyncAccum = 0;
   private hudAccum = 0;
@@ -465,6 +487,7 @@ export class RaceSimulationEngine {
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
     this.camera = new THREE.PerspectiveCamera(62, width / height, 0.4, 950);
+    this.attachFreeCameraInput();
 
     // 3-point warm/cool outdoor studio rig
     this.hemiLight = new THREE.HemisphereLight(
@@ -735,6 +758,7 @@ export class RaceSimulationEngine {
     this.isSpectating = this.spectatorOnly;
     this.spectateTargetId = null;
     this.spectateCamMode = 'chase';
+    this.exitFreeCamera();
     this.world.gravity.set(0, -26, 0);
     if (this.playerJetRig) this.playerJetRig.root.visible = false;
     this.militaryBase.setParkedJetVisible(true);
@@ -1007,6 +1031,7 @@ export class RaceSimulationEngine {
     this.isSpectating = false;
     this.spectateTargetId = null;
     this.spectateCamMode = 'chase';
+    this.exitFreeCamera();
     this.world.gravity.set(0, -26, 0);
     if (this.playerJetRig) this.playerJetRig.root.visible = false;
     this.militaryBase.setParkedJetVisible(true);
@@ -1270,6 +1295,180 @@ export class RaceSimulationEngine {
     this.hudAccum = 1;
   }
 
+  /**
+   * Turns the race-only free camera on or off. Ignored outside a running race;
+   * returns true only when the camera state changed.
+   */
+  public toggleFreeCamera(): boolean {
+    if (this.mode !== 'racing') return false;
+    if (this.freeCamActive) {
+      this.exitFreeCamera();
+    } else {
+      this.enterFreeCamera();
+    }
+    this.hudAccum = 1;
+    return true;
+  }
+
+  public isFreeCameraActive(): boolean {
+    return this.freeCamActive;
+  }
+
+  private enterFreeCamera(): void {
+    if (this.freeCamActive || this.mode !== 'racing') return;
+    this.freeCamActive = true;
+    this.freeCamPos.copy(this.camera.position);
+    this.freeCamVel.set(0, 0, 0);
+    _euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
+    this.freeCamPitch = THREE.MathUtils.clamp(_euler.x, -1.45, 1.45);
+    this.freeCamYaw = _euler.y;
+    this.freeCamDragging = false;
+    this.freeCamPointerId = null;
+    this.resetFreeCamKeys();
+    // Hand the car to the autopilot with no key held.
+    this.clearInputs();
+  }
+
+  private exitFreeCamera(): void {
+    if (!this.freeCamActive) return;
+    this.freeCamActive = false;
+    this.freeCamDragging = false;
+    this.freeCamPointerId = null;
+    this.freeCamVel.set(0, 0, 0);
+    this.resetFreeCamKeys();
+    this.cameraShake = 0;
+  }
+
+  private resetFreeCamKeys(): void {
+    this.freeCamKeys.forward = false;
+    this.freeCamKeys.back = false;
+    this.freeCamKeys.left = false;
+    this.freeCamKeys.right = false;
+    this.freeCamKeys.up = false;
+    this.freeCamKeys.down = false;
+  }
+
+  private freeCamKeyFor(code: string): FreeCamKey | null {
+    switch (code) {
+      case 'KeyW':
+      case 'ArrowUp':
+        return 'forward';
+      case 'KeyS':
+      case 'ArrowDown':
+        return 'back';
+      case 'KeyA':
+      case 'ArrowLeft':
+        return 'left';
+      case 'KeyD':
+      case 'ArrowRight':
+        return 'right';
+      case 'Space':
+      case 'KeyE':
+        return 'up';
+      case 'ShiftLeft':
+      case 'ShiftRight':
+      case 'KeyQ':
+        return 'down';
+      default:
+        return null;
+    }
+  }
+
+  private attachFreeCameraInput(): void {
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener('pointerdown', this.handleFreeCamPointerDown);
+    window.addEventListener('pointermove', this.handleFreeCamPointerMove);
+    window.addEventListener('pointerup', this.handleFreeCamPointerUp);
+    window.addEventListener('pointercancel', this.handleFreeCamPointerUp);
+    window.addEventListener('wheel', this.handleFreeCamWheel, { passive: false });
+    window.addEventListener('keydown', this.handleFreeCamKeyDown);
+    window.addEventListener('keyup', this.handleFreeCamKeyUp);
+    window.addEventListener('blur', this.handleFreeCamBlur);
+  }
+
+  private detachFreeCameraInput(): void {
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener('pointerdown', this.handleFreeCamPointerDown);
+    window.removeEventListener('pointermove', this.handleFreeCamPointerMove);
+    window.removeEventListener('pointerup', this.handleFreeCamPointerUp);
+    window.removeEventListener('pointercancel', this.handleFreeCamPointerUp);
+    window.removeEventListener('wheel', this.handleFreeCamWheel);
+    window.removeEventListener('keydown', this.handleFreeCamKeyDown);
+    window.removeEventListener('keyup', this.handleFreeCamKeyUp);
+    window.removeEventListener('blur', this.handleFreeCamBlur);
+  }
+
+  private handleFreeCamBlur = (): void => {
+    this.freeCamDragging = false;
+    this.freeCamPointerId = null;
+    this.resetFreeCamKeys();
+  };
+
+  private handleFreeCamPointerDown = (e: PointerEvent): void => {
+    if (!this.freeCamActive || e.button !== 0) return;
+    this.freeCamDragging = true;
+    this.freeCamPointerId = e.pointerId;
+    this.freeCamLastX = e.clientX;
+    this.freeCamLastY = e.clientY;
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      // Pointer capture is optional; the window listeners still follow the drag.
+    }
+  };
+
+  private handleFreeCamPointerMove = (e: PointerEvent): void => {
+    if (!this.freeCamActive || !this.freeCamDragging) return;
+    const dx = e.clientX - this.freeCamLastX;
+    const dy = e.clientY - this.freeCamLastY;
+    this.freeCamLastX = e.clientX;
+    this.freeCamLastY = e.clientY;
+    this.freeCamYaw -= dx * 0.0032;
+    this.freeCamPitch = THREE.MathUtils.clamp(this.freeCamPitch - dy * 0.0032, -1.45, 1.45);
+  };
+
+  private handleFreeCamPointerUp = (): void => {
+    if (!this.freeCamDragging) return;
+    if (
+      this.freeCamPointerId !== null &&
+      this.renderer.domElement.hasPointerCapture(this.freeCamPointerId)
+    ) {
+      this.renderer.domElement.releasePointerCapture(this.freeCamPointerId);
+    }
+    this.freeCamDragging = false;
+    this.freeCamPointerId = null;
+  };
+
+  private handleFreeCamWheel = (e: WheelEvent): void => {
+    if (!this.freeCamActive) return;
+    e.preventDefault();
+    const factor = Math.exp(-e.deltaY * 0.0015);
+    this.freeCamSpeed = THREE.MathUtils.clamp(this.freeCamSpeed * factor, 4, 140);
+    this.hudAccum = 1;
+  };
+
+  private handleFreeCamKeyDown = (e: KeyboardEvent): void => {
+    if (!this.freeCamActive) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    ) {
+      return;
+    }
+    const key = this.freeCamKeyFor(e.code);
+    if (!key) return;
+    this.freeCamKeys[key] = true;
+    e.preventDefault();
+  };
+
+  private handleFreeCamKeyUp = (e: KeyboardEvent): void => {
+    const key = this.freeCamKeyFor(e.code);
+    if (key) this.freeCamKeys[key] = false;
+  };
+
   public skipCountdown(): void {
     if (this.mode !== 'racing') return;
     const nowMs = Date.now();
@@ -1292,6 +1491,7 @@ export class RaceSimulationEngine {
       soundFX.setPaused(false);
     }
     const subject = this.getPlayerRacer() ?? this.racers[0];
+    this.exitFreeCamera();
     if (!subject) {
       this.mode = 'finished';
       soundFX.stopEngineLoop();
@@ -2407,7 +2607,9 @@ export class RaceSimulationEngine {
     const cameraSubject = this.isSpectating ? (spectateTarget ?? player ?? this.racers[0]) : (player ?? this.racers[0]);
 
     if (cameraSubject) {
-      if (!this.isSpectating && player && this.militaryMode === 'jet') {
+      if (this.freeCamActive) {
+        this.updateFreeCamera(dt);
+      } else if (!this.isSpectating && player && this.militaryMode === 'jet') {
         this.updateJetCamera(dt);
       } else if (this.isSpectating && this.spectateCamMode === 'heli') {
         this.updateSpectatorHeliCamera(cameraSubject, dt);
@@ -2491,7 +2693,9 @@ export class RaceSimulationEngine {
     let wantDrift = false;
     let wantUseItem = false;
 
-    if (r.isPlayer && !r.finished && !this.isSpectating) {
+    // Under the free camera the player car drives itself with the same autopilot
+    // that spectator mode uses, so the race keeps running while the view is free.
+    if (r.isPlayer && !r.finished && !this.isSpectating && !this.freeCamActive) {
       const kbThrottle = (this.input.forward ? 1 : 0) - (this.input.backward ? 1 : 0);
       const kbSteer = (this.input.left ? 1 : 0) - (this.input.right ? 1 : 0);
       throttle = kbThrottle !== 0 ? kbThrottle : this.input.joystickActive ? this.input.joystickThrottle : 0;
@@ -3644,6 +3848,38 @@ export class RaceSimulationEngine {
     this.camera.lookAt(_v2);
   }
 
+  private updateFreeCamera(dt: number): void {
+    const step = Math.min(dt, 0.05);
+
+    _euler.set(this.freeCamPitch, this.freeCamYaw, 0, 'YXZ');
+    _q2.setFromEuler(_euler);
+    _forward.set(0, 0, -1).applyQuaternion(_q2);
+    _right.set(1, 0, 0).applyQuaternion(_q2);
+
+    const k = this.freeCamKeys;
+    _v1.set(0, 0, 0);
+    if (k.forward) _v1.add(_forward);
+    if (k.back) _v1.sub(_forward);
+    if (k.right) _v1.add(_right);
+    if (k.left) _v1.sub(_right);
+    if (k.up) _v1.y += 1;
+    if (k.down) _v1.y -= 1;
+    if (_v1.lengthSq() > 0) _v1.normalize().multiplyScalar(this.freeCamSpeed);
+
+    // Damped velocity gives a smooth start and stop with no snapping.
+    this.freeCamVel.x = THREE.MathUtils.damp(this.freeCamVel.x, _v1.x, 9, step);
+    this.freeCamVel.y = THREE.MathUtils.damp(this.freeCamVel.y, _v1.y, 9, step);
+    this.freeCamVel.z = THREE.MathUtils.damp(this.freeCamVel.z, _v1.z, 9, step);
+    this.freeCamPos.addScaledVector(this.freeCamVel, step);
+
+    const floorY = this.track.findNearestSample(this.freeCamPos, this.getPlayerRacer()?.nearestIdx).surfaceY + 1.2;
+    if (this.freeCamPos.y < floorY) this.freeCamPos.y = floorY;
+
+    this.camera.position.copy(this.freeCamPos);
+    this.camera.rotation.set(this.freeCamPitch, this.freeCamYaw, 0, 'YXZ');
+    this.setCameraFov(70, 6, step);
+  }
+
   private updateSpectatorHeliCamera(target: RacerEntity, dt: number): void {
     this.setCameraFov(58, 6, dt);
 
@@ -3898,6 +4134,7 @@ export class RaceSimulationEngine {
 
   private finishRace(player: RacerEntity): void {
     this.mode = 'finished';
+    this.exitFreeCamera();
     soundFX.stopEngineLoop();
     soundFX.playPowerUpChime();
 
@@ -4204,6 +4441,8 @@ export class RaceSimulationEngine {
       frozenTimer: player.freezeTimer,
       moonGravity: this.moonGravity,
       isSpectating: this.isSpectating,
+      freeCam: this.freeCamActive,
+      freeCamSpeed: Math.round(this.freeCamSpeed),
       isTrackWait: this.isTrackWait,
       spectatorOnly: this.spectatorOnly,
       spectateTargetId: this.isSpectating ? player.id : null,
@@ -4787,6 +5026,7 @@ export class RaceSimulationEngine {
     this.cancelPendingFrame?.();
     this.cancelPendingFrame = null;
     window.removeEventListener('resize', this.handleResize);
+    this.detachFreeCameraInput();
 
     this.clearReplayEntities();
     this.clearRaceEntities();

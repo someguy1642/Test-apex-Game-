@@ -411,6 +411,9 @@ export interface HudSnapshot {
   frozenTimer: number;
   moonGravity: boolean;
   isSpectating: boolean;
+  /** True while the optional race-only free camera is flying. */
+  freeCam?: boolean;
+  freeCamSpeed?: number;
   isTrackWait?: boolean;
   spectatorOnly: boolean;
   spectateTargetId: string | null;

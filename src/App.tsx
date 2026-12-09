@@ -1985,6 +1985,16 @@ export default function App() {
         return;
       }
 
+      // Cmd+F (or Ctrl+F) belongs to the free camera. Stop the browser find bar
+      // every time, and toggle the camera only during a live race.
+      if (e.code === 'KeyF' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        if (!e.repeat && screenRef.current === 'playing') {
+          raceEngineRef.current?.toggleFreeCamera();
+        }
+        return;
+      }
+
       if (
         e.code === 'ArrowUp' ||
         e.code === 'ArrowDown' ||
@@ -2137,7 +2147,7 @@ export default function App() {
       if (e.code === 'KeyC' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
         eng.setInput({ jetDive: true });
       }
-      if (e.code === 'KeyF' && !e.repeat) {
+      if (e.code === 'KeyF' && !e.repeat && !eng.isFreeCameraActive()) {
         eng.toggleMilitaryJet();
       }
       if (e.code === 'KeyR' && !e.repeat && eng.getMilitaryMode() !== 'none') {
@@ -2328,6 +2338,21 @@ export default function App() {
 
       if (clean.startsWith('/')) {
         const cmd = clean.split(/\s+/)[0].toLowerCase();
+        // Exact command only, and it never reaches chat: "/freecam hello"
+        // or "freecam" without the slash go out as normal messages below.
+        if (clean.toLowerCase() === '/freecam') {
+          const eng = raceEngineRef.current;
+          const toggled = screenRef.current === 'playing' && eng ? eng.toggleFreeCamera() : false;
+          if (toggled) {
+            setChatOpen(false);
+            appendLocalSystemMessage(
+              eng && eng.isFreeCameraActive()
+                ? 'Free camera on — type /freecam to exit'
+                : 'Free camera off — back on the car',
+            );
+          }
+          return;
+        }
         if (cmd === '/military' || cmd === '/base' || cmd === '/army' || cmd === '/area51') {
           setChatOpen(false);
           setShowLobby(false);
