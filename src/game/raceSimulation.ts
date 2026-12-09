@@ -1337,6 +1337,10 @@ export class RaceSimulationEngine {
       kbThrottle !== 0 ? kbThrottle : this.input.joystickActive ? this.input.joystickThrottle : 0;
     this.freeCamCarSteer = this.playerSmoothedSteer;
     this.freeCamCarInput = { ...this.input };
+    // The free camera can cross the whole map, so widen the far clip plane.
+    this.camera.near = 0.5;
+    this.camera.far = 6000;
+    this.camera.updateProjectionMatrix();
   }
 
   private exitFreeCamera(): void {
@@ -1362,6 +1366,10 @@ export class RaceSimulationEngine {
     }
     this.freeCamCarThrottle = 0;
     this.freeCamCarSteer = 0;
+    // Back to the normal race camera clip planes.
+    this.camera.near = 0.4;
+    this.camera.far = 950;
+    this.camera.updateProjectionMatrix();
   }
 
   private resetFreeCamKeys(): void {
@@ -1468,7 +1476,7 @@ export class RaceSimulationEngine {
     if (!this.freeCamActive) return;
     e.preventDefault();
     const factor = Math.exp(-e.deltaY * 0.0015);
-    this.freeCamSpeed = THREE.MathUtils.clamp(this.freeCamSpeed * factor, 4, 140);
+    this.freeCamSpeed = THREE.MathUtils.clamp(this.freeCamSpeed * factor, 4, 400);
     this.hudAccum = 1;
   };
 
@@ -3879,8 +3887,6 @@ export class RaceSimulationEngine {
   }
 
   private updateFreeCamera(dt: number): void {
-    const step = Math.min(dt, 0.05);
-
     _euler.set(this.freeCamPitch, this.freeCamYaw, 0, 'YXZ');
     _q2.setFromEuler(_euler);
     _forward.set(0, 0, -1).applyQuaternion(_q2);
@@ -3896,18 +3902,21 @@ export class RaceSimulationEngine {
     if (k.down) _v1.y -= 1;
     if (_v1.lengthSq() > 0) _v1.normalize().multiplyScalar(this.freeCamSpeed);
 
-    // Damped velocity gives a smooth start and stop with no snapping.
-    this.freeCamVel.x = THREE.MathUtils.damp(this.freeCamVel.x, _v1.x, 9, step);
-    this.freeCamVel.y = THREE.MathUtils.damp(this.freeCamVel.y, _v1.y, 9, step);
-    this.freeCamVel.z = THREE.MathUtils.damp(this.freeCamVel.z, _v1.z, 9, step);
-    this.freeCamPos.addScaledVector(this.freeCamVel, step);
-
-    const floorY = this.track.findNearestSample(this.freeCamPos, this.getPlayerRacer()?.nearestIdx).surfaceY + 1.2;
-    if (this.freeCamPos.y < floorY) this.freeCamPos.y = floorY;
+    // Fixed substeps keep the flight identical at any frame rate. There is no
+    // position, height, track or world limit: the camera can cross the whole map.
+    let remaining = Math.min(Math.max(dt, 0), 0.25);
+    while (remaining > 0) {
+      const step = Math.min(remaining, 1 / 60);
+      remaining -= step;
+      this.freeCamVel.x = THREE.MathUtils.damp(this.freeCamVel.x, _v1.x, 9, step);
+      this.freeCamVel.y = THREE.MathUtils.damp(this.freeCamVel.y, _v1.y, 9, step);
+      this.freeCamVel.z = THREE.MathUtils.damp(this.freeCamVel.z, _v1.z, 9, step);
+      this.freeCamPos.addScaledVector(this.freeCamVel, step);
+    }
 
     this.camera.position.copy(this.freeCamPos);
     this.camera.rotation.set(this.freeCamPitch, this.freeCamYaw, 0, 'YXZ');
-    this.setCameraFov(70, 6, step);
+    this.setCameraFov(70, 6, dt);
   }
 
   private updateSpectatorHeliCamera(target: RacerEntity, dt: number): void {
