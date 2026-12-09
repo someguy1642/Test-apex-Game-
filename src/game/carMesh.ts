@@ -739,14 +739,39 @@ export function buildCarRig(options: {
     const fallbackChassisGroup = new THREE.Group();
     const fallbackWheelMeshes: THREE.Object3D[] = [];
     if (spec.noWheels) {
-        // Festive wooden sleigh silhouette placeholder while sleigh.glb loads
-        const fbSleighHull = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(spec.width * 0.68, 0.72, spec.length * 0.76)), fallbackPaintMat);
-        fbSleighHull.position.set(0, 0.66, 0.12);
+        // Sculpted curved sleigh hull & arched runners while sleigh.glb loads
+        const sleighSide = new THREE.Shape();
+        sleighSide.moveTo(-1.55, 0.22);
+        sleighSide.quadraticCurveTo(-1.85, 0.55, -1.65, 0.92);
+        sleighSide.quadraticCurveTo(-1.2, 0.74, -0.55, 0.62);
+        sleighSide.quadraticCurveTo(0.35, 0.56, 0.9, 1.05);
+        sleighSide.quadraticCurveTo(1.35, 1.24, 1.55, 1.06);
+        sleighSide.lineTo(1.45, 0.24);
+        sleighSide.closePath();
+        const fbHullGeo = trackGeo(new THREE.ExtrudeGeometry(sleighSide, {
+            depth: spec.width * 0.64,
+            bevelEnabled: true,
+            bevelThickness: 0.06,
+            bevelSize: 0.05,
+            bevelSegments: 2,
+        }));
+        fbHullGeo.center();
+        fbHullGeo.rotateY(Math.PI / 2);
+        const fbSleighHull = new THREE.Mesh(fbHullGeo, fallbackPaintMat);
+        fbSleighHull.position.set(0, 0.64, 0.04);
         fbSleighHull.castShadow = !isSoftwareGl;
-        const fbRunnerGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.12, spec.length * 0.92));
+
+        const runnerCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(0, 0.42, -1.95),
+            new THREE.Vector3(0, 0.1, -1.45),
+            new THREE.Vector3(0, 0.08, 0.2),
+            new THREE.Vector3(0, 0.12, 1.65),
+            new THREE.Vector3(0, 0.26, 1.95),
+        ]);
+        const fbRunnerGeo = trackGeo(new THREE.TubeGeometry(runnerCurve, 20, 0.055, 8, false));
         for (const rx of [-0.68, 0.68]) {
             const runner = new THREE.Mesh(fbRunnerGeo, accentMaterial);
-            runner.position.set(rx, 0.1, 0);
+            runner.position.x = rx;
             fallbackChassisGroup.add(runner);
         }
         fallbackChassisGroup.add(fbSleighHull);
@@ -868,22 +893,33 @@ export function buildCarRig(options: {
         }
     }
     else {
-        // Festive Sleigh golden runner energy strips & warm holiday coach lanterns
-        const runnerStripGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.04, 3.25));
+        // Festive Sleigh golden runner energy tubes & warm beveled coach lanterns
+        const runnerStripCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(0, 0.28, -1.78),
+            new THREE.Vector3(0, 0.08, -1.25),
+            new THREE.Vector3(0, 0.075, 0.4),
+            new THREE.Vector3(0, 0.14, 1.62),
+        ]);
+        const runnerStripGeo = trackGeo(new THREE.TubeGeometry(runnerStripCurve, 18, 0.032, 8, false));
         const lanternMat = trackMat(new THREE.MeshStandardMaterial({
             color: 0xfef08a,
             emissive: 0xfbbf24,
-            emissiveIntensity: 1.9,
-            roughness: 0.15,
+            emissiveIntensity: 1.8,
+            roughness: 0.18,
         }));
-        const lanternGeo = trackGeo(new THREE.SphereGeometry(0.11, 10, 10));
+        const lanternFrameGeo = trackGeo(new THREE.CylinderGeometry(0.085, 0.065, 0.18, 8));
+        const lanternCapGeo = trackGeo(new THREE.ConeGeometry(0.105, 0.08, 8));
         for (const side of [-1, 1]) {
             const strip = new THREE.Mesh(runnerStripGeo, accentMaterial);
-            strip.position.set(side * 0.72, 0.075, 0.05);
+            strip.position.x = side * 0.72;
             detailGroup.add(strip);
-            const lantern = new THREE.Mesh(lanternGeo, lanternMat);
-            lantern.position.set(side * 0.68, 0.88, -1.68);
-            detailGroup.add(lantern);
+            const lGroup = new THREE.Group();
+            lGroup.position.set(side * 0.72, 0.86, -1.48);
+            const lCore = new THREE.Mesh(lanternFrameGeo, lanternMat);
+            const lCap = new THREE.Mesh(lanternCapGeo, titaniumMat);
+            lCap.position.y = 0.11;
+            lGroup.add(lCore, lCap);
+            detailGroup.add(lGroup);
         }
     }
     // 5. Flared Burnt-Titanium Exhaust Barrels (LatheGeometry) + Dual-Layer Nitro Flames
@@ -894,9 +930,9 @@ export function buildCarRig(options: {
         new THREE.Vector2(0.095, 0.12),
         new THREE.Vector2(0.072, 0.04),
     ];
-    const barrelGeo = trackGeo(new THREE.LatheGeometry(barrelPts, 14));
+    const barrelGeo = trackGeo(new THREE.LatheGeometry(barrelPts, 16));
     barrelGeo.rotateX(Math.PI / 2);
-    const boreGeo = trackGeo(new THREE.CylinderGeometry(0.072, 0.072, 0.14, 12));
+    const boreGeo = trackGeo(new THREE.CylinderGeometry(0.072, 0.072, 0.14, 14));
     boreGeo.rotateX(Math.PI / 2);
     const flameMat = trackMat(new THREE.MeshBasicMaterial({
         color: spec.flameColor,
@@ -1032,21 +1068,23 @@ export function buildCarRig(options: {
         detailGroup.add(scoop, wingBlade);
     }
     else if (spec.roofAddon === 'sleighwing') {
-        // Redesigned Turbo Holiday Sleigh: 4 side & upper rear turbo rocket pods that light up on nitro/speedboost + festive trim
-        const rocketBodyMat = trackMat(new THREE.MeshStandardMaterial({
+        // Clean sculpted Turbo Holiday Sleigh: twin-pair LatheGeometry rocket pods + beveled gold manifold + festive rail
+        const rocketBodyMat = trackMat(new THREE.MeshPhysicalMaterial({
             color: 0xb91c1c,
-            metalness: 0.68,
-            roughness: 0.24,
+            metalness: 0.65,
+            roughness: 0.22,
+            clearcoat: 0.75,
         }));
-        const rocketGoldMat = trackMat(new THREE.MeshStandardMaterial({
+        const rocketGoldMat = trackMat(new THREE.MeshPhysicalMaterial({
             color: 0xfbbf24,
-            metalness: 0.88,
-            roughness: 0.2,
+            metalness: 0.9,
+            roughness: 0.18,
+            clearcoat: 0.6,
         }));
         const rocketNozzleMat = trackMat(new THREE.MeshStandardMaterial({
             color: 0x1e293b,
-            metalness: 0.85,
-            roughness: 0.32,
+            metalness: 0.88,
+            roughness: 0.26,
         }));
         sleighRocketGlowMat = trackMat(new THREE.MeshStandardMaterial({
             color: 0xffb703,
@@ -1062,73 +1100,104 @@ export function buildCarRig(options: {
             metalness: 0.15,
             roughness: 0.15,
         }));
-        const podBarrelGeo = trackGeo(new THREE.CylinderGeometry(0.17, 0.21, 1.38, 16));
-        podBarrelGeo.rotateX(Math.PI / 2);
-        const podNoseGeo = trackGeo(new THREE.ConeGeometry(0.17, 0.42, 16));
-        podNoseGeo.rotateX(-Math.PI / 2);
-        const podNozzleGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.24, 0.34, 16));
+        // Contoured fuselage lathe for smooth rocket nacelles
+        const nacellePts = [
+            new THREE.Vector2(0.001, -0.82),
+            new THREE.Vector2(0.12, -0.62),
+            new THREE.Vector2(0.165, -0.35),
+            new THREE.Vector2(0.18, 0.35),
+            new THREE.Vector2(0.155, 0.62),
+            new THREE.Vector2(0.14, 0.65),
+        ];
+        const podBodyGeo = trackGeo(new THREE.LatheGeometry(nacellePts, 24));
+        podBodyGeo.rotateX(Math.PI / 2);
+
+        const nozzleBellPts = [
+            new THREE.Vector2(0.13, 0.0),
+            new THREE.Vector2(0.145, 0.08),
+            new THREE.Vector2(0.195, 0.26),
+            new THREE.Vector2(0.215, 0.34),
+            new THREE.Vector2(0.165, 0.34),
+            new THREE.Vector2(0.115, 0.12),
+        ];
+        const podNozzleGeo = trackGeo(new THREE.LatheGeometry(nozzleBellPts, 24));
         podNozzleGeo.rotateX(Math.PI / 2);
-        const podRingGeo = trackGeo(new THREE.TorusGeometry(0.205, 0.036, 10, 20));
-        const podCoreGeo = trackGeo(new THREE.CylinderGeometry(0.125, 0.125, 0.08, 14));
+
+        const podRingGeo = trackGeo(new THREE.TorusGeometry(0.175, 0.026, 12, 28));
+        const podCoreGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 0.07, 18));
         podCoreGeo.rotateX(Math.PI / 2);
-        const finGeo = trackGeo(new THREE.BoxGeometry(0.04, 0.32, 0.44));
-        const strutGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.08, 0.18));
+
+        const finShape = new THREE.Shape();
+        finShape.moveTo(0, 0);
+        finShape.lineTo(0.42, 0);
+        finShape.lineTo(0.46, 0.24);
+        finShape.lineTo(0.16, 0.22);
+        finShape.closePath();
+        const finGeo = trackGeo(new THREE.ExtrudeGeometry(finShape, {
+            depth: 0.028,
+            bevelEnabled: true,
+            bevelThickness: 0.006,
+            bevelSize: 0.006,
+            bevelSegments: 1,
+        }));
+        finGeo.center();
+        finGeo.rotateY(-Math.PI / 2);
+
+        const strutGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.055, 0.42, 10));
+        strutGeo.rotateZ(Math.PI / 2);
+
         const rocketConfigs = [
-            { x: -0.96, y: 0.62, z: 1.18, scale: 1.0, side: -1 },
-            { x: 0.96, y: 0.62, z: 1.18, scale: 1.0, side: 1 },
-            { x: -0.56, y: 1.06, z: 1.32, scale: 0.84, side: -1 },
-            { x: 0.56, y: 1.06, z: 1.32, scale: 0.84, side: 1 },
+            { x: -0.92, y: 0.62, z: 1.24, scale: 0.96, side: -1 },
+            { x: 0.92, y: 0.62, z: 1.24, scale: 0.96, side: 1 },
+            { x: -0.54, y: 1.04, z: 1.38, scale: 0.8, side: -1 },
+            { x: 0.54, y: 1.04, z: 1.38, scale: 0.8, side: 1 },
         ];
         for (const cfg of rocketConfigs) {
             const pod = new THREE.Group();
             pod.position.set(cfg.x, cfg.y, cfg.z);
             pod.scale.setScalar(cfg.scale);
-            const barrel = new THREE.Mesh(podBarrelGeo, rocketBodyMat);
-            const nose = new THREE.Mesh(podNoseGeo, rocketGoldMat);
-            nose.position.z = -0.88;
+            const barrel = new THREE.Mesh(podBodyGeo, rocketBodyMat);
             const nozzle = new THREE.Mesh(podNozzleGeo, rocketNozzleMat);
-            nozzle.position.z = 0.78;
+            nozzle.position.z = 0.62;
             const ringFront = new THREE.Mesh(podRingGeo, rocketGoldMat);
-            ringFront.position.z = -0.45;
+            ringFront.position.z = -0.34;
             const ringGlow = new THREE.Mesh(podRingGeo, sleighRocketGlowMat);
-            ringGlow.position.z = 0.55;
+            ringGlow.position.z = 0.52;
             const nozzleCore = new THREE.Mesh(podCoreGeo, sleighRocketCoreMat);
-            nozzleCore.position.z = 0.92;
+            nozzleCore.position.z = 0.88;
             const topFin = new THREE.Mesh(finGeo, rocketGoldMat);
-            topFin.position.set(0, 0.24, 0.35);
+            topFin.position.set(0, 0.22, 0.34);
             const sideFin = new THREE.Mesh(finGeo, rocketBodyMat);
             sideFin.rotation.z = Math.PI / 2;
-            sideFin.position.set(cfg.side * 0.24, 0, 0.35);
+            sideFin.position.set(cfg.side * 0.22, 0, 0.34);
             const strut = new THREE.Mesh(strutGeo, rocketGoldMat);
-            strut.position.set(-cfg.side * 0.26, -0.05, 0.05);
-            pod.add(barrel, nose, nozzle, ringFront, ringGlow, nozzleCore, topFin, sideFin, strut);
+            strut.position.set(-cfg.side * 0.24, -0.02, 0.0);
+            pod.add(barrel, nozzle, ringFront, ringGlow, nozzleCore, topFin, sideFin, strut);
             detailGroup.add(pod);
         }
-        // Festive glowing fairy-light rail dots along both sleigh flanks
-        const fairyGeo = trackGeo(new THREE.SphereGeometry(0.055, 8, 8));
-        const fairyColors = [0xff2e55, 0x22c55e, 0xfbbf24, 0x38bdf8];
-        const fairyMats = fairyColors.map((hex) => trackMat(new THREE.MeshStandardMaterial({
-            color: hex,
-            emissive: hex,
-            emissiveIntensity: 1.4,
-            roughness: 0.2,
-        })));
+
+        // Smooth illuminated trim rail along sleigh flanks
+        const trimRailGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 2.55, 8));
+        trimRailGeo.rotateX(Math.PI / 2);
         for (const side of [-1, 1]) {
-            for (let i = 0; i < 6; i++) {
-                const bulb = new THREE.Mesh(fairyGeo, fairyMats[i % fairyMats.length]);
-                bulb.position.set(side * 1.08, 0.88 + Math.sin(i * 0.9) * 0.06, -1.3 + i * 0.52);
-                detailGroup.add(bulb);
-            }
+            const rail = new THREE.Mesh(trimRailGeo, rocketGoldMat);
+            rail.position.set(side * 0.94, 0.82, -0.05);
+            detailGroup.add(rail);
         }
-        // Festive turbo gift & gold booster manifold across rear deck
-        const manifold = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.12, 0.2, 0.34)), rocketGoldMat);
-        manifold.position.set(0, 0.92, 1.32);
-        const giftMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x10b981, metalness: 0.25, roughness: 0.35 }));
-        const giftBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.38, 0.42)), giftMat);
-        giftBox.position.set(0, 1.2, 1.05);
-        const ribbonA = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 0.4, 0.09)), rocketGoldMat);
+
+        // Clean rear booster crossbar + wrapped holiday payload flush on deck
+        const manifoldGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 1.12, 12));
+        manifoldGeo.rotateZ(Math.PI / 2);
+        const manifold = new THREE.Mesh(manifoldGeo, rocketGoldMat);
+        manifold.position.set(0, 0.96, 1.38);
+
+        const giftGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.34, 0.38));
+        const giftMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x059669, metalness: 0.25, roughness: 0.32 }));
+        const giftBox = new THREE.Mesh(giftGeo, giftMat);
+        giftBox.position.set(0, 1.14, 1.12);
+        const ribbonA = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.435, 0.355, 0.075)), rocketGoldMat);
         ribbonA.position.copy(giftBox.position);
-        const ribbonB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.09, 0.4, 0.44)), rocketGoldMat);
+        const ribbonB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.075, 0.355, 0.395)), rocketGoldMat);
         ribbonB.position.copy(giftBox.position);
         detailGroup.add(manifold, giftBox, ribbonA, ribbonB);
     }

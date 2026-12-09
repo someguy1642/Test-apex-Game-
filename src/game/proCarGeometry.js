@@ -156,7 +156,7 @@ export function createLoftedShellGeometry(stations, wheelWells = null) {
     const rawRings = stations.map(buildRing);
     const ringPts = rawRings[0].length;
     const zVals = stations.map((s) => s.z);
-    const interpSamples = Math.max(ringCount * 3, 34);
+    const interpSamples = Math.max(ringCount * 4, 48);
 
     const curves = [];
     for (let p = 0; p < ringPts; p++) {
@@ -280,7 +280,7 @@ export function createGreenhouseGeometry(stations) {
     const rawRings = stations.map(buildRing);
     const ringPts = rawRings[0].length;
     const zVals = stations.map((s) => s.z);
-    const interpSamples = Math.max(ringCount * 2, 16);
+    const interpSamples = Math.max(ringCount * 3, 24);
 
     const curves = [];
     for (let p = 0; p < ringPts; p++) {
@@ -376,7 +376,7 @@ export function buildProWheelAssembly({
         new THREE.Vector2(rimR * 1.03, hw * 0.96),
         new THREE.Vector2(rimR * 0.96, hw * 0.84),
     ];
-    const tireGeo = trackGeo(new THREE.LatheGeometry(tireProfile, isSoftwareGl ? 18 : 28));
+    const tireGeo = trackGeo(new THREE.LatheGeometry(tireProfile, isSoftwareGl ? 20 : 36));
     tireGeo.rotateZ(Math.PI / 2);
     const tireMesh = new THREE.Mesh(tireGeo, tireMat);
     tireMesh.castShadow = !isSoftwareGl;
@@ -392,21 +392,21 @@ export function buildProWheelAssembly({
         new THREE.Vector2(rimR * 1.01, hw * 0.78),
         new THREE.Vector2(rimR * 1.01, -hw * 0.78),
     ];
-    const barrelGeo = trackGeo(new THREE.LatheGeometry(barrelProfile, isSoftwareGl ? 16 : 24));
+    const barrelGeo = trackGeo(new THREE.LatheGeometry(barrelProfile, isSoftwareGl ? 18 : 32));
     barrelGeo.rotateZ(Math.PI / 2);
     const barrelMesh = new THREE.Mesh(barrelGeo, rimMat);
     spinGroup.add(barrelMesh);
 
     const outerSign = isLeft ? -1 : 1;
-    const lipRingGeo = trackGeo(new THREE.TorusGeometry(rimR * 0.97, radius * 0.032, 8, isSoftwareGl ? 18 : 28));
+    const lipRingGeo = trackGeo(new THREE.TorusGeometry(rimR * 0.97, radius * 0.032, 10, isSoftwareGl ? 20 : 36));
     lipRingGeo.rotateY(Math.PI / 2);
     const lipRing = new THREE.Mesh(lipRingGeo, rimAccentMat);
     lipRing.position.x = outerSign * (hw * 0.74);
     spinGroup.add(lipRing);
 
-    // 3. Forged Y-split 5x2 (10) spokes with concave depth toward center hub
+    // 3. Forged Y-split 5x2 (10) tapered spokes with concave depth toward center hub
     const spokeLen = rimR * 0.78;
-    const spokeGeo = trackGeo(new THREE.BoxGeometry(width * 0.14, spokeLen, radius * 0.068));
+    const spokeGeo = trackGeo(new THREE.CylinderGeometry(radius * 0.026, radius * 0.038, spokeLen, 6));
     const spokeHubX = outerSign * (hw * 0.42);
     for (let i = 0; i < 5; i++) {
         const baseAng = (i / 5) * Math.PI * 2;
@@ -420,37 +420,49 @@ export function buildProWheelAssembly({
                 Math.sin(ang) * midR
             );
             spoke.rotation.x = ang;
-            // Slight concave dish angle
             spoke.rotation.z = outerSign * -0.14;
             spinGroup.add(spoke);
         }
     }
 
     // 4. Machined center-lock hub cap + anodized nut
-    const hubCapGeo = trackGeo(new THREE.CylinderGeometry(rimR * 0.25, rimR * 0.29, width * 0.2, 14));
+    const hubCapGeo = trackGeo(new THREE.CylinderGeometry(rimR * 0.25, rimR * 0.29, width * 0.2, 18));
     hubCapGeo.rotateZ(Math.PI / 2);
     const hubCap = new THREE.Mesh(hubCapGeo, hubMat);
     hubCap.position.x = outerSign * (hw * 0.36);
     spinGroup.add(hubCap);
 
-    const centerNutGeo = trackGeo(new THREE.CylinderGeometry(rimR * 0.12, rimR * 0.15, width * 0.12, 6));
+    const centerNutGeo = trackGeo(new THREE.CylinderGeometry(rimR * 0.12, rimR * 0.15, width * 0.12, 8));
     centerNutGeo.rotateZ(Math.PI / 2);
     const centerNut = new THREE.Mesh(centerNutGeo, caliperMat);
     centerNut.position.x = outerSign * (hw * 0.48);
     spinGroup.add(centerNut);
 
     // 5. Cross-drilled ventilated steel brake rotor (spins with wheel)
-    const rotorGeo = trackGeo(new THREE.CylinderGeometry(rimR * 0.78, rimR * 0.78, width * 0.09, 20));
+    const rotorGeo = trackGeo(new THREE.CylinderGeometry(rimR * 0.78, rimR * 0.78, width * 0.09, 24));
     rotorGeo.rotateZ(Math.PI / 2);
     const rotorMesh = new THREE.Mesh(rotorGeo, rotorMat);
     rotorMesh.position.x = outerSign * (hw * 0.08);
     spinGroup.add(rotorMesh);
 
-    // 6. Non-spinning Brembo-style brake caliper (returned separately for pivot)
+    // 6. Contoured Brembo-style brake caliper (returned separately for pivot)
     const caliperGroup = new THREE.Group();
-    const caliperGeo = trackGeo(new THREE.BoxGeometry(width * 0.24, rimR * 0.52, rimR * 0.34));
+    const calShape = new THREE.Shape();
+    const calR = rimR * 0.44;
+    calShape.absarc(0, 0, calR * 0.52, -0.55, 0.55, false);
+    calShape.absarc(0, 0, calR * 0.92, 0.55, -0.55, true);
+    calShape.closePath();
+    const caliperGeo = trackGeo(new THREE.ExtrudeGeometry(calShape, {
+        depth: width * 0.22,
+        bevelEnabled: true,
+        bevelThickness: 0.012,
+        bevelSize: 0.01,
+        bevelSegments: 2,
+    }));
+    caliperGeo.center();
+    caliperGeo.rotateY(Math.PI / 2);
     const caliperMesh = new THREE.Mesh(caliperGeo, caliperMat);
-    caliperMesh.position.set(outerSign * (hw * 0.12), rimR * 0.34, rimR * 0.42);
+    caliperMesh.position.set(outerSign * (hw * 0.12), rimR * 0.28, rimR * 0.44);
     caliperMesh.rotation.x = -0.35;
     caliperGroup.add(caliperMesh);
 

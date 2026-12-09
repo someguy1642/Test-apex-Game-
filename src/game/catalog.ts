@@ -240,7 +240,7 @@ export function computeCarStats(
   };
 }
 
-export const CREDIT_EARN_MULTIPLIER = 0.75;
+export const CREDIT_EARN_MULTIPLIER = 0.32;
 
 export function applyCreditEarnRate(baseAmount: number): number {
   if (!Number.isFinite(baseAmount) || baseAmount <= 0) return 0;

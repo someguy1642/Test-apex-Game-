@@ -30,6 +30,23 @@ const CASE_TRIM_HEX: Record<string, number> = {
   sovereign: 0xf59e0b,
 };
 
+function createChamferedBoxShape(w: number, d: number, chamfer: number): THREE.Shape {
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const c = Math.min(chamfer, hw * 0.4, hd * 0.4);
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + c, -hd);
+  shape.lineTo(hw - c, -hd);
+  shape.lineTo(hw, -hd + c);
+  shape.lineTo(hw, hd - c);
+  shape.lineTo(hw - c, hd);
+  shape.lineTo(-hw + c, hd);
+  shape.lineTo(-hw, hd - c);
+  shape.lineTo(-hw, -hd + c);
+  shape.closePath();
+  return shape;
+}
+
 export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
   caseId,
   rarity,
@@ -105,7 +122,7 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
     const hemi = new THREE.HemisphereLight(0x88b4ff, 0x1b1526, 0.85);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xffe7cc, 2.1);
+    const keyLight = new THREE.DirectionalLight(0xffe7cc, 2.15);
     keyLight.position.set(4.5, 7.5, 5.5);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.width = 1024;
@@ -113,7 +130,7 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
     keyLight.shadow.bias = -0.0005;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(CASE_TRIM_HEX[caseId] ?? 0x38bdf8, 1.25);
+    const rimLight = new THREE.DirectionalLight(CASE_TRIM_HEX[caseId] ?? 0x38bdf8, 1.3);
     rimLight.position.set(-5.0, 3.2, -4.5);
     scene.add(rimLight);
 
@@ -122,7 +139,7 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
     coreLight.position.set(0, 1.05, 0.25);
     scene.add(coreLight);
 
-    // Pedestal floor + contact shadow disc (offset Y >= 0.02 + polygonOffset to prevent z-fighting)
+    // Pedestal floor + contact shadow disc
     const floorMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x0b101b,
@@ -147,7 +164,7 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
         polygonOffsetUnits: -1,
       }),
     );
-    const padRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(1.48, 1.62, 48)), padRingMat);
+    const padRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(1.48, 1.62, 64)), padRingMat);
     padRing.rotation.x = -Math.PI / 2;
     padRing.position.y = 0.025;
     scene.add(padRing);
@@ -163,12 +180,12 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
         polygonOffsetUnits: -2,
       }),
     );
-    const contactShadow = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(1.35, 32)), shadowMat);
+    const contactShadow = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(1.38, 40)), shadowMat);
     contactShadow.rotation.x = -Math.PI / 2;
     contactShadow.position.y = 0.03;
     scene.add(contactShadow);
 
-    // Composite 10-part 3D Apex Loot Crate
+    // Composite chamfered 3D Apex Loot Crate
     const crateGroup = new THREE.Group();
     scene.add(crateGroup);
 
@@ -176,23 +193,25 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
     const trimColor = CASE_TRIM_HEX[caseId] ?? 0xff3b1f;
 
     const armorMat = trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: bodyColor,
-        roughness: 0.52,
-        metalness: 0.45,
+        roughness: 0.42,
+        metalness: 0.55,
+        clearcoat: 0.45,
+        clearcoatRoughness: 0.22,
       }),
     );
     const darkMetalMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x0d121c,
-        roughness: 0.35,
+        roughness: 0.34,
         metalness: 0.85,
       }),
     );
     const brushedMetalMat = trackMat(
       new THREE.MeshPhysicalMaterial({
         color: 0x94a3b8,
-        roughness: 0.22,
+        roughness: 0.2,
         metalness: 0.92,
         clearcoat: 0.5,
       }),
@@ -206,93 +225,164 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
       }),
     );
 
-    // 1. Heavy beveled base plinth
-    const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.15, 0.16, 1.52)), darkMetalMat);
-    plinth.position.y = 0.08;
+    // 1. Chamfered heavy base plinth
+    const plinthGeo = trackGeo(
+      new THREE.ExtrudeGeometry(createChamferedBoxShape(2.14, 1.52, 0.16), {
+        depth: 0.14,
+        bevelEnabled: true,
+        bevelThickness: 0.02,
+        bevelSize: 0.02,
+        bevelSegments: 2,
+      }),
+    );
+    plinthGeo.rotateX(-Math.PI / 2);
+    const plinth = new THREE.Mesh(plinthGeo, darkMetalMat);
+    plinth.position.y = 0.02;
     plinth.castShadow = !isSoftwareGl;
     plinth.receiveShadow = true;
     crateGroup.add(plinth);
 
-    // 2. Main lower hull + inner bay cavity walls
-    const lowerHull = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.96, 0.78, 1.36)), armorMat);
-    lowerHull.position.y = 0.54;
+    // 2. Chamfered lower vault hull
+    const hullGeo = trackGeo(
+      new THREE.ExtrudeGeometry(createChamferedBoxShape(1.94, 1.34, 0.14), {
+        depth: 0.72,
+        bevelEnabled: true,
+        bevelThickness: 0.03,
+        bevelSize: 0.03,
+        bevelSegments: 2,
+      }),
+    );
+    hullGeo.rotateX(-Math.PI / 2);
+    const lowerHull = new THREE.Mesh(hullGeo, armorMat);
+    lowerHull.position.y = 0.17;
     lowerHull.castShadow = !isSoftwareGl;
+    lowerHull.receiveShadow = true;
     crateGroup.add(lowerHull);
 
-    // 3. Recessed neon energy belt around mid-chassis
-    const waistBand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.01, 0.09, 1.41)), neonTrimMat);
-    waistBand.position.y = 0.84;
+    // 3. Recessed neon energy seam belt around upper rim
+    const beltGeo = trackGeo(
+      new THREE.ExtrudeGeometry(createChamferedBoxShape(1.98, 1.38, 0.14), {
+        depth: 0.075,
+        bevelEnabled: false,
+      }),
+    );
+    beltGeo.rotateX(-Math.PI / 2);
+    const waistBand = new THREE.Mesh(beltGeo, neonTrimMat);
+    waistBand.position.y = 0.83;
     crateGroup.add(waistBand);
 
-    // 4. Four titanium corner armor pillars
-    const cornerGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.92, 0.18));
+    // 4. Four machined cylindrical/hex titanium corner armor bumpers
+    const cornerGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.12, 0.9, 8));
     const corners: Array<[number, number]> = [
-      [-0.94, -0.64],
-      [0.94, -0.64],
-      [-0.94, 0.64],
-      [0.94, 0.64],
+      [-0.92, -0.62],
+      [0.92, -0.62],
+      [-0.92, 0.62],
+      [0.92, 0.62],
     ];
     for (const [cx, cz] of corners) {
       const col = new THREE.Mesh(cornerGeo, brushedMetalMat);
-      col.position.set(cx, 0.5, cz);
+      col.position.set(cx, 0.49, cz);
       col.castShadow = !isSoftwareGl;
       crateGroup.add(col);
     }
 
-    // 5. Two articulated front latches (pivot outward when unlocking)
-    const latchGeo = trackGeo(new THREE.BoxGeometry(0.22, 0.3, 0.09));
+    // 5. Rear machined hinge knuckles
+    const hingeGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.24, 12));
+    hingeGeo.rotateZ(Math.PI / 2);
+    for (const hx of [-0.55, 0.55]) {
+      const hinge = new THREE.Mesh(hingeGeo, brushedMetalMat);
+      hinge.position.set(hx, 0.94, -0.68);
+      crateGroup.add(hinge);
+    }
+
+    // 6. Two articulated chamfered front latches
+    const latchGeo = trackGeo(
+      new THREE.ExtrudeGeometry(createChamferedBoxShape(0.2, 0.08, 0.03), {
+        depth: 0.26,
+        bevelEnabled: true,
+        bevelThickness: 0.012,
+        bevelSize: 0.012,
+        bevelSegments: 2,
+      }),
+    );
+    latchGeo.center();
     const latchL = new THREE.Mesh(latchGeo, brushedMetalMat);
     latchL.position.set(-0.46, 0.86, 0.72);
     const latchR = new THREE.Mesh(latchGeo, brushedMetalMat);
     latchR.position.set(0.46, 0.86, 0.72);
     crateGroup.add(latchL, latchR);
 
-    // 6. Articulated hinged top lid (pivots at back edge z = -0.68, y = 0.95)
+    // 7. Articulated chamfered top lid (pivots at back edge z = -0.68, y = 0.95)
     const lidPivot = new THREE.Group();
     lidPivot.position.set(0, 0.95, -0.68);
     crateGroup.add(lidPivot);
 
-    const lidMain = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.02, 0.28, 1.42)), armorMat);
-    lidMain.position.set(0, 0.14, 0.68);
+    const lidMainGeo = trackGeo(
+      new THREE.ExtrudeGeometry(createChamferedBoxShape(2.0, 1.4, 0.15), {
+        depth: 0.22,
+        bevelEnabled: true,
+        bevelThickness: 0.03,
+        bevelSize: 0.03,
+        bevelSegments: 2,
+      }),
+    );
+    lidMainGeo.rotateX(-Math.PI / 2);
+    const lidMain = new THREE.Mesh(lidMainGeo, armorMat);
+    lidMain.position.set(0, 0.02, 0.68);
     lidMain.castShadow = !isSoftwareGl;
     lidPivot.add(lidMain);
 
-    const lidCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.56, 0.12, 1.04)), darkMetalMat);
-    lidCap.position.set(0, 0.32, 0.68);
+    const lidCapGeo = trackGeo(
+      new THREE.ExtrudeGeometry(createChamferedBoxShape(1.5, 1.0, 0.12), {
+        depth: 0.09,
+        bevelEnabled: true,
+        bevelThickness: 0.02,
+        bevelSize: 0.02,
+        bevelSegments: 2,
+      }),
+    );
+    lidCapGeo.rotateX(-Math.PI / 2);
+    const lidCap = new THREE.Mesh(lidCapGeo, darkMetalMat);
+    lidCap.position.set(0, 0.27, 0.68);
     lidPivot.add(lidCap);
 
-    const lidNeonBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.36, 0.05, 0.14)), neonTrimMat);
+    const lidNeonBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.24, 0.04, 0.11)), neonTrimMat);
     lidNeonBar.position.set(0, 0.39, 0.68);
     lidPivot.add(lidNeonBar);
 
-    // 7. Interior rarity crystal core + holographic cage + vertical beam
+    // 8. Interior faceted rarity gem core + smooth counter-rotating gyroscopic rings + light beam
     const coreGroup = new THREE.Group();
     coreGroup.position.set(0, 0.65, 0);
     coreGroup.scale.setScalar(0.01);
     crateGroup.add(coreGroup);
 
     const crystalMat = trackMat(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: rarityColor,
         emissive: rarityColor,
-        emissiveIntensity: 2.2,
-        roughness: 0.12,
-        metalness: 0.25,
+        emissiveIntensity: 1.9,
+        roughness: 0.08,
+        metalness: 0.15,
+        clearcoat: 1.0,
       }),
     );
-    const crystalCore = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.4, 0)), crystalMat);
+    const crystalCore = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.36, 0)), crystalMat);
+    crystalCore.scale.set(0.88, 1.25, 0.88);
     coreGroup.add(crystalCore);
 
-    const cageMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.55,
+    const gyroRingMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xe2e8f0,
+        emissive: rarityColor,
+        emissiveIntensity: 0.5,
+        metalness: 0.9,
+        roughness: 0.15,
       }),
     );
-    const crystalCage = new THREE.Mesh(trackGeo(new THREE.IcosahedronGeometry(0.56, 0)), cageMat);
-    coreGroup.add(crystalCage);
+    const gyroRingA = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.52, 0.022, 14, 52)), gyroRingMat);
+    const gyroRingB = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.62, 0.016, 12, 52)), gyroRingMat);
+    gyroRingB.rotation.x = Math.PI / 3;
+    coreGroup.add(gyroRingA, gyroRingB);
 
     const beamMat = trackMat(
       new THREE.MeshBasicMaterial({
@@ -303,7 +393,7 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
         side: THREE.DoubleSide,
       }),
     );
-    const beamMesh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.72, 3.6, 20, 1, true)), beamMat);
+    const beamMesh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.72, 3.6, 24, 1, true)), beamMat);
     beamMesh.position.y = 1.75;
     crateGroup.add(beamMesh);
 
@@ -320,11 +410,13 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', handleResize);
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+    resizeObserver?.observe(container);
 
     const clock = new THREE.Clock();
     let elapsed = 0;
 
-    // Initial drop height
     crateGroup.position.y = prefersReducedMotion ? 0 : 1.75;
     crateGroup.rotation.y = prefersReducedMotion ? 0.32 : -0.45;
 
@@ -334,7 +426,6 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
       elapsed += dt;
       const p = Math.min(1, elapsed / totalDuration);
 
-      // Phase 1 (0..0.34): Drop onto pad + anticipation shake
       const dropEnd = 0.32;
       const latchEnd = 0.56;
 
@@ -342,7 +433,6 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
       crateGroup.position.y = THREE.MathUtils.damp(crateGroup.position.y, targetY, 18, dt);
       crateGroup.rotation.y = THREE.MathUtils.damp(crateGroup.rotation.y, 0.34, 6.5, dt);
 
-      // Shake right before opening
       if (p >= dropEnd && p < latchEnd) {
         const shakeAmp = 0.045 * Math.sin(((p - dropEnd) / (latchEnd - dropEnd)) * Math.PI);
         crateGroup.rotation.z = Math.sin(elapsed * 48) * shakeAmp;
@@ -350,7 +440,6 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
         crateGroup.rotation.z = THREE.MathUtils.damp(crateGroup.rotation.z, 0, 14, dt);
       }
 
-      // Phase 2 (0.38..1.0): Latches pop & lid springs open
       const opened = p >= 0.4;
       const targetLatchRotX = opened ? 1.15 : 0;
       const targetLatchZ = opened ? 0.88 : 0.72;
@@ -362,7 +451,6 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
       const targetLidAngle = opened ? -1.85 : 0;
       lidPivot.rotation.x = THREE.MathUtils.damp(lidPivot.rotation.x, targetLidAngle, 10.5, dt);
 
-      // Phase 3 (0.48..1.0): Rarity energy core rises & light beam flares
       const revealed = p >= 0.48;
       const targetCoreY = revealed ? 1.48 + Math.sin(elapsed * 5.2) * 0.05 : 0.65;
       const targetCoreScale = revealed ? 1.0 : 0.01;
@@ -370,15 +458,16 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
       const nextScale = THREE.MathUtils.damp(coreGroup.scale.x, targetCoreScale, 11, dt);
       coreGroup.scale.setScalar(nextScale);
       crystalCore.rotation.y += dt * 3.4;
-      crystalCage.rotation.y -= dt * 2.1;
-      crystalCage.rotation.x += dt * 1.3;
+      gyroRingA.rotation.y -= dt * 2.4;
+      gyroRingA.rotation.x += dt * 1.4;
+      gyroRingB.rotation.z += dt * 2.1;
+      gyroRingB.rotation.y += dt * 1.1;
 
       const targetLight = revealed ? 5.5 : 0;
       coreLight.intensity = THREE.MathUtils.damp(coreLight.intensity, targetLight, 10, dt);
       beamMat.opacity = THREE.MathUtils.damp(beamMat.opacity, revealed ? 0.24 : 0, 9, dt);
       beamMesh.rotation.y += dt * 1.4;
 
-      // Subtle camera push-in during reveal
       const targetCamZ = revealed ? 4.85 : 5.4;
       const targetCamY = revealed ? 2.15 : 2.35;
       camera.position.z = THREE.MathUtils.damp(camera.position.z, targetCamZ, 5, dt);
@@ -411,6 +500,7 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
       window.cancelAnimationFrame(frameId);
       cancelPendingFrame?.();
       window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
       if (envTexture) {
         envTexture.dispose();
         envTexture = null;

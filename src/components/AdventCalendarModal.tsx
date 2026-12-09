@@ -40,24 +40,24 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
   const getDayReward = (day: number) => {
     if (day === 24) {
       return {
-        coins: 1500,
+        coins: 630,
         trail: 'aurora_holiday' as TrailEffectId,
-        label: 'Christmas Snow & Tree Car Trail + 1,500 CR',
+        label: 'Christmas Snow & Tree Car Trail + 630 CR',
         badge: 'GRAND FINALE',
       };
     }
     if (day % 7 === 0) {
       return {
-        coins: 750,
+        coins: 315,
         trail: null,
-        label: 'Advent Sunday Bonus (+750 CR)',
+        label: 'Advent Sunday Bonus (+315 CR)',
         badge: 'SUNDAY',
       };
     }
     return {
-      coins: 300,
+      coins: 126,
       trail: null,
-      label: `Day ${day} Holiday Gift (+300 CR)`,
+      label: `Day ${day} Holiday Gift (+126 CR)`,
       badge: 'DAILY',
     };
   };
@@ -130,7 +130,7 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
 
     setNoticeTone('success');
     if (day === 24) {
-      setNotice('Door #24 unlocked — Christmas Snow & Tree Car Trail equipped + 1,500 CR');
+      setNotice('Door #24 unlocked — Christmas Snow & Tree Car Trail equipped + 630 CR');
     } else {
       setNotice(`Door #${day} opened — claimed ${reward.label}`);
     }
@@ -214,7 +214,7 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
                   </div>
                 </div>
                 <span className="font-mono text-xs font-semibold text-amber-300 tabular-nums shrink-0">
-                  +1,500 CR
+                  +630 CR
                 </span>
               </div>
 
@@ -411,7 +411,7 @@ export const AdventCalendarModal: React.FC<AdventCalendarModalProps> = ({
                       ) : (
                         <span className="inline-flex items-center gap-1 font-mono text-[10px] text-amber-300 tabular-nums">
                           <Coins className="h-2.5 w-2.5" strokeWidth={1.75} />
-                          {isSunday ? '750' : '300'}
+                          {isSunday ? '315' : '126'}
                         </span>
                       )}
                     </div>

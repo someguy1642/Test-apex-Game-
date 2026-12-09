@@ -3940,7 +3940,7 @@ export class RaceSimulationEngine {
     };
     this.callbacks.onRaceFinished(
       standings,
-      playerStanding?.rewardCoins ?? 150,
+      playerStanding?.rewardCoins ?? applyCreditEarnRate(150),
       player.bestLapMs,
       missionStats,
     );
