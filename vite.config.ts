@@ -11,6 +11,27 @@ export default defineConfig(() => {
         '@': import.meta.dirname,
       },
     },
+    build: {
+      // Split the 2.6 MB entry chunk: the menu needs three + react at once,
+      // firebase and UI libraries load on their own, and the click-only
+      // modals are fetched only when they open.
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'three', test: /node_modules[\\/]three[\\/]/, priority: 30 },
+              { name: 'firebase', test: /node_modules[\\/](firebase|@firebase)[\\/]/, priority: 25 },
+              { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 25 },
+              {
+                name: 'ui',
+                test: /node_modules[\\/](lucide-react|socket\.io-client|engine\.io-client|motion)[\\/]/,
+                priority: 10,
+              },
+            ],
+          },
+        },
+      },
+    },
     server: {
       allowedHosts: true as const,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

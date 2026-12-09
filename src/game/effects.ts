@@ -113,6 +113,7 @@ export class RaceEffectsManager {
   private skidCursor = 0;
 
   private empRings: EmpRingItem[] = [];
+  private empRingFree: THREE.Mesh[] = [];
   private empGeo: THREE.RingGeometry;
 
   private missileGeoFuselage: THREE.LatheGeometry;
@@ -553,16 +554,25 @@ export class RaceEffectsManager {
   }
 
   public spawnEmpRing(origin: THREE.Vector3): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x00f0ff,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(this.empGeo, mat);
+    // Reuse a finished ring (mesh + material) so an EMP blast never allocates
+    // a material or compiles a shader in the middle of a race.
+    let mesh = this.empRingFree.pop();
+    if (!mesh) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x00f0ff,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      mesh = new THREE.Mesh(this.empGeo, mat);
+    }
+    const mat = mesh.material as THREE.MeshBasicMaterial;
+    mat.opacity = 0.9;
+    mesh.scale.set(1, 1, 1);
     mesh.position.copy(origin);
     mesh.position.y += 0.35;
+    mesh.visible = true;
     this.scene.add(mesh);
     this.empRings.push({ mesh, life: 0.65, maxLife: 0.65 });
   }
@@ -788,7 +798,8 @@ export class RaceEffectsManager {
       ring.life -= dt;
       if (ring.life <= 0) {
         this.scene.remove(ring.mesh);
-        (ring.mesh.material as THREE.Material).dispose();
+        ring.mesh.visible = false;
+        this.empRingFree.push(ring.mesh);
         this.empRings.splice(i, 1);
       } else {
         const progress = 1 - ring.life / ring.maxLife;
@@ -824,10 +835,14 @@ export class RaceEffectsManager {
     this.skidPool.forEach((s) => this.scene.remove(s.mesh));
     this.skidGeo.dispose();
     this.skidMat.dispose();
+    const empMeshes = new Set<THREE.Mesh>(this.empRingFree);
     this.empRings.forEach((r) => {
       this.scene.remove(r.mesh);
-      (r.mesh.material as THREE.Material).dispose();
+      empMeshes.add(r.mesh);
     });
+    empMeshes.forEach((mesh) => (mesh.material as THREE.Material).dispose());
+    this.empRings.length = 0;
+    this.empRingFree.length = 0;
     this.empGeo.dispose();
     this.missileGeoFuselage.dispose();
     this.missileGeoTip.dispose();

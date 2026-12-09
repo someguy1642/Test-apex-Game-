@@ -29,7 +29,7 @@ import type {
 import { applyCreditEarnRate, computeCarStats, DEFAULT_CUSTOMIZATION, DEFAULT_TUNING, PODIUM_REWARDS, type ComputedCarStats } from './catalog';
 import { DEFAULT_TRACK_MAP_ID, getTrackMapConfig } from './maps';
 import { createProceduralTextures, type ProceduralTextureSet } from './materials';
-import { buildCarRig, preloadPublicCarModels, type CarRig } from './carMesh';
+import { buildCarRig, prefetchRaceAssets, preloadPublicCarModels, type CarRig } from './carMesh';
 import { createTrackWorld, TRACK_HALF_WIDTH, TRACK_SAMPLES, TOTAL_CHECKPOINTS, type TrackWorld } from './track';
 import {
   buildMilitaryJetRig,
@@ -249,6 +249,21 @@ const _q2 = new THREE.Quaternion();
 const _m1 = new THREE.Matrix4();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _projVec = new THREE.Vector3();
+// Reused per-frame options so a race never builds a new object per racer per frame.
+const _visOpts = {
+  dt: 0,
+  speed: 0,
+  steerAngle: 0,
+  pitch: 0,
+  roll: 0,
+  bounceY: 0,
+  nitroActive: false,
+  shieldActive: false,
+  braking: false,
+  spinning: false,
+  phaseWarpActive: false,
+};
+const _jetVisOpts = { dt: 0, throttle: 0, afterburner: false, airborne: false };
 
 export interface RaceEngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
@@ -373,6 +388,8 @@ export class RaceSimulationEngine {
   private hitstopTimer = 0;
   private netSyncAccum = 0;
   private hudAccum = 0;
+  // Reused by the 20 Hz HUD snapshot so each tick does not copy and sort the racer list.
+  private hudSortedScratch: RacerEntity[] = [];
   private playerRpmRatio = 0.14;
   private playerGear = 1;
   private playerSmoothedSteer = 0;
@@ -416,6 +433,16 @@ export class RaceSimulationEngine {
     this.container = container;
     this.callbacks = callbacks;
     preloadPublicCarModels();
+    // Warm every car model and holiday prop while the menu is idle, so no model
+    // is fetched, parsed or uploaded after the race starts.
+    const idleCallback = (
+      window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }
+    ).requestIdleCallback;
+    if (typeof idleCallback === 'function') {
+      idleCallback(() => prefetchRaceAssets(), { timeout: 4000 });
+    } else {
+      window.setTimeout(() => prefetchRaceAssets(), 1500);
+    }
     const glSetup = createConfiguredRenderer(container, callbacks.onContextLost);
     this.renderer = glSetup.renderer;
     this.isSoftwareGl = glSetup.isSoftwareGl;
@@ -2033,18 +2060,18 @@ export class RaceSimulationEngine {
     _v1.set(grid.position.x, grid.position.y + 0.9, grid.position.z);
     this.camera.lookAt(_v1);
     if (this.titleCarRig) {
-      this.titleCarRig.updateVisuals({
-        dt,
-        speed: 0,
-        steerAngle: Math.sin(this.elapsed * 0.8) * 0.25,
-        pitch: 0,
-        roll: 0,
-        bounceY: Math.sin(this.elapsed * 2.4) * 0.015,
-        nitroActive: false,
-        shieldActive: false,
-        braking: false,
-        spinning: false,
-      });
+      _visOpts.dt = dt;
+      _visOpts.speed = 0;
+      _visOpts.steerAngle = Math.sin(this.elapsed * 0.8) * 0.25;
+      _visOpts.pitch = 0;
+      _visOpts.roll = 0;
+      _visOpts.bounceY = Math.sin(this.elapsed * 2.4) * 0.015;
+      _visOpts.nitroActive = false;
+      _visOpts.shieldActive = false;
+      _visOpts.braking = false;
+      _visOpts.spinning = false;
+      _visOpts.phaseWarpActive = false;
+      this.titleCarRig.updateVisuals(_visOpts);
     }
   }
 
@@ -2160,12 +2187,11 @@ export class RaceSimulationEngine {
         r.remoteJetRig.root.visible = true;
         r.remoteJetRig.root.position.copy(r.pos);
         r.remoteJetRig.root.quaternion.copy(r.quat);
-        r.remoteJetRig.updateVisuals({
-          dt,
-          throttle: Math.min(1, r.speed / 100),
-          afterburner: r.speed > 85,
-          airborne: true,
-        });
+        _jetVisOpts.dt = dt;
+        _jetVisOpts.throttle = Math.min(1, r.speed / 100);
+        _jetVisOpts.afterburner = r.speed > 85;
+        _jetVisOpts.airborne = true;
+        r.remoteJetRig.updateVisuals(_jetVisOpts);
         continue;
       } else if (r.remoteJetRig) {
         r.remoteJetRig.root.visible = false;
@@ -2193,19 +2219,18 @@ export class RaceSimulationEngine {
       const pitch = THREE.MathUtils.clamp((r.nitroTimer > 0 ? 0.05 : 0) + (isBraking ? -0.05 : 0), -0.08, 0.08);
       const roll = THREE.MathUtils.clamp(-r.steerAngle * (r.speed / 60) * 0.14, -0.14, 0.14);
 
-      r.rig.updateVisuals({
-        dt,
-        speed: r.speed,
-        steerAngle: r.steerAngle,
-        pitch,
-        roll,
-        bounceY: r.suspensionBounce,
-        nitroActive: r.nitroTimer > 0 || r.phaseWarpTimer > 0,
-        shieldActive: r.shieldTimer > 0,
-        braking: isBraking,
-        spinning: r.spinTimer > 0,
-        phaseWarpActive: r.phaseWarpTimer > 0,
-      });
+      _visOpts.dt = dt;
+      _visOpts.speed = r.speed;
+      _visOpts.steerAngle = r.steerAngle;
+      _visOpts.pitch = pitch;
+      _visOpts.roll = roll;
+      _visOpts.bounceY = r.suspensionBounce;
+      _visOpts.nitroActive = r.nitroTimer > 0 || r.phaseWarpTimer > 0;
+      _visOpts.shieldActive = r.shieldTimer > 0;
+      _visOpts.braking = isBraking;
+      _visOpts.spinning = r.spinTimer > 0;
+      _visOpts.phaseWarpActive = r.phaseWarpTimer > 0;
+      r.rig.updateVisuals(_visOpts);
 
       // Drift sparks & tire skid marks
       if (r.isDrifting && r.grounded && r.speed > 18) {
@@ -2338,18 +2363,18 @@ export class RaceSimulationEngine {
         _q1.set(a.q[0], a.q[1], a.q[2], a.q[3]);
         _q2.set(b.q[0], b.q[1], b.q[2], b.q[3]);
         this.ghostRig.root.quaternion.copy(_q1).slerp(_q2, alpha);
-        this.ghostRig.updateVisuals({
-          dt,
-          speed: 55,
-          steerAngle: 0,
-          pitch: 0,
-          roll: 0,
-          bounceY: 0,
-          nitroActive: false,
-          shieldActive: false,
-          braking: false,
-          spinning: false,
-        });
+        _visOpts.dt = dt;
+        _visOpts.speed = 55;
+        _visOpts.steerAngle = 0;
+        _visOpts.pitch = 0;
+        _visOpts.roll = 0;
+        _visOpts.bounceY = 0;
+        _visOpts.nitroActive = false;
+        _visOpts.shieldActive = false;
+        _visOpts.braking = false;
+        _visOpts.spinning = false;
+        _visOpts.phaseWarpActive = false;
+        this.ghostRig.updateVisuals(_visOpts);
       }
     }
 
@@ -4064,7 +4089,10 @@ export class RaceSimulationEngine {
     countdownText: string | null,
     countdownActive: boolean,
   ): void {
-    const sorted = [...this.racers].sort((a, b) => {
+    const sorted = this.hudSortedScratch;
+    sorted.length = 0;
+    for (const racer of this.racers) sorted.push(racer);
+    sorted.sort((a, b) => {
       if (a.finished && b.finished) return (a.finishTimeMs ?? 0) - (b.finishTimeMs ?? 0);
       if (a.finished) return -1;
       if (b.finished) return 1;
@@ -4515,12 +4543,11 @@ export class RaceSimulationEngine {
         ent.jetRig.root.position.copy(ent.pos);
         ent.jetRig.root.quaternion.copy(ent.quat);
         ent.jetRig.root.scale.setScalar(ent.scale);
-        ent.jetRig.updateVisuals({
-          dt: animDt,
-          throttle: Math.min(1, Math.abs(ent.speed) / 100),
-          afterburner: ent.nitro || ent.speed > 85,
-          airborne: true,
-        });
+        _jetVisOpts.dt = animDt;
+        _jetVisOpts.throttle = Math.min(1, Math.abs(ent.speed) / 100);
+        _jetVisOpts.afterburner = ent.nitro || ent.speed > 85;
+        _jetVisOpts.airborne = true;
+        ent.jetRig.updateVisuals(_jetVisOpts);
       } else {
         if (ent.jetRig) ent.jetRig.root.visible = false;
         ent.rig.root.visible = true;
@@ -4529,18 +4556,18 @@ export class RaceSimulationEngine {
         ent.rig.root.scale.setScalar(ent.scale);
         const pitch = ent.nitro ? 0.045 : 0;
         const roll = THREE.MathUtils.clamp(-ent.steerAngle * (ent.speed / 60) * 0.14, -0.14, 0.14);
-        ent.rig.updateVisuals({
-          dt: animDt,
-          speed: ent.speed,
-          steerAngle: ent.steerAngle,
-          pitch,
-          roll,
-          bounceY: 0,
-          nitroActive: ent.nitro,
-          shieldActive: ent.shield,
-          braking: false,
-          spinning: ent.spinning,
-        });
+        _visOpts.dt = animDt;
+        _visOpts.speed = ent.speed;
+        _visOpts.steerAngle = ent.steerAngle;
+        _visOpts.pitch = pitch;
+        _visOpts.roll = roll;
+        _visOpts.bounceY = 0;
+        _visOpts.nitroActive = ent.nitro;
+        _visOpts.shieldActive = ent.shield;
+        _visOpts.braking = false;
+        _visOpts.spinning = ent.spinning;
+        _visOpts.phaseWarpActive = false;
+        ent.rig.updateVisuals(_visOpts);
 
         if (this.replayPlaying && ent.drifting && ent.speed > 18) {
           ent.skidAccum += animDt;
