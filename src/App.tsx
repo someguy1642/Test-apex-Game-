@@ -1,4 +1,4 @@
-import { type ChangeEvent, useEffect, useRef, useState, useCallback } from 'react';
+import { type ChangeEvent, Suspense, lazy, useEffect, useRef, useState, useCallback } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import {
   Play,
@@ -148,15 +148,24 @@ import { NamePickerModal } from './components/NamePickerModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { GlobalLeaderboardCard } from './components/GlobalLeaderboardCard';
 import { ReplayOverlay } from './components/ReplayOverlay';
-import { CaseOpeningModal } from './components/CaseOpeningModal';
+// Click-only modals: loaded on demand so the menu bundle stays small.
+const CaseOpeningModal = lazy(() =>
+  import('./components/CaseOpeningModal').then((m) => ({ default: m.CaseOpeningModal })),
+);
 import { WelcomeModal } from './components/WelcomeModal';
 import { LoginStreakCard } from './components/LoginStreakCard';
 import { LoginStreakHistoryModal } from './components/LoginStreakHistoryModal';
 import { ChristmasCountdownBanner } from './components/ChristmasCountdownBanner';
-import { ChristmasWheelModal } from './components/ChristmasWheelModal';
-import { AdventCalendarModal } from './components/AdventCalendarModal';
+const ChristmasWheelModal = lazy(() =>
+  import('./components/ChristmasWheelModal').then((m) => ({ default: m.ChristmasWheelModal })),
+);
+const AdventCalendarModal = lazy(() =>
+  import('./components/AdventCalendarModal').then((m) => ({ default: m.AdventCalendarModal })),
+);
 import { SendMoneyModal } from './components/SendMoneyModal';
-import { PresentOpeningModal } from './components/PresentOpeningModal';
+const PresentOpeningModal = lazy(() =>
+  import('./components/PresentOpeningModal').then((m) => ({ default: m.PresentOpeningModal })),
+);
 import { SnowfallOverlay } from './components/SnowfallOverlay';
 import {
   AuthGateModal,

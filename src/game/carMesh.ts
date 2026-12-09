@@ -499,6 +499,25 @@ export function preloadPublicCarModels(): void {
     getDrilledRotorTexture();
     // Wheeled cars use sculpted pro automotive meshes. The sleigh is built in code.
 }
+
+/**
+ * Downloads every race asset while the menu is idle, so a race never has to
+ * fetch, parse or upload a model after the countdown. Safe to call many times.
+ */
+export function prefetchRaceAssets(): void {
+    for (const spec of Object.values(CAR_ASSET_SPECS)) {
+        if (spec.proceduralSleigh)
+            continue;
+        loadPublicGltf(spec.url).catch(() => {
+            // A missing model keeps the current fallback mesh.
+        });
+    }
+    getSharedBaseColormapTexture();
+    getSharedShieldTexture();
+    loadHolidayProp('reindeer').catch(() => {
+        // The sleigh keeps its procedural body when the reindeer asset is missing.
+    });
+}
 /**
  * The Kenney reindeer.glb faces +Z, but the game drives toward -Z.
  * Both reindeer get this same quaternion, so they always face the sleigh's
