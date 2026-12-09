@@ -411,6 +411,9 @@ export class RaceSimulationEngine {
   // steering and throttle the player had at that moment. No AI drives it.
   private freeCamCarThrottle = 0;
   private freeCamCarSteer = 0;
+  // The race fog suits the chase view but hides the map from far away, so the
+  // free camera keeps a lighter copy and puts the race value back on exit.
+  private freeCamFogDensity: number | null = null;
   private hitstopTimer = 0;
   private netSyncAccum = 0;
   private hudAccum = 0;
@@ -1339,6 +1342,10 @@ export class RaceSimulationEngine {
     this.camera.near = 0.5;
     this.camera.far = 6000;
     this.camera.updateProjectionMatrix();
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.freeCamFogDensity = this.scene.fog.density;
+      this.scene.fog.density = Math.min(this.scene.fog.density, 0.0006);
+    }
   }
 
   private exitFreeCamera(): void {
@@ -1358,6 +1365,10 @@ export class RaceSimulationEngine {
     this.camera.near = 0.4;
     this.camera.far = 950;
     this.camera.updateProjectionMatrix();
+    if (this.freeCamFogDensity !== null && this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = this.freeCamFogDensity;
+    }
+    this.freeCamFogDensity = null;
   }
 
   private resetFreeCamKeys(): void {
