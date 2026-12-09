@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { createConfiguredRenderer, scheduleSoftwareFrame } from '../game/glUtils';
+import { createConfiguredRenderer, disposeRenderer, scheduleSoftwareFrame } from '../game/glUtils';
 
 export type CaseRarity = 'common' | 'rare' | 'epic' | 'legendary';
 
@@ -509,7 +509,7 @@ export const CaseOpening3DStage: React.FC<CaseOpening3DStageProps> = ({
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       cleanupGl();
-      renderer.dispose();
+      disposeRenderer(renderer);
       if (renderer.domElement.parentElement === container) {
         container.removeChild(renderer.domElement);
       }

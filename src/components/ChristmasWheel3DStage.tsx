@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildCarRig, type CarRig } from '../game/carMesh';
-import { createConfiguredRenderer, scheduleSoftwareFrame } from '../game/glUtils';
+import { createConfiguredRenderer, disposeRenderer, scheduleSoftwareFrame } from '../game/glUtils';
 
 export interface WheelSegmentMeta {
   index: number;
@@ -885,7 +885,7 @@ export const ChristmasWheel3DStage: React.FC<ChristmasWheel3DStageProps> = ({
       materials.forEach((m) => m.dispose());
       textures.forEach((t) => t.dispose());
       cleanupGl();
-      renderer.dispose();
+      disposeRenderer(renderer);
       if (renderer.domElement.parentElement === container) {
         container.removeChild(renderer.domElement);
       }

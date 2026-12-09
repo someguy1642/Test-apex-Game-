@@ -4,7 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import type { CarModelId, PlayerCustomization, UpgradeLevels } from '../shared/types';
 import { buildCarRig, preloadPublicCarModels, type CarRig } from './carMesh';
-import { createConfiguredRenderer, scheduleSoftwareFrame } from './glUtils';
+import { createConfiguredRenderer, disposeRenderer, scheduleSoftwareFrame } from './glUtils';
 
 export class GarageTurntableEngine {
   private container: HTMLElement;
@@ -327,7 +327,7 @@ export class GarageTurntableEngine {
       }
     });
     this.cleanupGl();
-    this.renderer.dispose();
+    disposeRenderer(this.renderer);
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
