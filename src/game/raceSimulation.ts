@@ -411,7 +411,6 @@ export class RaceSimulationEngine {
   // steering and throttle the player had at that moment. No AI drives it.
   private freeCamCarThrottle = 0;
   private freeCamCarSteer = 0;
-  private freeCamCarInput: InputState | null = null;
   private hitstopTimer = 0;
   private netSyncAccum = 0;
   private hudAccum = 0;
@@ -1336,7 +1335,6 @@ export class RaceSimulationEngine {
     this.freeCamCarThrottle =
       kbThrottle !== 0 ? kbThrottle : this.input.joystickActive ? this.input.joystickThrottle : 0;
     this.freeCamCarSteer = this.playerSmoothedSteer;
-    this.freeCamCarInput = { ...this.input };
     // The free camera can cross the whole map, so widen the far clip plane.
     this.camera.near = 0.5;
     this.camera.far = 6000;
@@ -1351,19 +1349,9 @@ export class RaceSimulationEngine {
     this.freeCamVel.set(0, 0, 0);
     this.resetFreeCamKeys();
     this.cameraShake = 0;
-    // Hand control back exactly as it was when the camera went free.
-    if (this.freeCamCarInput) {
-      this.input.forward = this.freeCamCarInput.forward;
-      this.input.backward = this.freeCamCarInput.backward;
-      this.input.left = this.freeCamCarInput.left;
-      this.input.right = this.freeCamCarInput.right;
-      this.input.drift = this.freeCamCarInput.drift;
-      this.input.joystickActive = this.freeCamCarInput.joystickActive;
-      this.input.joystickSteer = this.freeCamCarInput.joystickSteer;
-      this.input.joystickThrottle = this.freeCamCarInput.joystickThrottle;
-      this.playerSmoothedSteer = this.freeCamCarSteer;
-      this.freeCamCarInput = null;
-    }
+    // Hand control back with the keys the player holds now. Only the smoothed
+    // steering is carried over, so the car does not snap to a new angle.
+    this.playerSmoothedSteer = this.freeCamCarSteer;
     this.freeCamCarThrottle = 0;
     this.freeCamCarSteer = 0;
     // Back to the normal race camera clip planes.
