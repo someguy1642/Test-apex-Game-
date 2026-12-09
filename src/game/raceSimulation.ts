@@ -407,6 +407,11 @@ export class RaceSimulationEngine {
     up: false,
     down: false,
   };
+  // Frozen car controls while the camera is free. The car keeps the exact
+  // steering and throttle the player had at that moment. No AI drives it.
+  private freeCamCarThrottle = 0;
+  private freeCamCarSteer = 0;
+  private freeCamCarInput: InputState | null = null;
   private hitstopTimer = 0;
   private netSyncAccum = 0;
   private hudAccum = 0;
@@ -1325,8 +1330,13 @@ export class RaceSimulationEngine {
     this.freeCamDragging = false;
     this.freeCamPointerId = null;
     this.resetFreeCamKeys();
-    // Hand the car to the autopilot with no key held.
-    this.clearInputs();
+    // Freeze the player's own controls. The car coasts on the same steering and
+    // throttle it has right now; no autopilot and no AI take over.
+    const kbThrottle = (this.input.forward ? 1 : 0) - (this.input.backward ? 1 : 0);
+    this.freeCamCarThrottle =
+      kbThrottle !== 0 ? kbThrottle : this.input.joystickActive ? this.input.joystickThrottle : 0;
+    this.freeCamCarSteer = this.playerSmoothedSteer;
+    this.freeCamCarInput = { ...this.input };
   }
 
   private exitFreeCamera(): void {
@@ -1337,6 +1347,21 @@ export class RaceSimulationEngine {
     this.freeCamVel.set(0, 0, 0);
     this.resetFreeCamKeys();
     this.cameraShake = 0;
+    // Hand control back exactly as it was when the camera went free.
+    if (this.freeCamCarInput) {
+      this.input.forward = this.freeCamCarInput.forward;
+      this.input.backward = this.freeCamCarInput.backward;
+      this.input.left = this.freeCamCarInput.left;
+      this.input.right = this.freeCamCarInput.right;
+      this.input.drift = this.freeCamCarInput.drift;
+      this.input.joystickActive = this.freeCamCarInput.joystickActive;
+      this.input.joystickSteer = this.freeCamCarInput.joystickSteer;
+      this.input.joystickThrottle = this.freeCamCarInput.joystickThrottle;
+      this.playerSmoothedSteer = this.freeCamCarSteer;
+      this.freeCamCarInput = null;
+    }
+    this.freeCamCarThrottle = 0;
+    this.freeCamCarSteer = 0;
   }
 
   private resetFreeCamKeys(): void {
@@ -2693,21 +2718,26 @@ export class RaceSimulationEngine {
     let wantDrift = false;
     let wantUseItem = false;
 
-    // Under the free camera the player car drives itself with the same autopilot
-    // that spectator mode uses, so the race keeps running while the view is free.
-    if (r.isPlayer && !r.finished && !this.isSpectating && !this.freeCamActive) {
-      const kbThrottle = (this.input.forward ? 1 : 0) - (this.input.backward ? 1 : 0);
-      const kbSteer = (this.input.left ? 1 : 0) - (this.input.right ? 1 : 0);
-      throttle = kbThrottle !== 0 ? kbThrottle : this.input.joystickActive ? this.input.joystickThrottle : 0;
-      const rawSteer =
-        kbSteer !== 0 ? kbSteer : this.input.joystickActive ? this.input.joystickSteer * 0.95 : 0;
-      const steerDampRate = kbSteer !== 0 ? 11.5 : 15.0;
-      this.playerSmoothedSteer = THREE.MathUtils.damp(this.playerSmoothedSteer, rawSteer, steerDampRate, dt);
-      steerInput = this.playerSmoothedSteer;
-      wantDrift = this.input.drift;
-      if (this.input.useItemPressed) {
-        wantUseItem = true;
-        this.input.useItemPressed = false;
+    if (r.isPlayer && !r.finished && !this.isSpectating) {
+      if (this.freeCamActive) {
+        // The camera is free: keep the player's last steering and throttle and
+        // let the car coast on them. Nothing else drives it.
+        throttle = this.freeCamCarThrottle;
+        steerInput = this.freeCamCarSteer;
+      } else {
+        const kbThrottle = (this.input.forward ? 1 : 0) - (this.input.backward ? 1 : 0);
+        const kbSteer = (this.input.left ? 1 : 0) - (this.input.right ? 1 : 0);
+        throttle = kbThrottle !== 0 ? kbThrottle : this.input.joystickActive ? this.input.joystickThrottle : 0;
+        const rawSteer =
+          kbSteer !== 0 ? kbSteer : this.input.joystickActive ? this.input.joystickSteer * 0.95 : 0;
+        const steerDampRate = kbSteer !== 0 ? 11.5 : 15.0;
+        this.playerSmoothedSteer = THREE.MathUtils.damp(this.playerSmoothedSteer, rawSteer, steerDampRate, dt);
+        steerInput = this.playerSmoothedSteer;
+        wantDrift = this.input.drift;
+        if (this.input.useItemPressed) {
+          wantUseItem = true;
+          this.input.useItemPressed = false;
+        }
       }
     } else {
       // Smarter AI Navigation with Difficulty Tiers + Hazard/Item Awareness
