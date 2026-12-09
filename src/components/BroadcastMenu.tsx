@@ -22,6 +22,7 @@ const PANEL = 'bg-[#0b0d10]';
 const RULE = 'border-white/[0.09]';
 
 function formatLap(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '--:--.---';
   const minutes = Math.floor(ms / 60000);
   const seconds = Math.floor((ms % 60000) / 1000);
   const millis = Math.floor(ms % 1000);
@@ -75,15 +76,19 @@ export const BroadcastMenu: React.FC<BroadcastMenuProps> = ({
   onEditName,
 }) => {
   const raceMap = getTrackMapConfig(selectedMapId);
-  const accent = CIRCUIT_ACCENT[selectedMapId];
+  const accent = CIRCUIT_ACCENT[selectedMapId] ?? CIRCUIT_ACCENT.christmas;
+  // Data can arrive late or incomplete. Every value below falls back to a plain default.
+  const coins = Number.isFinite(profile?.coins) ? Math.max(0, Math.floor(profile.coins)) : 0;
+  const driverName = profile?.playerName?.trim() || 'GUEST';
 
   const timingRows = useMemo(() => {
-    const rows = leaderboard
-      .map((entry) => ({ entry, lapMs: entry.bestLapsByMap?.[selectedMapId] ?? null }))
-      .filter(
-        (row): row is { entry: LeaderboardEntry; lapMs: number } =>
-          typeof row.lapMs === 'number' && row.lapMs > 0,
-      )
+    const rows = (Array.isArray(leaderboard) ? leaderboard : [])
+      .filter((entry): entry is LeaderboardEntry => Boolean(entry) && typeof entry === 'object')
+      .map((entry) => ({
+        entry,
+        lapMs: Number(entry.bestLapsByMap?.[selectedMapId]),
+      }))
+      .filter((row) => Number.isFinite(row.lapMs) && row.lapMs > 0)
       .sort((a, b) => a.lapMs - b.lapMs)
       .slice(0, 5);
     return Array.from({ length: 5 }, (_, index) => rows[index] ?? null);
@@ -119,7 +124,7 @@ export const BroadcastMenu: React.FC<BroadcastMenuProps> = ({
 
           <div className="flex shrink-0 items-center gap-3">
             <span className="font-display text-[13px] font-bold uppercase tracking-[0.02em] text-[#eef0f5]">
-              {profile.coins.toLocaleString()} <span className="text-[#646b78]">CR</span>
+              {coins.toLocaleString()} <span className="text-[#646b78]">CR</span>
             </span>
             <span
               className="h-4 w-px"
@@ -134,7 +139,7 @@ export const BroadcastMenu: React.FC<BroadcastMenuProps> = ({
                   title="Change driver callsign"
                   className="text-[11px] font-medium text-[#a1a7b3] hover:text-[#eef0f5]"
                 >
-                  {profile.playerName}
+                  {driverName}
                 </button>
                 <button
                   type="button"
@@ -258,7 +263,7 @@ export const BroadcastMenu: React.FC<BroadcastMenuProps> = ({
               <ol>
                 {timingRows.map((row, index) => (
                   <li
-                    key={row?.entry.uid ?? `empty-${index}`}
+                    key={row ? (row.entry.uid ?? `row-${index}`) : `empty-${index}`}
                     className={`flex h-9 items-center gap-2 border-b ${RULE} px-4 transition-colors duration-[90ms] ease-out`}
                   >
                     <span className="w-5 shrink-0 font-display text-[12px] font-bold tracking-[0.02em] text-[#646b78]">
@@ -269,7 +274,7 @@ export const BroadcastMenu: React.FC<BroadcastMenuProps> = ({
                         row ? 'text-[#eef0f5]' : 'text-[#3d434d]'
                       }`}
                     >
-                      {row ? row.entry.playerName : '—'}
+                      {row ? (row.entry.playerName?.trim() || 'UNKNOWN') : '—'}
                     </span>
                     <span
                       className={`shrink-0 font-mono text-[11px] tabular-nums ${

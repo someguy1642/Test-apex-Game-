@@ -113,6 +113,7 @@ import {
 } from './game/multiplayerConfig';
 import { RaceHud, type TouchActionKey } from './components/RaceHud';
 import { BroadcastMenu } from './components/BroadcastMenu';
+import { MenuErrorBoundary } from './components/MenuErrorBoundary';
 import { GarageOverlay } from './components/GarageOverlay';
 import { LobbyModal } from './components/LobbyModal';
 import { PauseModal, PodiumModal } from './components/PodiumModal';
@@ -2508,6 +2509,14 @@ export default function App() {
         message: 'Network error while contacting authentication service. Check your connection and try again.',
       };
     }
+    if (code === 'auth/unauthorized-domain') {
+      return {
+        code,
+        field: 'general',
+        message: 'Sign-in is not enabled for this web address.',
+        hint: 'This preview link is not on the account sign-in list. Play as a guest here, or sign in on the main game site.',
+      };
+    }
     return {
       code: code || 'auth/unknown',
       field: 'general',
@@ -3275,6 +3284,7 @@ export default function App() {
 
       {/* MAIN MENU — broadcast layout, flat sheet over the 3D scene */}
       {screen === 'title' && !replayHud.active && (
+        <MenuErrorBoundary>
         <BroadcastMenu
           selectedMapId={selectedMapId}
           profile={profile}
@@ -3307,6 +3317,7 @@ export default function App() {
           onSignOut={() => void handleSignOut()}
           onEditName={() => setShowNamePicker(true)}
         />
+        </MenuErrorBoundary>
       )}
 
       {/* 3D GARAGE OVERLAY */}
