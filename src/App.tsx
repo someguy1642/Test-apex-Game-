@@ -2338,6 +2338,21 @@ export default function App() {
 
       if (clean.startsWith('/')) {
         const cmd = clean.split(/\s+/)[0].toLowerCase();
+        // Exact command only, and it never reaches chat: "/freecam hello"
+        // or "freecam" without the slash go out as normal messages below.
+        if (clean.toLowerCase() === '/freecam') {
+          const eng = raceEngineRef.current;
+          const toggled = screenRef.current === 'playing' && eng ? eng.toggleFreeCamera() : false;
+          if (toggled) {
+            setChatOpen(false);
+            appendLocalSystemMessage(
+              eng && eng.isFreeCameraActive()
+                ? 'Free camera on — type /freecam to exit'
+                : 'Free camera off — back on the car',
+            );
+          }
+          return;
+        }
         if (cmd === '/military' || cmd === '/base' || cmd === '/army' || cmd === '/area51') {
           setChatOpen(false);
           setShowLobby(false);

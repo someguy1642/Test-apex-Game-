@@ -1295,15 +1295,19 @@ export class RaceSimulationEngine {
     this.hudAccum = 1;
   }
 
-  /** Turns the race-only free camera on or off. Ignored outside a running race. */
-  public toggleFreeCamera(): void {
-    if (this.mode !== 'racing') return;
+  /**
+   * Turns the race-only free camera on or off. Ignored outside a running race;
+   * returns true only when the camera state changed.
+   */
+  public toggleFreeCamera(): boolean {
+    if (this.mode !== 'racing') return false;
     if (this.freeCamActive) {
       this.exitFreeCamera();
     } else {
       this.enterFreeCamera();
     }
     this.hudAccum = 1;
+    return true;
   }
 
   public isFreeCameraActive(): boolean {

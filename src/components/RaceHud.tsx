@@ -1265,7 +1265,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
       {hud.freeCam && (
         <div className="pointer-events-none fixed bottom-40 right-5 flex flex-col items-end gap-1">
           <div className="rounded-md bg-[#0b0d14]/92 border border-[#eef0f5]/24 px-3 py-1 font-mono text-[11px] font-medium text-[#eef0f5] tabular-nums whitespace-nowrap">
-            Free camera — Cmd+F to exit · {hud.freeCamSpeed ?? 0} m/s
+            Free camera — type /freecam to exit · {hud.freeCamSpeed ?? 0} m/s
           </div>
           <div className="text-right text-[10px] font-medium leading-snug text-[#eef0f5]/85 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
             Drag look · WASD · Space up · Shift down · Wheel speed
