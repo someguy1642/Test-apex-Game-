@@ -46,7 +46,7 @@ import {
   type IonStrikeActor,
   type MissileActor,
 } from './effects';
-import { createConfiguredRenderer, scheduleSoftwareFrame } from './glUtils';
+import { createConfiguredRenderer, disposeRenderer, scheduleSoftwareFrame } from './glUtils';
 import { soundFX } from './audio';
 import { areChristmasPowerupsUnlocked } from './christmasEvent';
 
@@ -647,6 +647,8 @@ export class RaceSimulationEngine {
   }
 
   public setTitleShowcase(profile: PlayerProfile): void {
+    // Leaving the race for the title must never keep the free camera alive.
+    this.exitFreeCamera();
     const custom = { ...DEFAULT_CUSTOMIZATION, ...(profile.customization ?? {}) };
     const key = `${profile.carModel}:${profile.paintColor}:${profile.upgrades.engine}-${profile.upgrades.turbo}-${profile.upgrades.handling}-${profile.upgrades.armor}:${custom.livery}:${custom.rimFinish}:${custom.underglowColor}:${custom.trailEffect ?? 'none'}`;
     if (this.mode === 'title' && this.titleCarRig && this.titleCarKey === key) {
@@ -1351,6 +1353,8 @@ export class RaceSimulationEngine {
   private exitFreeCamera(): void {
     if (!this.freeCamActive) return;
     this.freeCamActive = false;
+    // Drop the item key that was pressed while the camera was free.
+    this.input.useItemPressed = false;
     this.freeCamDragging = false;
     this.freeCamPointerId = null;
     this.freeCamVel.set(0, 0, 0);
@@ -1472,7 +1476,7 @@ export class RaceSimulationEngine {
   };
 
   private handleFreeCamWheel = (e: WheelEvent): void => {
-    if (!this.freeCamActive) return;
+    if (!this.freeCamActive || this.mode !== 'racing') return;
     e.preventDefault();
     const factor = Math.exp(-e.deltaY * 0.0015);
     this.freeCamSpeed = THREE.MathUtils.clamp(this.freeCamSpeed * factor, 4, 400);
@@ -1480,7 +1484,7 @@ export class RaceSimulationEngine {
   };
 
   private handleFreeCamKeyDown = (e: KeyboardEvent): void => {
-    if (!this.freeCamActive) return;
+    if (!this.freeCamActive || this.mode !== 'racing') return;
     const target = e.target as HTMLElement | null;
     if (
       target instanceof HTMLInputElement ||
@@ -1497,6 +1501,7 @@ export class RaceSimulationEngine {
   };
 
   private handleFreeCamKeyUp = (e: KeyboardEvent): void => {
+    if (this.mode !== 'racing') return;
     const key = this.freeCamKeyFor(e.code);
     if (key) this.freeCamKeys[key] = false;
   };
@@ -1563,6 +1568,8 @@ export class RaceSimulationEngine {
 
   public setPaused(paused: boolean): void {
     if (this.mode === 'racing' && paused) {
+      // A pause or a quit must give the mouse wheel and the fly keys back to the menus.
+      this.exitFreeCamera();
       this.mode = 'paused';
       this.pausedAtMs = Date.now();
       soundFX.setPaused(true);
@@ -2725,7 +2732,11 @@ export class RaceSimulationEngine {
     let wantDrift = false;
     let wantUseItem = false;
 
-    if (r.isPlayer && !r.finished && !this.isSpectating) {
+    if (r.finished) {
+      // A finished racer coasts on zero input and never joins the AI branch.
+      throttle = 0;
+      steerInput = 0;
+    } else if (r.isPlayer && !this.isSpectating) {
       if (this.freeCamActive) {
         // The camera is free: keep the player's last steering and throttle and
         // let the car coast on them. Nothing else drives it.
@@ -3779,6 +3790,8 @@ export class RaceSimulationEngine {
   }
 
   private updateLapProgress(r: RacerEntity, sampleIdx: number, nowMs: number): void {
+    // A finished racer never crosses the line again for a new time or a new lap.
+    if (r.finished) return;
     const cp = Math.floor((sampleIdx / TRACK_SAMPLES) * TOTAL_CHECKPOINTS);
     const diff = (cp - r.checkpoint + TOTAL_CHECKPOINTS) % TOTAL_CHECKPOINTS;
 
@@ -3816,7 +3829,9 @@ export class RaceSimulationEngine {
           if (r.isPlayer) this.lapsCompleted++;
           if (r.lap >= TOTAL_LAPS) {
             r.finished = true;
-            r.finishTimeMs = Math.max(0, nowMs - this.raceStartTimeMs);
+            if (r.finishTimeMs === null) {
+              r.finishTimeMs = Math.max(0, nowMs - this.raceStartTimeMs);
+            }
           } else {
             r.lap += 1;
             if (r.isPlayer) {
@@ -5094,7 +5109,7 @@ export class RaceSimulationEngine {
     this.effects.dispose();
     this.textures.dispose();
     this.cleanupGl();
-    this.renderer.dispose();
+    disposeRenderer(this.renderer);
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }

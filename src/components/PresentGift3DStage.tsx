@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { GiftWrapStyle } from '../shared/types';
-import { createConfiguredRenderer, scheduleSoftwareFrame } from '../game/glUtils';
+import { createConfiguredRenderer, disposeRenderer, scheduleSoftwareFrame } from '../game/glUtils';
 
 export type PresentAnimationStage = 'sealed' | 'untying' | 'burst' | 'revealed';
 
@@ -806,7 +806,7 @@ export const PresentGift3DStage: React.FC<PresentGift3DStageProps> = ({
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       cleanupGl();
-      renderer.dispose();
+      disposeRenderer(renderer);
       if (renderer.domElement.parentElement === container) {
         container.removeChild(renderer.domElement);
       }

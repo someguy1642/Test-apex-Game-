@@ -5,7 +5,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { TreePine } from 'lucide-react';
 import type { CarModelId } from '../shared/types';
 import { buildCarRig, type CarRig } from '../game/carMesh';
-import { createConfiguredRenderer, scheduleSoftwareFrame } from '../game/glUtils';
+import { createConfiguredRenderer, disposeRenderer, scheduleSoftwareFrame } from '../game/glUtils';
 
 interface AdventCalendar3DPreviewProps {
   carModel: CarModelId;
@@ -403,12 +403,12 @@ export const AdventCalendar3DPreview: React.FC<AdventCalendar3DPreviewProps> = (
       if (envTexture) envTexture.dispose();
       scene.environment = null;
       cleanupGl();
-      renderer.dispose();
+      disposeRenderer(renderer);
       if (renderer.domElement.parentElement === container) {
         container.removeChild(renderer.domElement);
       }
     };
-  }, [carModel, paintColor, trailUnlocked, trailEquipped, claimedCount]);
+  }, [carModel, paintColor, trailUnlocked, trailEquipped]);
 
   if (contextLost) {
     return (

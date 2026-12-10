@@ -27,6 +27,15 @@ export function detectSoftwareWebGL(): boolean {
   return cachedSoftwareGl ?? false;
 }
 
+/**
+ * Releases a renderer and gives its WebGL context back to the browser. Call this
+ * in every 3D teardown; a bare dispose() keeps the context alive until GC.
+ */
+export function disposeRenderer(renderer: THREE.WebGLRenderer): void {
+  renderer.dispose();
+  renderer.forceContextLoss();
+}
+
 export interface ConfiguredRendererResult {
   renderer: THREE.WebGLRenderer;
   isSoftwareGl: boolean;

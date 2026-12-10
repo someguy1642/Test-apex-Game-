@@ -428,6 +428,12 @@ export default function App() {
   const showStreakHistoryRef = useRef(showStreakHistory);
   showStreakHistoryRef.current = showStreakHistory;
 
+  const showSendMoneyRef = useRef(showSendMoney);
+  showSendMoneyRef.current = showSendMoney;
+
+  const activePresentModalOpenRef = useRef(activePresentModalOpen);
+  activePresentModalOpenRef.current = activePresentModalOpen;
+
   const authUserRef = useRef(authUser);
   authUserRef.current = authUser;
 
@@ -2020,28 +2026,15 @@ export default function App() {
         }
       }
 
-      if (
-        screenRef.current === 'title' &&
-        !replayActiveRef.current &&
-        !accountLockedRef.current &&
-        !showLobbyRef.current &&
-        !chatOpenRef.current &&
-        !showNamePickerRef.current &&
-        !adminOpenRef.current &&
-        !showCasesRef.current &&
-        !showChristmasWheelRef.current &&
-        !showAdventCalendarRef.current &&
-        !showAuthModalRef.current &&
-        !showWelcomeModalRef.current &&
-        !showStreakHistoryRef.current &&
-        (e.code === 'Enter' || e.code === 'Space')
-      ) {
-        e.preventDefault();
-        startSoloOrLobbyRace();
-        return;
-      }
-
       if (e.code === 'Escape') {
+        if (activePresentModalOpenRef.current) {
+          setActivePresentModalOpen(false);
+          return;
+        }
+        if (showSendMoneyRef.current) {
+          setShowSendMoney(false);
+          return;
+        }
         if (showStreakHistoryRef.current) {
           setShowStreakHistory(false);
           return;
@@ -2090,6 +2083,8 @@ export default function App() {
         if (screenRef.current === 'playing') {
           raceEngineRef.current?.setPaused(true);
           raceEngineRef.current?.clearInputs();
+          // The pause overlay keeps the last HUD snapshot; drop the free-camera hint now.
+          setHud((prev) => (prev.freeCam ? { ...prev, freeCam: false, freeCamSpeed: 0 } : prev));
           setScreen('paused');
         } else if (screenRef.current === 'paused') {
           raceEngineRef.current?.setPaused(false);
@@ -2134,6 +2129,38 @@ export default function App() {
         return;
       }
 
+      // Any open modal or panel owns the keyboard. Enter or Space on one of its
+      // buttons must not start a race behind it.
+      if (
+        showLobbyRef.current ||
+        chatOpenRef.current ||
+        showNamePickerRef.current ||
+        adminOpenRef.current ||
+        showCasesRef.current ||
+        showChristmasWheelRef.current ||
+        showAdventCalendarRef.current ||
+        showAuthModalRef.current ||
+        showWelcomeModalRef.current ||
+        showStreakHistoryRef.current ||
+        trollOpenRef.current ||
+        trackMapOpenRef.current ||
+        showSendMoneyRef.current ||
+        activePresentModalOpenRef.current
+      ) {
+        return;
+      }
+
+      if (
+        screenRef.current === 'title' &&
+        !replayActiveRef.current &&
+        !accountLockedRef.current &&
+        (e.code === 'Enter' || e.code === 'Space')
+      ) {
+        e.preventDefault();
+        startSoloOrLobbyRace();
+        return;
+      }
+
       if (screenRef.current !== 'playing') return;
 
       const eng = raceEngineRef.current;
@@ -2155,7 +2182,8 @@ export default function App() {
       }
       if ((e.code === 'Space' || e.code === 'KeyE') && !e.repeat) {
         e.preventDefault();
-        eng.setInput({ useItemPressed: true });
+        // Space flies the free camera up; it must not queue a power-up.
+        if (!eng.isFreeCameraActive()) eng.setInput({ useItemPressed: true });
       }
     };
 
@@ -2181,6 +2209,7 @@ export default function App() {
         raceEngineRef.current?.clearInputs();
         if (screenRef.current === 'playing' && !isMultiRaceActiveRef.current && !isTrackWaitRef.current) {
           raceEngineRef.current?.setPaused(true);
+          setHud((prev) => (prev.freeCam ? { ...prev, freeCam: false, freeCamSpeed: 0 } : prev));
           setScreen('paused');
         }
       }
@@ -2254,6 +2283,7 @@ export default function App() {
     setTrackMapOpen(false);
     raceEngineRef.current?.setPaused(true);
     raceEngineRef.current?.clearInputs();
+    setHud((prev) => (prev.freeCam ? { ...prev, freeCam: false, freeCamSpeed: 0 } : prev));
     setScreen('paused');
   }, []);
   const handleOpenChristmasWheel = useCallback(() => {
@@ -2942,6 +2972,10 @@ export default function App() {
     pendingWaitersRef.current = [];
     if (socketRef.current?.connected) {
       socketRef.current.emit('race:return_lobby');
+    }
+    // The free camera belongs to the race. Never leave it on for the title menus.
+    if (raceEngineRef.current?.isFreeCameraActive()) {
+      raceEngineRef.current.toggleFreeCamera();
     }
     setActiveReplayData(null);
     setReplayHud(INITIAL_REPLAY_HUD);
