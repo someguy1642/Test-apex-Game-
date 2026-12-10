@@ -380,6 +380,60 @@ const CAR_ASSET_SPECS: Record<CarModelId, CarAssetSpec> = {
         targetLength: 4.45,
     },
 };
+/**
+ * Preview switch for the player car only.
+ *   true  -> draw the real CC0 GT Race Car GLB below
+ *   false -> draw the procedural car from proCarGeometry (kept, unchanged)
+ * The bots, the ghost car and the replay keep the procedural car.
+ */
+export const REALISTIC_PLAYER_CAR = true;
+const REALISTIC_CAR_URL = './assets/models/cars/gt-race-car.glb';
+/** The GLB nose points at +Z, the game drives toward -Z. */
+const REALISTIC_CAR_FACING_Y = Math.PI;
+/**
+ * The player car is always red with two white racing lines.
+ * The stripes are described in the model's own units (metres before the fit scale)
+ * and run along the car, so they cross the hood, the roof and the tail on both sides
+ * of the centre line.
+ */
+// A red this deep stays red after the renderer's tone mapping and bright showroom light.
+// Linear (1, 0, 0) washes out to orange there.
+const LIVERY_RED: [number, number, number] = [0.62, 0.0, 0.006];
+const LIVERY_WHITE: [number, number, number] = [1, 1, 1];
+const LIVERY_STRIPE_INNER = 0.052;
+const LIVERY_STRIPE_OUTER = 0.118;
+const LIVERY_STRIPE_EDGE = 0.008;
+function applyRealisticLivery(material: THREE.MeshStandardMaterial) {
+    material.color.set(0xffffff);
+    // Almost no metal and a matte finish: a white sheen would lighten the red to orange.
+    material.metalness = 0.04;
+    material.roughness = 0.62;
+    material.envMapIntensity = 0.55;
+    // Three.js caches render programs without looking at onBeforeCompile, so the body
+    // needs its own cache key. Without it the untouched wheel material shares the
+    // body program and the red paint never shows.
+    material.customProgramCacheKey = () => 'apex-gt-livery-v1';
+    const glsl = (c: [number, number, number]) => `vec3(${c[0].toFixed(3)}, ${c[1].toFixed(3)}, ${c[2].toFixed(3)})`;
+    material.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLiveryPos = position;');
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;')
+            .replace('#include <color_fragment>', `#include <color_fragment>
+        float liveryLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        // The atlas is stored in sRGB, so the shader sees linear values: the orange paint
+        // lands near 0.2 and the black glass, vents and grilles stay under 0.05.
+        float paintMask = smoothstep(0.03, 0.09, liveryLum);
+        float stripeAxis = abs(vLiveryPos.x);
+        float stripeMask = smoothstep(${LIVERY_STRIPE_INNER.toFixed(3)}, ${(LIVERY_STRIPE_INNER + LIVERY_STRIPE_EDGE).toFixed(3)}, stripeAxis)
+            - smoothstep(${(LIVERY_STRIPE_OUTER - LIVERY_STRIPE_EDGE).toFixed(3)}, ${LIVERY_STRIPE_OUTER.toFixed(3)}, stripeAxis);
+        vec3 liveryColour = mix(${glsl(LIVERY_RED)}, ${glsl(LIVERY_WHITE)}, stripeMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, liveryColour, paintMask);`);
+    };
+    material.needsUpdate = true;
+}
+
 const gltfLoader = new GLTFLoader();
 const gltfPromises = new Map<string, Promise<GLTF>>();
 const resolvedGltfs = new Map<string, GLTF>();
@@ -497,7 +551,11 @@ export function preloadPublicCarModels(): void {
     getCarPaintFlakeNormalTexture();
     getTireTreadTexture();
     getDrilledRotorTexture();
-    // Wheeled cars use sculpted pro automotive meshes. The sleigh is built in code.
+    if (REALISTIC_PLAYER_CAR) {
+        loadPublicGltf(REALISTIC_CAR_URL).catch(() => {
+            // A missing file falls back to no body, then the procedural car when the flag is off.
+        });
+    }
 }
 
 /**
@@ -510,6 +568,11 @@ export function prefetchRaceAssets(): void {
             continue;
         loadPublicGltf(spec.url).catch(() => {
             // A missing model keeps the current fallback mesh.
+        });
+    }
+    if (REALISTIC_PLAYER_CAR) {
+        loadPublicGltf(REALISTIC_CAR_URL).catch(() => {
+            // Keep the preview car absent rather than blocking the race.
         });
     }
     getSharedBaseColormapTexture();
@@ -638,10 +701,13 @@ export function buildCarRig(options: {
   customization?: PlayerCustomization;
   isSoftwareGl: boolean;
   contactShadowMap?: THREE.Texture;
+  /** Draw the realistic GLB body instead of the procedural body. Player only. */
+  realistic?: boolean;
   onModelLoaded?: () => void;
 }): CarRig {
-    const { carModel, paintColor, upgrades, customization, isSoftwareGl, contactShadowMap, onModelLoaded } = options;
+    const { carModel, paintColor, upgrades, customization, isSoftwareGl, contactShadowMap, realistic, onModelLoaded } = options;
     const spec = CAR_ASSET_SPECS[carModel] ?? CAR_ASSET_SPECS.viper;
+    const useRealisticCar = Boolean(realistic && REALISTIC_PLAYER_CAR && !spec.noWheels);
     preloadPublicCarModels();
     const root = new THREE.Group();
     const bodyGroup = new THREE.Group();
@@ -868,6 +934,8 @@ export function buildCarRig(options: {
     ];
     const wheels: THREE.Group[] = [];
     const frontPivots: THREE.Group[] = [];
+    // Radius used for the visual wheel spin. The realistic car sets its own size.
+    let visualWheelRadius = spec.wheelRadius;
     const wheelPivotsByName = new Map<string, { pivot: THREE.Group; spin: THREE.Group }>();
     const preservedGltfMaterials: THREE.Material[] = [];
     const fallbackChassisGroup = new THREE.Group();
@@ -929,7 +997,7 @@ export function buildCarRig(options: {
             }
         });
     }
-    else {
+    else if (!useRealisticCar) {
         // Sculpted Pro Automotive Chassis + Deep-Dish Forged Alloy Wheels
         buildProCarBody({
             carModel,
@@ -1384,6 +1452,10 @@ export function buildCarRig(options: {
             detailGroup.add(tCamBar);
         }
     }
+    // The GLB has its own aero and wheels, so the procedural add-ons stay hidden in preview mode.
+    if (useRealisticCar) {
+        detailGroup.visible = false;
+    }
     // 8. Chassis Nitro Underglow Strips
     const underglowGeo = trackGeo(new THREE.PlaneGeometry(spec.width * 0.7, spec.length * 0.72));
     underglowGeo.rotateX(-Math.PI / 2);
@@ -1557,8 +1629,99 @@ export function buildCarRig(options: {
         bodyGroup.add(chassisWrapper);
         onModelLoaded?.();
     };
+    // === Real CC0 GT body for the player car (preview) ===
+    // The GLB holds one node per part: Body plus Wheel_FL, Wheel_FR, Wheel_RL and Wheel_RR.
+    // Each wheel node sits on its own axle, so the game can spin and steer it exactly like
+    // the procedural wheels.
+    const attachRealisticBody = (gltf: GLTF) => {
+        if (disposed)
+            return;
+        const clonedRoot = gltf.scene.clone(true);
+        // Measure the whole car first: its lowest point is the tyre contact patch.
+        const rawBox = new THREE.Box3().setFromObject(clonedRoot);
+        const rawSize = new THREE.Vector3();
+        const rawCenter = new THREE.Vector3();
+        rawBox.getSize(rawSize);
+        rawBox.getCenter(rawCenter);
+        const fitScale = spec.length / Math.max(0.01, rawSize.z);
+        const chassisWrapper = new THREE.Group();
+        chassisWrapper.rotation.y = REALISTIC_CAR_FACING_Y;
+        chassisWrapper.scale.setScalar(fitScale);
+        const modelSpace = new THREE.Group();
+        // Centre the model on the root and put its lowest point (the tyres) on the ground.
+        modelSpace.position.set(-rawCenter.x, -rawBox.min.y, -rawCenter.z);
+        chassisWrapper.add(modelSpace);
+        const meshes: THREE.Mesh[] = [];
+        clonedRoot.traverse((obj: THREE.Object3D) => {
+            if ((obj as THREE.Mesh).isMesh)
+                meshes.push(obj as THREE.Mesh);
+        });
+        let wheelMaterial: THREE.MeshStandardMaterial | null = null;
+        for (const mesh of meshes) {
+            const source = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial | undefined;
+            if (!source)
+                continue;
+            if (mesh.name === 'Body') {
+                // One clone per rig, so the red paint and the white lines belong to this car only.
+                const bodyMaterial = trackMat(source.clone() as THREE.MeshStandardMaterial);
+                applyRealisticLivery(bodyMaterial);
+                mesh.material = bodyMaterial;
+                mesh.castShadow = !isSoftwareGl;
+                mesh.receiveShadow = true;
+                mesh.position.set(0, 0, 0);
+                modelSpace.add(mesh);
+                continue;
+            }
+            if (!mesh.name.startsWith('Wheel_'))
+                continue;
+            // The wheels keep the model's own material and texture, cloned once for all four.
+            if (!wheelMaterial) {
+                wheelMaterial = trackMat(source.clone() as THREE.MeshStandardMaterial);
+                wheelMaterial.envMapIntensity = 1.15;
+                // The model has a bright trim surface inside the front arches. Darkening the
+                // wheel material keeps the tyres and rims readable and turns that trim into
+                // shadow instead of a white fan beside the red body.
+                wheelMaterial.color.setHex(0x5f646b);
+                wheelMaterial.roughness = 0.62;
+                if (mesh.geometry) {
+                    mesh.geometry.computeBoundingBox();
+                    const wheelBox = mesh.geometry.boundingBox;
+                    if (wheelBox) {
+                        visualWheelRadius = (wheelBox.max.y - wheelBox.min.y) * 0.5 * fitScale;
+                    }
+                }
+            }
+            mesh.material = wheelMaterial;
+            mesh.castShadow = !isSoftwareGl;
+            mesh.receiveShadow = true;
+            // Steer pivot -> spin group -> wheel, the same order as the procedural car.
+            const pivot = new THREE.Group();
+            pivot.position.copy(mesh.position);
+            mesh.position.set(0, 0, 0);
+            const spin = new THREE.Group();
+            spin.add(mesh);
+            pivot.add(spin);
+            modelSpace.add(pivot);
+            wheels.push(spin);
+            if (mesh.name.startsWith('Wheel_F'))
+                frontPivots.push(pivot);
+        }
+        bodyGroup.add(chassisWrapper);
+        onModelLoaded?.();
+    };
     // Wheeled cars use sculpted pro automotive meshes. The sleigh is built in code.
-    if (spec.noWheels && !spec.proceduralSleigh) {
+    if (useRealisticCar) {
+        const cachedGltf = resolvedGltfs.get(REALISTIC_CAR_URL);
+        if (cachedGltf) {
+            attachRealisticBody(cachedGltf);
+        }
+        else {
+            void loadPublicGltf(REALISTIC_CAR_URL)
+                .then((gltf) => attachRealisticBody(gltf))
+                .catch(() => { });
+        }
+    }
+    else if (spec.noWheels && !spec.proceduralSleigh) {
         const cachedGltf = resolvedGltfs.get(spec.url);
         if (cachedGltf) {
             attachPublicGltf(cachedGltf);
@@ -1590,7 +1753,7 @@ export function buildCarRig(options: {
             redrawPaintAtlas(hex);
         },
         updateVisuals: ({ dt, speed, steerAngle, pitch, roll, bounceY, nitroActive, shieldActive, braking, spinning, }) => {
-            const wheelRotDelta = (speed / spec.wheelRadius) * dt;
+            const wheelRotDelta = (speed / visualWheelRadius) * dt;
             for (const w of wheels) {
                 w.rotation.x -= wheelRotDelta;
             }
