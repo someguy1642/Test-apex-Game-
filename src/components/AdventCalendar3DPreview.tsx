@@ -34,6 +34,7 @@ export const AdventCalendar3DPreview: React.FC<AdventCalendar3DPreviewProps> = (
     let renderer: THREE.WebGLRenderer;
     let cleanupGl: () => void;
     let isSoftwareGl = false;
+    let softwareChangeHandler: (() => void) | null = null;
 
     try {
       const setup = createConfiguredRenderer(container, () => setContextLost(true));
@@ -380,6 +381,7 @@ export const AdventCalendar3DPreview: React.FC<AdventCalendar3DPreviewProps> = (
     } else {
       const renderSw = () => {
         if (disposed) return;
+        cancelPendingFrame?.();
         updateScene(0.03);
         controls.update();
         renderer.render(scene, camera);
@@ -389,12 +391,18 @@ export const AdventCalendar3DPreview: React.FC<AdventCalendar3DPreviewProps> = (
       };
       renderSw();
       controls.addEventListener('change', renderSw);
+      softwareChangeHandler = renderSw;
     }
 
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       cancelPendingFrame?.();
+      cancelPendingFrame = null;
+      if (softwareChangeHandler) {
+        controls.removeEventListener('change', softwareChangeHandler);
+        softwareChangeHandler = null;
+      }
       window.removeEventListener('resize', handleResize);
       controls.dispose();
       demoRig.dispose();
