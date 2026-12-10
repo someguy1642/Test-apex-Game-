@@ -380,6 +380,17 @@ const CAR_ASSET_SPECS: Record<CarModelId, CarAssetSpec> = {
         targetLength: 4.45,
     },
 };
+/**
+ * Preview switch for the player car only.
+ *   true  -> draw the real CC0 GT Race Car GLB below
+ *   false -> draw the procedural car from proCarGeometry (kept, unchanged)
+ * The bots, the ghost car and the replay keep the procedural car.
+ */
+export const REALISTIC_PLAYER_CAR = true;
+const REALISTIC_CAR_URL = './assets/models/cars/gt-race-car.glb';
+/** The GLB nose points at +Z, the game drives toward -Z. */
+const REALISTIC_CAR_FACING_Y = Math.PI;
+
 const gltfLoader = new GLTFLoader();
 const gltfPromises = new Map<string, Promise<GLTF>>();
 const resolvedGltfs = new Map<string, GLTF>();
@@ -497,7 +508,11 @@ export function preloadPublicCarModels(): void {
     getCarPaintFlakeNormalTexture();
     getTireTreadTexture();
     getDrilledRotorTexture();
-    // Wheeled cars use sculpted pro automotive meshes. The sleigh is built in code.
+    if (REALISTIC_PLAYER_CAR) {
+        loadPublicGltf(REALISTIC_CAR_URL).catch(() => {
+            // A missing file falls back to no body, then the procedural car when the flag is off.
+        });
+    }
 }
 
 /**
@@ -510,6 +525,11 @@ export function prefetchRaceAssets(): void {
             continue;
         loadPublicGltf(spec.url).catch(() => {
             // A missing model keeps the current fallback mesh.
+        });
+    }
+    if (REALISTIC_PLAYER_CAR) {
+        loadPublicGltf(REALISTIC_CAR_URL).catch(() => {
+            // Keep the preview car absent rather than blocking the race.
         });
     }
     getSharedBaseColormapTexture();
@@ -638,10 +658,13 @@ export function buildCarRig(options: {
   customization?: PlayerCustomization;
   isSoftwareGl: boolean;
   contactShadowMap?: THREE.Texture;
+  /** Draw the realistic GLB body instead of the procedural body. Player only. */
+  realistic?: boolean;
   onModelLoaded?: () => void;
 }): CarRig {
-    const { carModel, paintColor, upgrades, customization, isSoftwareGl, contactShadowMap, onModelLoaded } = options;
+    const { carModel, paintColor, upgrades, customization, isSoftwareGl, contactShadowMap, realistic, onModelLoaded } = options;
     const spec = CAR_ASSET_SPECS[carModel] ?? CAR_ASSET_SPECS.viper;
+    const useRealisticCar = Boolean(realistic && REALISTIC_PLAYER_CAR && !spec.noWheels);
     preloadPublicCarModels();
     const root = new THREE.Group();
     const bodyGroup = new THREE.Group();
@@ -676,6 +699,8 @@ export function buildCarRig(options: {
     paintTex.magFilter = THREE.LinearFilter;
     let currentPaintHex = paintColor;
     let disposed = false;
+    // The GLB keeps its own texture; the team colour is a multiply on the material colour.
+    let realisticPaintMaterial: THREE.MeshStandardMaterial | null = null;
     const livery = customization?.livery ?? 'none';
     const proBlueprint: any = !spec.noWheels ? ((PRO_CAR_BLUEPRINTS as Record<string, any>)[carModel] ?? PRO_CAR_BLUEPRINTS.viper) : null;
     const useProLiveryTex = Boolean(proBlueprint && livery !== 'none');
@@ -796,6 +821,7 @@ export function buildCarRig(options: {
     const redrawPaintAtlas = (hex: string) => {
         currentPaintHex = hex;
         fallbackPaintMat.color.set(hex);
+        realisticPaintMaterial?.color.set(hex);
         if (proBlueprint) {
             if (!useProLiveryTex) {
                 paintMaterial.color.set(hex);
@@ -929,7 +955,7 @@ export function buildCarRig(options: {
             }
         });
     }
-    else {
+    else if (!useRealisticCar) {
         // Sculpted Pro Automotive Chassis + Deep-Dish Forged Alloy Wheels
         buildProCarBody({
             carModel,
@@ -1384,6 +1410,10 @@ export function buildCarRig(options: {
             detailGroup.add(tCamBar);
         }
     }
+    // The GLB has its own aero and wheels, so the procedural add-ons stay hidden in preview mode.
+    if (useRealisticCar) {
+        detailGroup.visible = false;
+    }
     // 8. Chassis Nitro Underglow Strips
     const underglowGeo = trackGeo(new THREE.PlaneGeometry(spec.width * 0.7, spec.length * 0.72));
     underglowGeo.rotateX(-Math.PI / 2);
@@ -1557,8 +1587,55 @@ export function buildCarRig(options: {
         bodyGroup.add(chassisWrapper);
         onModelLoaded?.();
     };
+    // === Real CC0 GT body for the player car (preview) ===
+    const attachRealisticBody = (gltf: GLTF) => {
+        if (disposed)
+            return;
+        const clonedRoot = gltf.scene.clone(true);
+        // Clone the GLB material once per rig so each car can take its own team colour.
+        clonedRoot.traverse((obj: THREE.Object3D) => {
+            const mesh = obj as THREE.Mesh;
+            if (!mesh.isMesh)
+                return;
+            const source = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial | undefined;
+            if (!source)
+                return;
+            const material = trackMat(source.clone() as THREE.MeshStandardMaterial);
+            material.color.set(currentPaintHex);
+            material.envMapIntensity = 1.25;
+            realisticPaintMaterial = material;
+            mesh.material = material;
+            mesh.castShadow = !isSoftwareGl;
+            mesh.receiveShadow = true;
+        });
+        const rawBox = new THREE.Box3().setFromObject(clonedRoot);
+        const rawSize = new THREE.Vector3();
+        const rawCenter = new THREE.Vector3();
+        rawBox.getSize(rawSize);
+        rawBox.getCenter(rawCenter);
+        const fitScale = spec.length / Math.max(0.01, rawSize.z);
+        const chassisWrapper = new THREE.Group();
+        chassisWrapper.rotation.y = REALISTIC_CAR_FACING_Y;
+        chassisWrapper.scale.setScalar(fitScale);
+        // Centre the model on the root and put its lowest point (the tyres) on the ground.
+        clonedRoot.position.set(-rawCenter.x, -rawBox.min.y, -rawCenter.z);
+        chassisWrapper.add(clonedRoot);
+        bodyGroup.add(chassisWrapper);
+        onModelLoaded?.();
+    };
     // Wheeled cars use sculpted pro automotive meshes. The sleigh is built in code.
-    if (spec.noWheels && !spec.proceduralSleigh) {
+    if (useRealisticCar) {
+        const cachedGltf = resolvedGltfs.get(REALISTIC_CAR_URL);
+        if (cachedGltf) {
+            attachRealisticBody(cachedGltf);
+        }
+        else {
+            void loadPublicGltf(REALISTIC_CAR_URL)
+                .then((gltf) => attachRealisticBody(gltf))
+                .catch(() => { });
+        }
+    }
+    else if (spec.noWheels && !spec.proceduralSleigh) {
         const cachedGltf = resolvedGltfs.get(spec.url);
         if (cachedGltf) {
             attachPublicGltf(cachedGltf);

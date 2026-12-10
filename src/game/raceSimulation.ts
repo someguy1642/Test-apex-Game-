@@ -677,6 +677,7 @@ export class RaceSimulationEngine {
       customization: custom,
       isSoftwareGl: this.isSoftwareGl,
       contactShadowMap: this.textures.contactShadowMap,
+      realistic: true,
     });
     const grid = this.track.getGridTransform(0);
     this.titleCarRig.root.position.copy(grid.position);
@@ -817,6 +818,7 @@ export class RaceSimulationEngine {
         customization,
         isSoftwareGl: this.isSoftwareGl,
         contactShadowMap: this.textures.contactShadowMap,
+        realistic: isPlayer,
       });
 
       const grid = this.track.getGridTransform(lp.gridSlot);
@@ -1064,6 +1066,7 @@ export class RaceSimulationEngine {
       customization: options.profile.customization,
       isSoftwareGl: this.isSoftwareGl,
       contactShadowMap: this.textures.contactShadowMap,
+      realistic: true,
     });
     const grid = this.track.getGridTransform(0);
     rig.root.position.copy(grid.position);
