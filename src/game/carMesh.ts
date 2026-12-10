@@ -390,6 +390,45 @@ export const REALISTIC_PLAYER_CAR = true;
 const REALISTIC_CAR_URL = './assets/models/cars/gt-race-car.glb';
 /** The GLB nose points at +Z, the game drives toward -Z. */
 const REALISTIC_CAR_FACING_Y = Math.PI;
+/**
+ * The player car is always red with two white racing lines.
+ * The stripes are described in the model's own units (metres before the fit scale)
+ * and run along the car, so they cross the hood, the roof and the tail on both sides
+ * of the centre line.
+ */
+const LIVERY_RED: [number, number, number] = [1, 0, 0];
+const LIVERY_WHITE: [number, number, number] = [1, 1, 1];
+const LIVERY_STRIPE_INNER = 0.052;
+const LIVERY_STRIPE_OUTER = 0.118;
+const LIVERY_STRIPE_EDGE = 0.008;
+function applyRealisticLivery(material: THREE.MeshStandardMaterial) {
+    material.color.set(0xffffff);
+    material.metalness = 0.12;
+    material.roughness = 0.5;
+    // Three.js caches render programs without looking at onBeforeCompile, so the body
+    // needs its own cache key. Without it the untouched wheel material shares the
+    // body program and the red paint never shows.
+    material.customProgramCacheKey = () => 'apex-gt-livery-v1';
+    const glsl = (c: [number, number, number]) => `vec3(${c[0].toFixed(3)}, ${c[1].toFixed(3)}, ${c[2].toFixed(3)})`;
+    material.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLiveryPos = position;');
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;')
+            .replace('#include <color_fragment>', `#include <color_fragment>
+        float liveryLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        // The atlas is stored in sRGB, so the shader sees linear values: the orange paint
+        // lands near 0.2 and the black glass, vents and grilles stay under 0.05.
+        float paintMask = smoothstep(0.03, 0.09, liveryLum);
+        float stripeAxis = abs(vLiveryPos.x);
+        float stripeMask = smoothstep(${LIVERY_STRIPE_INNER.toFixed(3)}, ${(LIVERY_STRIPE_INNER + LIVERY_STRIPE_EDGE).toFixed(3)}, stripeAxis)
+            - smoothstep(${(LIVERY_STRIPE_OUTER - LIVERY_STRIPE_EDGE).toFixed(3)}, ${LIVERY_STRIPE_OUTER.toFixed(3)}, stripeAxis);
+        vec3 liveryColour = mix(${glsl(LIVERY_RED)}, ${glsl(LIVERY_WHITE)}, stripeMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, liveryColour, paintMask);`);
+    };
+    material.needsUpdate = true;
+}
 
 const gltfLoader = new GLTFLoader();
 const gltfPromises = new Map<string, Promise<GLTF>>();
@@ -699,8 +738,6 @@ export function buildCarRig(options: {
     paintTex.magFilter = THREE.LinearFilter;
     let currentPaintHex = paintColor;
     let disposed = false;
-    // The GLB keeps its own texture; the team colour is a multiply on the material colour.
-    let realisticPaintMaterial: THREE.MeshStandardMaterial | null = null;
     const livery = customization?.livery ?? 'none';
     const proBlueprint: any = !spec.noWheels ? ((PRO_CAR_BLUEPRINTS as Record<string, any>)[carModel] ?? PRO_CAR_BLUEPRINTS.viper) : null;
     const useProLiveryTex = Boolean(proBlueprint && livery !== 'none');
@@ -821,7 +858,6 @@ export function buildCarRig(options: {
     const redrawPaintAtlas = (hex: string) => {
         currentPaintHex = hex;
         fallbackPaintMat.color.set(hex);
-        realisticPaintMaterial?.color.set(hex);
         if (proBlueprint) {
             if (!useProLiveryTex) {
                 paintMaterial.color.set(hex);
@@ -894,6 +930,8 @@ export function buildCarRig(options: {
     ];
     const wheels: THREE.Group[] = [];
     const frontPivots: THREE.Group[] = [];
+    // Radius used for the visual wheel spin. The realistic car sets its own size.
+    let visualWheelRadius = spec.wheelRadius;
     const wheelPivotsByName = new Map<string, { pivot: THREE.Group; spin: THREE.Group }>();
     const preservedGltfMaterials: THREE.Material[] = [];
     const fallbackChassisGroup = new THREE.Group();
@@ -1588,26 +1626,14 @@ export function buildCarRig(options: {
         onModelLoaded?.();
     };
     // === Real CC0 GT body for the player car (preview) ===
+    // The GLB holds one node per part: Body plus Wheel_FL, Wheel_FR, Wheel_RL and Wheel_RR.
+    // Each wheel node sits on its own axle, so the game can spin and steer it exactly like
+    // the procedural wheels.
     const attachRealisticBody = (gltf: GLTF) => {
         if (disposed)
             return;
         const clonedRoot = gltf.scene.clone(true);
-        // Clone the GLB material once per rig so each car can take its own team colour.
-        clonedRoot.traverse((obj: THREE.Object3D) => {
-            const mesh = obj as THREE.Mesh;
-            if (!mesh.isMesh)
-                return;
-            const source = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial | undefined;
-            if (!source)
-                return;
-            const material = trackMat(source.clone() as THREE.MeshStandardMaterial);
-            material.color.set(currentPaintHex);
-            material.envMapIntensity = 1.25;
-            realisticPaintMaterial = material;
-            mesh.material = material;
-            mesh.castShadow = !isSoftwareGl;
-            mesh.receiveShadow = true;
-        });
+        // Measure the whole car first: its lowest point is the tyre contact patch.
         const rawBox = new THREE.Box3().setFromObject(clonedRoot);
         const rawSize = new THREE.Vector3();
         const rawCenter = new THREE.Vector3();
@@ -1617,9 +1643,61 @@ export function buildCarRig(options: {
         const chassisWrapper = new THREE.Group();
         chassisWrapper.rotation.y = REALISTIC_CAR_FACING_Y;
         chassisWrapper.scale.setScalar(fitScale);
+        const modelSpace = new THREE.Group();
         // Centre the model on the root and put its lowest point (the tyres) on the ground.
-        clonedRoot.position.set(-rawCenter.x, -rawBox.min.y, -rawCenter.z);
-        chassisWrapper.add(clonedRoot);
+        modelSpace.position.set(-rawCenter.x, -rawBox.min.y, -rawCenter.z);
+        chassisWrapper.add(modelSpace);
+        const meshes: THREE.Mesh[] = [];
+        clonedRoot.traverse((obj: THREE.Object3D) => {
+            if ((obj as THREE.Mesh).isMesh)
+                meshes.push(obj as THREE.Mesh);
+        });
+        let wheelMaterial: THREE.MeshStandardMaterial | null = null;
+        for (const mesh of meshes) {
+            const source = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial | undefined;
+            if (!source)
+                continue;
+            if (mesh.name === 'Body') {
+                // One clone per rig, so the red paint and the white lines belong to this car only.
+                const bodyMaterial = trackMat(source.clone() as THREE.MeshStandardMaterial);
+                applyRealisticLivery(bodyMaterial);
+                bodyMaterial.envMapIntensity = 1.0;
+                mesh.material = bodyMaterial;
+                mesh.castShadow = !isSoftwareGl;
+                mesh.receiveShadow = true;
+                mesh.position.set(0, 0, 0);
+                modelSpace.add(mesh);
+                continue;
+            }
+            if (!mesh.name.startsWith('Wheel_'))
+                continue;
+            // The wheels keep the model's own material and texture, cloned once for all four.
+            if (!wheelMaterial) {
+                wheelMaterial = trackMat(source.clone() as THREE.MeshStandardMaterial);
+                wheelMaterial.envMapIntensity = 1.15;
+                if (mesh.geometry) {
+                    mesh.geometry.computeBoundingBox();
+                    const wheelBox = mesh.geometry.boundingBox;
+                    if (wheelBox) {
+                        visualWheelRadius = (wheelBox.max.y - wheelBox.min.y) * 0.5 * fitScale;
+                    }
+                }
+            }
+            mesh.material = wheelMaterial;
+            mesh.castShadow = !isSoftwareGl;
+            mesh.receiveShadow = true;
+            // Steer pivot -> spin group -> wheel, the same order as the procedural car.
+            const pivot = new THREE.Group();
+            pivot.position.copy(mesh.position);
+            mesh.position.set(0, 0, 0);
+            const spin = new THREE.Group();
+            spin.add(mesh);
+            pivot.add(spin);
+            modelSpace.add(pivot);
+            wheels.push(spin);
+            if (mesh.name.startsWith('Wheel_F'))
+                frontPivots.push(pivot);
+        }
         bodyGroup.add(chassisWrapper);
         onModelLoaded?.();
     };
@@ -1667,7 +1745,7 @@ export function buildCarRig(options: {
             redrawPaintAtlas(hex);
         },
         updateVisuals: ({ dt, speed, steerAngle, pitch, roll, bounceY, nitroActive, shieldActive, braking, spinning, }) => {
-            const wheelRotDelta = (speed / spec.wheelRadius) * dt;
+            const wheelRotDelta = (speed / visualWheelRadius) * dt;
             for (const w of wheels) {
                 w.rotation.x -= wheelRotDelta;
             }

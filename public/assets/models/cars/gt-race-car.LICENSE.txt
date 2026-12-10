@@ -1,7 +1,10 @@
 GT Race Car 3D model
 ====================
 
-File:     gt-race-car.glb (1,940,860 bytes, 18,848 triangles, 3 embedded textures)
+File:     gt-race-car.glb (1,951,384 bytes, 18,848 triangles, 3 embedded textures)
+Note:     Same model and same textures. The single mesh is split into one Body node and
+          four wheel nodes (Wheel_FL, Wheel_FR, Wheel_RL, Wheel_RR) so the game can spin
+          and steer the wheels. No vertex, normal, UV or texture data was changed.
 Source:   https://mint.gg/free-3d-models/gt-race-car
 Download: https://mint.gg/free-3d-models/download/gt-race-car
 Maker:    Mint (https://mint.gg)
