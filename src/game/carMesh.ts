@@ -396,15 +396,19 @@ const REALISTIC_CAR_FACING_Y = Math.PI;
  * and run along the car, so they cross the hood, the roof and the tail on both sides
  * of the centre line.
  */
-const LIVERY_RED: [number, number, number] = [1, 0, 0];
+// A red this deep stays red after the renderer's tone mapping and bright showroom light.
+// Linear (1, 0, 0) washes out to orange there.
+const LIVERY_RED: [number, number, number] = [0.62, 0.0, 0.006];
 const LIVERY_WHITE: [number, number, number] = [1, 1, 1];
 const LIVERY_STRIPE_INNER = 0.052;
 const LIVERY_STRIPE_OUTER = 0.118;
 const LIVERY_STRIPE_EDGE = 0.008;
 function applyRealisticLivery(material: THREE.MeshStandardMaterial) {
     material.color.set(0xffffff);
-    material.metalness = 0.12;
-    material.roughness = 0.5;
+    // Almost no metal and a matte finish: a white sheen would lighten the red to orange.
+    material.metalness = 0.04;
+    material.roughness = 0.62;
+    material.envMapIntensity = 0.55;
     // Three.js caches render programs without looking at onBeforeCompile, so the body
     // needs its own cache key. Without it the untouched wheel material shares the
     // body program and the red paint never shows.
@@ -1661,7 +1665,6 @@ export function buildCarRig(options: {
                 // One clone per rig, so the red paint and the white lines belong to this car only.
                 const bodyMaterial = trackMat(source.clone() as THREE.MeshStandardMaterial);
                 applyRealisticLivery(bodyMaterial);
-                bodyMaterial.envMapIntensity = 1.0;
                 mesh.material = bodyMaterial;
                 mesh.castShadow = !isSoftwareGl;
                 mesh.receiveShadow = true;
@@ -1675,6 +1678,11 @@ export function buildCarRig(options: {
             if (!wheelMaterial) {
                 wheelMaterial = trackMat(source.clone() as THREE.MeshStandardMaterial);
                 wheelMaterial.envMapIntensity = 1.15;
+                // The model has a bright trim surface inside the front arches. Darkening the
+                // wheel material keeps the tyres and rims readable and turns that trim into
+                // shadow instead of a white fan beside the red body.
+                wheelMaterial.color.setHex(0x5f646b);
+                wheelMaterial.roughness = 0.62;
                 if (mesh.geometry) {
                     mesh.geometry.computeBoundingBox();
                     const wheelBox = mesh.geometry.boundingBox;
