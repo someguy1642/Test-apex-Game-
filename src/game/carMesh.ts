@@ -400,9 +400,69 @@ const REALISTIC_CAR_FACING_Y = Math.PI;
 // Linear (1, 0, 0) washes out to orange there.
 const LIVERY_RED: [number, number, number] = [0.62, 0.0, 0.006];
 const LIVERY_WHITE: [number, number, number] = [1, 1, 1];
-const LIVERY_STRIPE_INNER = 0.052;
-const LIVERY_STRIPE_OUTER = 0.118;
-const LIVERY_STRIPE_EDGE = 0.008;
+// One wide white stripe down the centre, with a thin red line inside it.
+// Distances are model metres from the centre line; the body is 0.433 m to each side.
+const LIVERY_STRIPE_HALF = 0.106;
+const LIVERY_STRIPE_CENTRE_HALF = 0.011;
+// Front splitter: the lowest band of the front bumper turns black.
+const LIVERY_SPLITTER_Y = -0.196;
+const LIVERY_SPLITTER_Z = 0.64;
+// The windscreen: the stripe stops at the glass and starts again on the roof.
+const LIVERY_GLASS_Z0 = 0.2;
+const LIVERY_GLASS_Z1 = 0.46;
+const LIVERY_GLASS_Y0 = 0.035;
+const LIVERY_GLASS_Y1 = 0.24;
+// Door number: a white disc with a black 23, drawn flat on each flank.
+const LIVERY_DECAL_Y = -0.088;
+const LIVERY_DECAL_Z = 0.085;
+const LIVERY_DECAL_SIZE = 0.2;
+let liveryDecalTexture: THREE.CanvasTexture | null = null;
+/**
+ * White disc with a black 23. It is drawn once and projected flat onto both flanks,
+ * so the digits keep their shape and are never mirrored on the left side.
+ */
+function getLiveryDecalTexture(): THREE.CanvasTexture {
+    if (liveryDecalTexture)
+        return liveryDecalTexture;
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, size * 0.47, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0b0b0d';
+    ctx.font = `700 ${Math.round(size * 0.5)}px "Arial Narrow", "Helvetica Neue", Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('23', size / 2, size * 0.53);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.anisotropy = 8;
+    tex.needsUpdate = true;
+    liveryDecalTexture = tex;
+    return tex;
+}
+/**
+ * The model's rim texture already holds a thin red lip. The shared wheel colour
+ * darkens it, so this lifts red texels back to a bright ring and leaves the black
+ * tyre and the dark spokes alone.
+ */
+function applyWheelRedRing(material: THREE.MeshStandardMaterial) {
+    material.customProgramCacheKey = () => 'apex-gt-wheel-ring-v1';
+    material.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        float rimRedness = diffuseColor.r - max(diffuseColor.g, diffuseColor.b);
+        float rimRing = smoothstep(0.02, 0.05, rimRedness);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.68, 0.004, 0.003), rimRing);`);
+    };
+    material.needsUpdate = true;
+}
 function applyRealisticLivery(material: THREE.MeshStandardMaterial) {
     material.color.set(0xffffff);
     // Almost no metal and a matte finish: a white sheen would lighten the red to orange.
@@ -415,21 +475,52 @@ function applyRealisticLivery(material: THREE.MeshStandardMaterial) {
     material.customProgramCacheKey = () => 'apex-gt-livery-v1';
     const glsl = (c: [number, number, number]) => `vec3(${c[0].toFixed(3)}, ${c[1].toFixed(3)}, ${c[2].toFixed(3)})`;
     material.onBeforeCompile = (shader) => {
+        shader.uniforms.liveryDecal = { value: getLiveryDecalTexture() };
         shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;')
-            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLiveryPos = position;');
+            .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;\nvarying vec3 vLiveryNormal;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLiveryPos = position;\nvLiveryNormal = objectNormal;');
         shader.fragmentShader = shader.fragmentShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;')
+            .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;\nvarying vec3 vLiveryNormal;\nuniform sampler2D liveryDecal;')
             .replace('#include <color_fragment>', `#include <color_fragment>
         float liveryLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
         // The atlas is stored in sRGB, so the shader sees linear values: the orange paint
         // lands near 0.2 and the black glass, vents and grilles stay under 0.05.
         float paintMask = smoothstep(0.03, 0.09, liveryLum);
         float stripeAxis = abs(vLiveryPos.x);
-        float stripeMask = smoothstep(${LIVERY_STRIPE_INNER.toFixed(3)}, ${(LIVERY_STRIPE_INNER + LIVERY_STRIPE_EDGE).toFixed(3)}, stripeAxis)
-            - smoothstep(${(LIVERY_STRIPE_OUTER - LIVERY_STRIPE_EDGE).toFixed(3)}, ${LIVERY_STRIPE_OUTER.toFixed(3)}, stripeAxis);
-        vec3 liveryColour = mix(${glsl(LIVERY_RED)}, ${glsl(LIVERY_WHITE)}, stripeMask);
-        diffuseColor.rgb = mix(diffuseColor.rgb, liveryColour, paintMask);`);
+        // Antialias the long stripe edges from their screen-space width, so the line stays
+        // crisp on the bonnet and the roof without a stair-step at the panel seams.
+        float stripeEdge = fwidth(stripeAxis) * 1.5 + 0.0005;
+        float stripeMask = 1.0 - smoothstep(${LIVERY_STRIPE_HALF.toFixed(3)} - stripeEdge, ${LIVERY_STRIPE_HALF.toFixed(3)} + stripeEdge, stripeAxis);
+        float centreEdge = fwidth(stripeAxis) * 1.5 + 0.0005;
+        float centreMask = 1.0 - smoothstep(${LIVERY_STRIPE_CENTRE_HALF.toFixed(3)} - centreEdge, ${LIVERY_STRIPE_CENTRE_HALF.toFixed(3)} + centreEdge, stripeAxis);
+        vec3 stripeColour = mix(${glsl(LIVERY_WHITE)}, ${glsl(LIVERY_RED)}, centreMask);
+        // The glass is painted over by the atlas rule above, so stop the stripe on the
+        // windscreen and let it start again on the roof, like the real car.
+        float windscreenMask = smoothstep(${LIVERY_GLASS_Z0.toFixed(3)}, ${(LIVERY_GLASS_Z0 + 0.02).toFixed(3)}, vLiveryPos.z)
+            * (1.0 - smoothstep(${(LIVERY_GLASS_Z1 - 0.02).toFixed(3)}, ${LIVERY_GLASS_Z1.toFixed(3)}, vLiveryPos.z))
+            * smoothstep(${LIVERY_GLASS_Y0.toFixed(3)}, ${(LIVERY_GLASS_Y0 + 0.02).toFixed(3)}, vLiveryPos.y)
+            * (1.0 - smoothstep(${(LIVERY_GLASS_Y1 - 0.02).toFixed(3)}, ${LIVERY_GLASS_Y1.toFixed(3)}, vLiveryPos.y))
+            * (1.0 - smoothstep(0.34, 0.37, abs(vLiveryPos.x)));
+        stripeMask *= 1.0 - windscreenMask;
+        vec3 liveryColour = mix(${glsl(LIVERY_RED)}, stripeColour, stripeMask);
+        // Black splitter across the lower front bumper; the rest of the car keeps its paint.
+        float splitterMask = (1.0 - smoothstep(${LIVERY_SPLITTER_Y.toFixed(3)}, ${(LIVERY_SPLITTER_Y + 0.014).toFixed(3)}, vLiveryPos.y))
+            * smoothstep(${LIVERY_SPLITTER_Z.toFixed(3)}, ${(LIVERY_SPLITTER_Z + 0.035).toFixed(3)}, vLiveryPos.z);
+        liveryColour = mix(liveryColour, vec3(0.012, 0.012, 0.014), splitterMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, liveryColour, paintMask);
+        // Door number, projected flat from the flank. The u axis flips with the side, so
+        // both flanks read 23 the right way round and the digits do not bend.
+        float decalSide = sign(vLiveryPos.x);
+        vec2 decalUv = vec2(
+            0.5 - ((vLiveryPos.z - ${LIVERY_DECAL_Z.toFixed(3)}) / ${LIVERY_DECAL_SIZE.toFixed(3)}) * 0.5 * decalSide,
+            (vLiveryPos.y - ${LIVERY_DECAL_Y.toFixed(3)}) / ${LIVERY_DECAL_SIZE.toFixed(3)} + 0.5
+        );
+        float decalFacing = smoothstep(0.35, 0.62, abs(vLiveryNormal.x));
+        float decalFlank = smoothstep(0.26, 0.32, abs(vLiveryPos.x));
+        float decalInside = step(0.004, decalUv.x) * step(decalUv.x, 0.996) * step(0.004, decalUv.y) * step(decalUv.y, 0.996);
+        vec4 decalTexel = texture2D(liveryDecal, decalUv);
+        float decalMask = decalTexel.a * decalFacing * decalFlank * decalInside;
+        diffuseColor.rgb = mix(diffuseColor.rgb, decalTexel.rgb, decalMask);`);
     };
     material.needsUpdate = true;
 }
@@ -1683,6 +1774,7 @@ export function buildCarRig(options: {
                 // shadow instead of a white fan beside the red body.
                 wheelMaterial.color.setHex(0x5f646b);
                 wheelMaterial.roughness = 0.62;
+                applyWheelRedRing(wheelMaterial);
                 if (mesh.geometry) {
                     mesh.geometry.computeBoundingBox();
                     const wheelBox = mesh.geometry.boundingBox;
