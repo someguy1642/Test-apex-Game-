@@ -219,12 +219,14 @@ export class GarageTurntableEngine {
   }
 
   public setCameraPreset(preset: 'hero' | 'front' | 'rear'): void {
+    // Wider stance than the old toy-proportioned car, so the shot sits about a third
+    // further back and the whole 911 fits the frame at 432x588.
     const target =
       preset === 'hero'
-        ? new THREE.Vector3(4.65, 2.05, -5.25)
+        ? new THREE.Vector3(5.67, 2.36, -6.41)
         : preset === 'front'
-          ? new THREE.Vector3(0.2, 1.72, -6.2)
-          : new THREE.Vector3(-3.2, 2.05, 5.65);
+          ? new THREE.Vector3(0.24, 1.96, -7.56)
+          : new THREE.Vector3(-3.9, 2.36, 6.89);
 
     if (this.isSoftwareGl) {
       this.camera.position.copy(target);
