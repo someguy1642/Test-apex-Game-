@@ -1,0 +1,21 @@
+Porsche 911 GT3 3D model
+========================
+
+File:      porsche-911-gt3.glb (8,594,444 bytes, 239,088 triangles, 56 materials, no textures)
+Title:     "Porsche 911 GT3"
+Maker:     ChevroletSS (https://sketchfab.com/ChevroletSS)
+Source:    https://sketchfab.com/3d-models/porsche-911-gt3-78d5c47ab2554c2592b7e499179a0792
+Download:  https://github.com/Kaseral/3d_Models/raw/main/porsche_911_gt3.glb
+Licence:   Creative Commons Attribution 4.0 International (CC BY 4.0)
+Licence:   https://creativecommons.org/licenses/by/4.0/
+
+Attribution: "Porsche 911 GT3" by ChevroletSS, licensed under CC BY 4.0.
+The model is used unchanged in shape. In the game it gets a red paint livery with a white
+stripe, door number 23, dark glass and a red rim ring. That paint is new work by this
+project and is not part of the original model.
+
+You are free to share and adapt the model for any purpose, including commercial use, as
+long as you give appropriate credit, link to the licence, and say if you made changes.
+No further restrictions apply.
+
+The full licence text is at https://creativecommons.org/licenses/by/4.0/legalcode

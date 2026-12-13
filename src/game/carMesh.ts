@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type {
   CarModelId,
   LiveryPattern,
@@ -387,7 +388,11 @@ const CAR_ASSET_SPECS: Record<CarModelId, CarAssetSpec> = {
  * The bots, the ghost car and the replay keep the procedural car.
  */
 export const REALISTIC_PLAYER_CAR = true;
-const REALISTIC_CAR_URL = './assets/models/cars/gt-race-car.glb';
+/** Which real model the player car uses. Switch to 'gt-race-car' to get the old car back. */
+const PLAYER_CAR_SOURCE: 'porsche-911-gt3' | 'gt-race-car' = 'porsche-911-gt3';
+const REALISTIC_CAR_URL = PLAYER_CAR_SOURCE === 'porsche-911-gt3'
+    ? './assets/models/cars/porsche-911-gt3.glb'
+    : './assets/models/cars/gt-race-car.glb';
 /** The GLB nose points at +Z, the game drives toward -Z. */
 const REALISTIC_CAR_FACING_Y = Math.PI;
 /**
@@ -800,6 +805,288 @@ function applyRealisticLivery(material: THREE.MeshStandardMaterial, cutGlass = f
     material.needsUpdate = true;
 }
 
+/* =========================== Porsche 911 GT3 ===========================
+ * CC BY 4.0 model by ChevroletSS on Sketchfab. Its parts are separate named nodes
+ * (GEO_Body_*, A_Tyre_*, GEO_rim_*, Wheel_Hub_*, g_Brake_Caliper_*), in metres, nose at -Z.
+ * The car is flattened once into baked geometries: one mesh per material for the body, and
+ * four wheel groups for steering and spin. Every rig then reuses those geometries.
+ * Baked space: x across (left = -x), y up from the ground, z along the car (nose = -z).
+ */
+const GT3_WHEEL_SLOTS = ['fl', 'fr', 'rl', 'rr'] as const;
+type Gt3WheelSlot = (typeof GT3_WHEEL_SLOTS)[number];
+// The trim is bucketed by finish, not by the source material: 47 separate materials
+// make 47 shader and draw-call switches per frame for a car that is only a few metres
+// away. Each bucket keeps the model's own colour through a baked vertex colour, so the
+// dark interior, the light trims and the metal parts still look apart.
+type Gt3Role =
+    | 'paint' | 'glass'
+    | 'rim' | 'tyre' | 'disc' | 'caliper'
+    | 'interior' | 'body' | 'metal'
+    | 'emit' | 'blend';
+interface Gt3Part {
+    geometry: THREE.BufferGeometry;
+    role: Gt3Role;
+    materialName: string;
+}
+interface Gt3WheelPart extends Gt3Part {
+    slot: Gt3WheelSlot;
+    spins: boolean;
+}
+interface Gt3Template {
+    staticParts: Gt3Part[];
+    wheelParts: Gt3WheelPart[];
+    wheels: Record<Gt3WheelSlot, THREE.Vector3>;
+    outerFace: Record<Gt3WheelSlot, number>;
+    wheelRadius: number;
+    size: THREE.Vector3;
+    materials: Map<string, THREE.Material>;
+    triangles: number;
+}
+// The livery, in baked model metres. The body is 1.978 m wide and 4.548 m long.
+const GT3_RED: [number, number, number] = [0.62, 0.0, 0.006];
+const GT3_WHITE: [number, number, number] = [1, 1, 1];
+const GT3_STRIPE_HALF = 0.205;
+const GT3_STRIPE_CENTRE_HALF = 0.013;
+const GT3_DECAL_Y = 0.6;
+const GT3_DECAL_Z = 0.0;
+const GT3_DECAL_SIZE = 0.52;
+/**
+ * Red paint with one wide white stripe and a thin red centre line. Every pane is separate
+ * geometry in this model, so the stripe can run from the nose to the tail and simply stops
+ * where the glass starts. The door number is projected flat from each flank, like the
+ * merged livery, so the digits are not mirrored on the left side.
+ */
+function applyPorscheLivery(material: THREE.MeshStandardMaterial) {
+    material.color.set(0xffffff);
+    // Low metal and a satin finish: a strong sheen would lift the red toward orange.
+    material.metalness = 0.08;
+    material.roughness = 0.42;
+    material.envMapIntensity = 0.55;
+    material.customProgramCacheKey = () => 'apex-gt3-livery-v1';
+    const glsl = (c: [number, number, number]) => `vec3(${c[0].toFixed(3)}, ${c[1].toFixed(3)}, ${c[2].toFixed(3)})`;
+    material.onBeforeCompile = (shader) => {
+        shader.uniforms.gt3Decal = { value: getLiveryDecalTexture() };
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vGt3Pos;\nvarying vec3 vGt3Normal;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGt3Pos = position;\nvGt3Normal = objectNormal;');
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', `#include <common>\nvarying vec3 vGt3Pos;\nvarying vec3 vGt3Normal;\nuniform sampler2D gt3Decal;`)
+            .replace('#include <color_fragment>', `#include <color_fragment>
+        float gt3Axis = abs(vGt3Pos.x);
+        float gt3Edge = fwidth(gt3Axis) * 1.5 + 0.0008;
+        float gt3Stripe = 1.0 - smoothstep(${GT3_STRIPE_HALF.toFixed(3)} - gt3Edge, ${GT3_STRIPE_HALF.toFixed(3)} + gt3Edge, gt3Axis);
+        float gt3Centre = 1.0 - smoothstep(${GT3_STRIPE_CENTRE_HALF.toFixed(3)} - gt3Edge, ${GT3_STRIPE_CENTRE_HALF.toFixed(3)} + gt3Edge, gt3Axis);
+        vec3 gt3Colour = mix(${glsl(GT3_RED)}, mix(${glsl(GT3_WHITE)}, ${glsl(GT3_RED)}, gt3Centre), gt3Stripe);
+        // Door number: a white disc with a black 23, drawn flat from the flank of each door.
+        float gt3Side = sign(vGt3Pos.x);
+        vec2 gt3Uv = vec2(
+            0.5 - ((vGt3Pos.z - ${GT3_DECAL_Z.toFixed(3)}) / ${GT3_DECAL_SIZE.toFixed(3)}) * 0.5 * gt3Side,
+            (vGt3Pos.y - ${GT3_DECAL_Y.toFixed(3)}) / ${GT3_DECAL_SIZE.toFixed(3)} + 0.5
+        );
+        float gt3Facing = smoothstep(0.3, 0.55, abs(vGt3Normal.x));
+        float gt3Flank = smoothstep(0.72, 0.86, abs(vGt3Pos.x));
+        float gt3Inside = step(0.004, gt3Uv.x) * step(gt3Uv.x, 0.996) * step(0.004, gt3Uv.y) * step(gt3Uv.y, 0.996);
+        vec4 gt3Texel = texture2D(gt3Decal, gt3Uv);
+        gt3Colour = mix(gt3Colour, gt3Texel.rgb, gt3Texel.a * gt3Facing * gt3Flank * gt3Inside);
+        diffuseColor.rgb = gt3Colour;`);
+    };
+    material.needsUpdate = true;
+}
+/** Keeps only the attributes the merge accepts, and gives every geometry an index and a uv. */
+function sanitizeGt3Geometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+    for (const name of Object.keys(geometry.attributes)) {
+        if (name !== 'position' && name !== 'normal' && name !== 'uv' && name !== 'color')
+            geometry.deleteAttribute(name);
+    }
+    if (!geometry.getAttribute('normal'))
+        geometry.computeVertexNormals();
+    if (!geometry.getAttribute('uv')) {
+        const count = geometry.getAttribute('position').count;
+        geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    if (!geometry.getIndex()) {
+        const count = geometry.getAttribute('position').count;
+        geometry.setIndex(Array.from({ length: count }, (_, i) => i));
+    }
+    geometry.morphAttributes = {};
+    geometry.clearGroups();
+    return geometry;
+}
+/** One mesh per material, so the 227 source nodes become a few dozen draw calls. */
+function mergeGt3Parts(parts: Gt3Part[]): Gt3Part[] {
+    const groups = new Map<string, Gt3Part[]>();
+    for (const part of parts) {
+        const key = part.role === 'emit' || part.role === 'blend' ? `${part.role}:${part.materialName}` : part.role;
+        const list = groups.get(key);
+        if (list)
+            list.push(part);
+        else
+            groups.set(key, [part]);
+    }
+    const merged: Gt3Part[] = [];
+    for (const list of groups.values()) {
+        if (list.length === 1) {
+            merged.push(list[0]);
+            continue;
+        }
+        const geometries = list.map((part) => sanitizeGt3Geometry(part.geometry));
+        const geometry = mergeGeometries(geometries, false);
+        if (!geometry) {
+            merged.push(...list);
+            continue;
+        }
+        geometry.computeBoundingSphere();
+        merged.push({ geometry, role: list[0].role, materialName: list[0].materialName });
+    }
+    return merged;
+}
+/** Flattens the GLB into baked body parts and four wheels. Runs once, then every rig reuses it. */
+function buildPorscheTemplate(gltf: GLTF): Gt3Template {
+    const scene = gltf.scene;
+    scene.updateMatrixWorld(true);
+    const rawBox = new THREE.Box3().setFromObject(scene);
+    const size = rawBox.getSize(new THREE.Vector3());
+    const centre = rawBox.getCenter(new THREE.Vector3());
+    const toCar = new THREE.Matrix4().makeTranslation(-centre.x, -rawBox.min.y, -centre.z);
+    const toCarPoint = (point: THREE.Vector3) => point.clone().add(new THREE.Vector3(-centre.x, -rawBox.min.y, -centre.z));
+    interface RawMesh {
+        mesh: THREE.Mesh;
+        world: THREE.Matrix4;
+        box: THREE.Box3;
+        material: THREE.Material;
+        name: string;
+    }
+    const raw: RawMesh[] = [];
+    scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh)
+            return;
+        const material = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.Material | undefined;
+        if (!material)
+            return;
+        raw.push({
+            mesh,
+            world: mesh.matrixWorld.clone(),
+            box: new THREE.Box3().setFromObject(mesh),
+            material,
+            name: material.name ?? '',
+        });
+    });
+    // A road wheel is any part whose own name or parent name says so, out at a corner.
+    const isWheelPart = (obj: THREE.Object3D) => {
+        for (let node: THREE.Object3D | null = obj; node; node = node.parent) {
+            if (/tyre|rim|hub|caliper|disc|blur/i.test(node.name))
+                return true;
+        }
+        return false;
+    };
+    const tyres: Record<Gt3WheelSlot, THREE.Box3 | null> = { fl: null, fr: null, rl: null, rr: null };
+    const wheelSlot = new Map<RawMesh, Gt3WheelSlot>();
+    for (const item of raw) {
+        if (!isWheelPart(item.mesh))
+            continue;
+        const c = item.box.getCenter(new THREE.Vector3());
+        if (Math.abs(c.x) < 0.45 || Math.abs(c.z) < 0.6)
+            continue;
+        // This model points its nose at +Z, so the wheels at +Z are the front pair.
+        const slot = (`${c.z > 0 ? 'f' : 'r'}${c.x < 0 ? 'l' : 'r'}`) as Gt3WheelSlot;
+        wheelSlot.set(item, slot);
+        if (item.name === 'EXT_Tyre.004') {
+            const box = tyres[slot];
+            if (box)
+                box.union(item.box);
+            else
+                tyres[slot] = item.box.clone();
+        }
+    }
+    const wheelRadius = Math.max(0.2, (tyres.fl ? tyres.fl.max.y - tyres.fl.min.y : 0.727) * 0.5);
+    const wheels = {} as Record<Gt3WheelSlot, THREE.Vector3>;
+    const outerFace = {} as Record<Gt3WheelSlot, number>;
+    for (const slot of GT3_WHEEL_SLOTS) {
+        const tyre = tyres[slot];
+        const c = tyre ? toCarPoint(tyre.getCenter(new THREE.Vector3())) : new THREE.Vector3();
+        wheels[slot] = c;
+        const isLeft = slot === 'fl' || slot === 'rl';
+        const outer = tyre ? toCarPoint(isLeft ? tyre.min.clone() : tyre.max.clone()) : c;
+        outerFace[slot] = (isLeft ? outer.x : outer.x) - c.x;
+    }
+    const materials = new Map<string, THREE.Material>();
+    const staticParts: Gt3Part[] = [];
+    const wheelParts: Gt3WheelPart[] = [];
+    let triangles = 0;
+    for (const item of raw) {
+        const name = item.name;
+        // Door lettering and the broken-glass overlay fight the new livery, so they stay out.
+        if (name === 'EXT_Logos.001' || name === 'DAMAGE_GLASS.004')
+            continue;
+        const standard = item.material as THREE.MeshStandardMaterial;
+        const glow = standard.emissive ? standard.emissive.r + standard.emissive.g + standard.emissive.b : 0;
+        const seeThrough = standard.transparent === true;
+        const role: Gt3Role = name === 'EXT_Carpaint.004' ? 'paint'
+            : name === 'EXT_Glass_Windows.001' || name === 'EXT_Glass_Windows_black.001' ? 'glass'
+                : name === 'EXT_Rim.004' ? 'rim'
+                    : name === 'EXT_Tyre.004' ? 'tyre'
+                        : name === 'EXT_Disc.001' ? 'disc'
+                            : name === 'Brake_Caliper.001' || name === 'EXT_caliper_AT.001' ? 'caliper'
+                                : glow > 0.02 ? 'emit'
+                                    : seeThrough ? 'blend'
+                                        : name.startsWith('INT_') ? 'interior'
+                                            : (standard.metalness ?? 0) > 0.45 ? 'metal' : 'body';
+        if ((role === 'emit' || role === 'blend') && !materials.has(name))
+            materials.set(name, item.material);
+        const geometry = item.mesh.geometry.clone();
+        // Bucket parts carry their own colour, because they share one material.
+        if (role === 'interior' || role === 'body' || role === 'metal') {
+            const base = standard.color ? standard.color.clone() : new THREE.Color(0.5, 0.5, 0.5);
+            if (role === 'interior')
+                base.multiplyScalar(0.5);
+            const count = geometry.getAttribute('position').count;
+            const colours = new Float32Array(count * 3);
+            for (let i = 0; i < count; i++) {
+                colours[i * 3] = base.r;
+                colours[i * 3 + 1] = base.g;
+                colours[i * 3 + 2] = base.b;
+            }
+            geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+        }
+        const slot = wheelSlot.get(item);
+        if (slot) {
+            const wheel = wheels[slot];
+            const matrix = new THREE.Matrix4()
+                .makeTranslation(-wheel.x, -wheel.y, -wheel.z)
+                .multiply(toCar)
+                .multiply(item.world);
+            geometry.applyMatrix4(matrix);
+            wheelParts.push({ geometry, role, materialName: name, slot, spins: role !== 'caliper' });
+        }
+        else {
+            geometry.applyMatrix4(toCar.clone().multiply(item.world));
+            staticParts.push({ geometry, role, materialName: name });
+        }
+        const index = geometry.getIndex();
+        triangles += index ? index.count / 3 : geometry.getAttribute('position').count / 3;
+    }
+    return {
+        staticParts: mergeGt3Parts(staticParts),
+        wheelParts,
+        wheels,
+        outerFace,
+        wheelRadius,
+        size,
+        materials,
+        triangles: Math.round(triangles),
+    };
+}
+let gt3TemplatePromise: Promise<Gt3Template | null> | null = null;
+function getPorscheTemplate(): Promise<Gt3Template | null> {
+    if (!gt3TemplatePromise) {
+        gt3TemplatePromise = loadPublicGltf(REALISTIC_CAR_URL)
+            .then((gltf) => buildPorscheTemplate(gltf))
+            .catch(() => null);
+    }
+    return gt3TemplatePromise;
+}
+
 const gltfLoader = new GLTFLoader();
 const gltfPromises = new Map<string, Promise<GLTF>>();
 const resolvedGltfs = new Map<string, GLTF>();
@@ -1074,6 +1361,7 @@ export function buildCarRig(options: {
     const { carModel, paintColor, upgrades, customization, isSoftwareGl, contactShadowMap, realistic, onModelLoaded } = options;
     const spec = CAR_ASSET_SPECS[carModel] ?? CAR_ASSET_SPECS.viper;
     const useRealisticCar = Boolean(realistic && REALISTIC_PLAYER_CAR && !spec.noWheels);
+    const usePorscheCar = useRealisticCar && PLAYER_CAR_SOURCE === 'porsche-911-gt3';
     preloadPublicCarModels();
     const root = new THREE.Group();
     const bodyGroup = new THREE.Group();
@@ -1302,6 +1590,9 @@ export function buildCarRig(options: {
     const frontPivots: THREE.Group[] = [];
     // Radius used for the visual wheel spin. The realistic car sets its own size.
     let visualWheelRadius = spec.wheelRadius;
+    // The Porsche model faces -Z like the game, so its wheels turn the other way than the
+    // old GLB, which was turned by PI to match the game.
+    let wheelSpinSign = -1;
     const wheelPivotsByName = new Map<string, { pivot: THREE.Group; spin: THREE.Group }>();
     const preservedGltfMaterials: THREE.Material[] = [];
     const fallbackChassisGroup = new THREE.Group();
@@ -2123,8 +2414,108 @@ export function buildCarRig(options: {
         bodyGroup.add(chassisWrapper);
         onModelLoaded?.();
     };
+    // === Porsche 911 GT3 for the player car ===
+    // One baked mesh per material, four wheel groups. No per-frame allocation, no clones
+    // and no shadow casters, so the heavier model does not add work to the update loop.
+    const attachPorscheBody = (template: Gt3Template) => {
+        if (disposed)
+            return;
+        const carGroup = new THREE.Group();
+        // The model nose points at +Z; the game drives toward -Z, like the old player car.
+        carGroup.rotation.y = Math.PI;
+        const fitScale = spec.length / Math.max(0.01, template.size.z);
+        carGroup.scale.setScalar(fitScale);
+        const paintMat = trackMat(new THREE.MeshStandardMaterial({
+            color: 0xffffff, metalness: 0.12, roughness: 0.38, envMapIntensity: 0.7,
+        }));
+        applyPorscheLivery(paintMat);
+        // One unlit dark tint for every pane, so no window can catch a highlight and turn pale.
+        const glassMat = trackMat(new THREE.MeshBasicMaterial({
+            color: 0x161b21, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide,
+        }));
+        const rimMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x111318, metalness: 0.55, roughness: 0.44 }));
+        const tyreMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x0a0a0c, metalness: 0.02, roughness: 0.95 }));
+        const discMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3b3e44, metalness: 0.8, roughness: 0.36 }));
+        const caliperMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xb31212, metalness: 0.25, roughness: 0.45 }));
+        const ringMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xc41414, emissive: 0x2a0000, metalness: 0.3, roughness: 0.4 }));
+        const interiorMat = trackMat(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.05, roughness: 0.9 }));
+        const bodyTrimMat = trackMat(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.6 }));
+        const metalMat = trackMat(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.85, roughness: 0.3 }));
+        const otherMats = new Map<string, THREE.Material>();
+        const materialFor = (part: Gt3Part): THREE.Material => {
+            switch (part.role) {
+                case 'paint': return paintMat;
+                case 'glass': return glassMat;
+                case 'rim': return rimMat;
+                case 'tyre': return tyreMat;
+                case 'disc': return discMat;
+                case 'caliper': return caliperMat;
+                case 'interior': return interiorMat;
+                case 'body': return bodyTrimMat;
+                case 'metal': return metalMat;
+                default: break;
+            }
+            const cached = otherMats.get(part.materialName);
+            if (cached)
+                return cached;
+            const source = template.materials.get(part.materialName);
+            const clone = source
+                ? source.clone()
+                : (new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.7 }) as THREE.Material);
+            if ((clone as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+                const standard = clone as THREE.MeshStandardMaterial;
+                standard.envMapIntensity = 0.85;
+            }
+            trackMat(clone);
+            otherMats.set(part.materialName, clone);
+            return clone;
+        };
+        for (const part of template.staticParts) {
+            const mesh = new THREE.Mesh(part.geometry, materialFor(part));
+            mesh.name = part.materialName;
+            mesh.castShadow = false;
+            mesh.receiveShadow = false;
+            if (part.role === 'glass')
+                mesh.renderOrder = 1;
+            carGroup.add(mesh);
+        }
+        const ringGeo = trackGeo(new THREE.TorusGeometry(template.wheelRadius * 0.8, 0.013, 8, 44));
+        ringGeo.rotateY(Math.PI / 2);
+        for (const slot of GT3_WHEEL_SLOTS) {
+            const pivot = new THREE.Group();
+            pivot.position.copy(template.wheels[slot]);
+            const spin = new THREE.Group();
+            pivot.add(spin);
+            for (const part of template.wheelParts) {
+                if (part.slot !== slot)
+                    continue;
+                const mesh = new THREE.Mesh(part.geometry, materialFor(part));
+                mesh.castShadow = false;
+                mesh.receiveShadow = false;
+                (part.spins ? spin : pivot).add(mesh);
+            }
+            // The red rim ring from the merged livery, on the outer face of each rim.
+            const ring = new THREE.Mesh(ringGeo, ringMat);
+            const face = template.outerFace[slot];
+            ring.position.x = face - Math.sign(face) * 0.012;
+            spin.add(ring);
+            carGroup.add(pivot);
+            wheels.push(spin);
+            if (slot === 'fl' || slot === 'fr')
+                frontPivots.push(pivot);
+        }
+        visualWheelRadius = template.wheelRadius * fitScale;
+        bodyGroup.add(carGroup);
+        onModelLoaded?.();
+    };
     // Wheeled cars use sculpted pro automotive meshes. The sleigh is built in code.
-    if (useRealisticCar) {
+    if (usePorscheCar) {
+        void getPorscheTemplate().then((template) => {
+            if (template)
+                attachPorscheBody(template);
+        });
+    }
+    else if (useRealisticCar) {
         const cachedGltf = resolvedGltfs.get(REALISTIC_CAR_URL);
         if (cachedGltf) {
             attachRealisticBody(cachedGltf);
@@ -2167,9 +2558,9 @@ export function buildCarRig(options: {
             redrawPaintAtlas(hex);
         },
         updateVisuals: ({ dt, speed, steerAngle, pitch, roll, bounceY, nitroActive, shieldActive, braking, spinning, }) => {
-            const wheelRotDelta = (speed / visualWheelRadius) * dt;
+            const wheelRotDelta = ((speed / visualWheelRadius) * dt) * wheelSpinSign;
             for (const w of wheels) {
-                w.rotation.x -= wheelRotDelta;
+                w.rotation.x += wheelRotDelta;
             }
             for (const fp of frontPivots) {
                 fp.rotation.y = THREE.MathUtils.damp(fp.rotation.y, steerAngle * 0.55, 14, dt);

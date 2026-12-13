@@ -127,6 +127,17 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
             <div className="text-[11px] text-[#a1a7b3]">
               {christmasReleased ? 'Winter holiday garage · Drag to orbit' : '3D performance garage · Drag to orbit'}
             </div>
+            <div className="text-[10px] text-[#646b78]">
+              Car model:{' '}
+              <a
+                href="https://sketchfab.com/3d-models/porsche-911-gt3-78d5c47ab2554c2592b7e499179a0792"
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2 hover:text-[#eef0f5]"
+              >
+                “Porsche 911 GT3” by ChevroletSS, CC BY 4.0
+              </a>
+            </div>
           </div>
         </div>
 
