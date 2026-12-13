@@ -465,39 +465,79 @@ function getLiveryDecalTexture(): THREE.CanvasTexture {
  * evaluated per pixel, so the window edge is a clean curve even though the mesh is
  * coarse. The paint and the glass read the same function, so they meet on one line.
  */
+/** The paint is cut away from PANE_EDGE inward; the glass starts at GLASS_EDGE_LOW, so the
+ *  painted skin overlaps the top of every pane and hides its edge. */
+const PANE_EDGE = 0.62;
+const PANE_EDGE_SEAL = 0.42;
+const GLASS_EDGE_LOW = 0.35;
+const GLASS_EDGE_HIGH = 0.5;
 const LIVERY_GLASS_MASK_GLSL = `
+#define PANE_EDGE ${PANE_EDGE.toFixed(2)}
+#define PANE_EDGE_SEAL ${PANE_EDGE_SEAL.toFixed(2)}
+#define GLASS_EDGE_LOW ${GLASS_EDGE_LOW.toFixed(2)}
+#define GLASS_EDGE_HIGH ${GLASS_EDGE_HIGH.toFixed(2)}
 float liveryGlassMask(vec3 p, vec3 n) {
     float ax = abs(p.x);
     if (p.y < 0.085 || p.y > 0.26 || ax > 0.34) return 0.0;
     // The roof header sits at z = 0.03..0.05, so the pane starts just ahead of it and can
-    // never climb onto the painted roof. A flat roof is excluded as a second guard.
-    float notRoof = 1.0 - smoothstep(0.986, 0.996, n.y);
+    // never climb onto the painted roof.
     // Windscreen: the canopy ahead of the roof, down to the cowl.
     float windscreen = smoothstep(0.045, 0.060, p.z) * (1.0 - smoothstep(0.310, 0.325, p.z))
-        * notRoof * (1.0 - smoothstep(0.280, 0.295, ax));
-    // Rear window: the hatch behind the roof, ahead of the wing.
-    float rear = smoothstep(-0.640, -0.625, p.z) * (1.0 - smoothstep(-0.360, -0.345, p.z))
-        * notRoof * (1.0 - smoothstep(0.265, 0.280, ax));
-    return clamp(max(windscreen, rear), 0.0, 1.0);
+        * (1.0 - smoothstep(0.280, 0.295, ax));
+    return clamp(windscreen, 0.0, 1.0);
+}
+// The rear window is the engine cover behind the cabin: the model has no separate
+// backlight, so the same shell is cut between the roof break and the seatback line.
+float liveryRearPane(vec3 p) {
+    float ax = abs(p.x);
+    if (p.y < 0.185 || p.y > 0.26 || ax > 0.250) return 0.0;
+    // It stops 3 cm behind the roof break, so a lip of red paint always covers its top edge.
+    return smoothstep(-0.440, -0.425, p.z) * (1.0 - smoothstep(-0.345, -0.330, p.z));
+}
+float liveryPaneMask(vec3 p, vec3 n) {
+    return clamp(max(liveryGlassMask(p, n), liveryRearPane(p)), 0.0, 1.0);
 }
 `;
 /**
  * Dark, see-through glass. The mask above keeps the panes to the canopy, so the paint on
  * the roof and the pillars stays where it is.
  */
-function applyLiveryGlass(material: THREE.MeshStandardMaterial) {
+function applyLiveryGlass(material: THREE.Material) {
     // The panes are the model's own surfaces, so the mask only trims them to the opening.
-    material.customProgramCacheKey = () => 'apex-gt-glass-v2';
+    material.customProgramCacheKey = () => 'apex-gt-glass-v3';
     material.onBeforeCompile = (shader) => {
         shader.vertexShader = shader.vertexShader
             .replace('#include <common>', '#include <common>\nvarying vec3 vGlassPos;\nvarying vec3 vGlassNormal;')
             .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlassPos = position;\nvGlassNormal = objectNormal;');
         shader.fragmentShader = shader.fragmentShader
             .replace('#include <common>', `#include <common>\nvarying vec3 vGlassPos;\nvarying vec3 vGlassNormal;${LIVERY_GLASS_MASK_GLSL}`)
-            .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nfloat glassMask = liveryGlassMask(vGlassPos, vGlassNormal);\nif (glassMask < 0.5) discard;')
-            .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= smoothstep(0.5, 0.62, glassMask);');
+            .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nfloat glassMask = liveryPaneMask(vGlassPos, vGlassNormal);\nif (glassMask < GLASS_EDGE_LOW) discard;')
+            .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= smoothstep(GLASS_EDGE_LOW, GLASS_EDGE_HIGH, glassMask);');
     };
     material.needsUpdate = true;
+}
+/** How far the panes sit below the body skin, in model units (~1.5 mm on the real car).
+ *  It only has to stop z-fighting; the painted skin overlaps the pane edge itself. */
+const GLASS_SINK = 0.0015;
+/**
+ * Pushes a pane down its own normals, so the painted skin is always in front of the
+ * glass and no pale glass edge can show above the body.
+ */
+function sinkInside(source: THREE.BufferGeometry, depth: number): THREE.BufferGeometry {
+    const position = source.getAttribute('position');
+    const normal = source.getAttribute('normal');
+    const geometry = source.clone();
+    if (!position || !normal)
+        return geometry;
+    const sunk = new Float32Array(position.count * 3);
+    for (let i = 0; i < position.count; i++) {
+        sunk[i * 3] = position.getX(i) - normal.getX(i) * depth;
+        sunk[i * 3 + 1] = position.getY(i) - normal.getY(i) * depth;
+        sunk[i * 3 + 2] = position.getZ(i) - normal.getZ(i) * depth;
+    }
+    geometry.setAttribute('position', new THREE.BufferAttribute(sunk, 3));
+    geometry.computeBoundingSphere();
+    return geometry;
 }
 /**
  * Moves the glazing triangles into their own geometry. Both geometries keep the source
@@ -591,6 +631,12 @@ function splitGlassFaces(source: THREE.BufferGeometry): { body: THREE.BufferGeom
         if (sideWindow)
             sideRoots.add(root);
     }
+    // The engine cover behind the cabin: those faces leave the body and join the pane
+    // group, so the deck gets a real rear window with the paint around it.
+    const rearPane = (v: number) => {
+        const x = position.getX(v), y = position.getY(v), z = position.getZ(v);
+        return y > 0.175 && y < 0.265 && Math.abs(x) < 0.265 && z > -0.455 && z < -0.300;
+    };
     // Keep every pane face pointing out of the car, so a one-sided glass material can
     // never leave a hole where the model's own winding is reversed.
     const pushFace = (target: number[], a: number, b: number, c: number) => {
@@ -617,6 +663,8 @@ function splitGlassFaces(source: THREE.BufferGeometry): { body: THREE.BufferGeom
             pushFace(canopyIndex, a, b, c);
         else if (sideRoots.has(root))
             pushFace(sideIndex, a, b, c);
+        else if (rearPane(a) && rearPane(b) && rearPane(c))
+            pushFace(canopyIndex, a, b, c);
         else
             bodyIndex.push(a, b, c);
     }
@@ -641,10 +689,10 @@ function buildCabinInterior(trackGeo: <T extends THREE.BufferGeometry>(g: T) => 
     // Drawn from the inside and slightly lit by itself, so the glass shows a closed dark
     // cabin with a floor, a roof lining and seats instead of a hole to the road.
     const shellMat = trackMat(new THREE.MeshStandardMaterial({
-        color: 0x272c33, metalness: 0.04, roughness: 0.92, emissive: 0x0d1013, side: THREE.BackSide,
+        color: 0x1c2026, metalness: 0.04, roughness: 0.94, emissive: 0x07090b, side: THREE.BackSide,
     }));
     const seatMat = trackMat(new THREE.MeshStandardMaterial({
-        color: 0x1b1f24, metalness: 0.04, roughness: 0.86, emissive: 0x080a0c, side: THREE.BackSide,
+        color: 0x14171b, metalness: 0.04, roughness: 0.9, emissive: 0x040506, side: THREE.BackSide,
     }));
     const panel = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material = shellMat) => {
         const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
@@ -675,7 +723,7 @@ function applyWheelRedRing(material: THREE.MeshStandardMaterial) {
     };
     material.needsUpdate = true;
 }
-function applyRealisticLivery(material: THREE.MeshStandardMaterial, cutGlass = false) {
+function applyRealisticLivery(material: THREE.MeshStandardMaterial, cutGlass = false, rearHole = false) {
     material.color.set(0xffffff);
     // Almost no metal and a matte finish: a white sheen would lighten the red to orange.
     material.metalness = 0.04;
@@ -684,7 +732,7 @@ function applyRealisticLivery(material: THREE.MeshStandardMaterial, cutGlass = f
     // Three.js caches render programs without looking at onBeforeCompile, so the body
     // needs its own cache key. Without it the untouched wheel material shares the
     // body program and the red paint never shows.
-    material.customProgramCacheKey = () => cutGlass ? 'apex-gt-livery-paint-v2' : 'apex-gt-livery-v2';
+    material.customProgramCacheKey = () => cutGlass ? 'apex-gt-livery-paint-v3' : rearHole ? 'apex-gt-livery-deck-v1' : 'apex-gt-livery-v2';
     const glsl = (c: [number, number, number]) => `vec3(${c[0].toFixed(3)}, ${c[1].toFixed(3)}, ${c[2].toFixed(3)})`;
     material.onBeforeCompile = (shader) => {
         shader.uniforms.liveryDecal = { value: getLiveryDecalTexture() };
@@ -693,10 +741,15 @@ function applyRealisticLivery(material: THREE.MeshStandardMaterial, cutGlass = f
             .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLiveryPos = position;\nvLiveryNormal = objectNormal;');
         shader.fragmentShader = shader.fragmentShader
             .replace('#include <common>', `#include <common>\nvarying vec3 vLiveryPos;\nvarying vec3 vLiveryNormal;\nuniform sampler2D liveryDecal;${LIVERY_GLASS_MASK_GLSL}`)
+            .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        // A matt black keeps the engine cover, the vents and the grilles dark instead of
+        // letting the studio light mirror off them as a pale grey panel.
+        roughnessFactor = mix(1.0, roughnessFactor, paintMask);`)
             .replace('#include <color_fragment>', `#include <color_fragment>
         // The greenhouse shows its own glass, so the panes are cut out of this paint.
-        float glassCut = liveryGlassMask(vLiveryPos, vLiveryNormal);
-        ${cutGlass ? 'if (glassCut > 0.5) discard;' : ''}
+        float glassCut = liveryPaneMask(vLiveryPos, vLiveryNormal);
+        ${rearHole ? 'if (liveryRearPane(vLiveryPos) > PANE_EDGE) discard;' : ''}
+        ${cutGlass ? 'if (glassCut > PANE_EDGE) discard;' : ''}
         float liveryLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
         // The atlas is stored in sRGB, so the shader sees linear values: the orange paint
         // lands near 0.2 and the black glass, vents and grilles stay under 0.05.
@@ -737,9 +790,12 @@ function applyRealisticLivery(material: THREE.MeshStandardMaterial, cutGlass = f
         float decalMask = decalTexel.a * decalFacing * decalFlank * decalInside;
         diffuseColor.rgb = mix(diffuseColor.rgb, decalTexel.rgb, decalMask);
         // A dark seal right where the paint meets the glass, so the window sits in a rim.
-        ${cutGlass ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.010, 0.012), smoothstep(0.34, 0.5, glassCut));' : ''}
+        // The paint is cut away deeper into the pane than the glass reaches, so the skin
+        // overlaps the pane edge and no glimpse of the backdrop shows above it.
+        ${cutGlass ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.010, 0.012), smoothstep(PANE_EDGE_SEAL, PANE_EDGE, glassCut));' : ''}
+        ${rearHole ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.010, 0.012), smoothstep(PANE_EDGE_SEAL, PANE_EDGE, glassCut));' : ''}
         // Seen from inside the car, the roof and the pillars read as a dark headliner.
-        ${cutGlass ? 'if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.030, 0.032, 0.036) + 0.014 * clamp(vLiveryNormal.y, 0.0, 1.0);' : ''}`);
+        ${cutGlass ? 'if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.018, 0.020, 0.023) + 0.010 * clamp(vLiveryNormal.y, 0.0, 1.0);' : ''}`);
     };
     material.needsUpdate = true;
 }
@@ -1974,7 +2030,9 @@ export function buildCarRig(options: {
             if (mesh.name === 'Body') {
                 // One clone per rig, so the red paint and the white lines belong to this car only.
                 const bodyMaterial = trackMat(source.clone() as THREE.MeshStandardMaterial);
-                applyRealisticLivery(bodyMaterial);
+                // The deck needs the rear pane cut out of it, so the paint stops where the
+                // rear glass starts and the body edge rings the pane.
+                applyRealisticLivery(bodyMaterial, false, true);
                 mesh.material = bodyMaterial;
                 // The greenhouse leaves the body for two of its own meshes: the same shape
                 // painted where the roof and the pillars are, and a dark, transparent pane
@@ -1993,25 +2051,24 @@ export function buildCarRig(options: {
                     mesh.add(canopyPaint);
                     // Dark tint, but not a mirror: a high roughness keeps the pane even under
                     // the studio light and lets the cabin show through.
-                    const glassLook = () => new THREE.MeshStandardMaterial({
-                        color: 0x0d1015,
-                        metalness: 0.0,
-                        roughness: 0.55,
+                    // One unlit tint for every pane, so no window can catch the studio
+                    // light and turn pale at a glancing angle. The cabin shows through.
+                    const glassLook = () => new THREE.MeshBasicMaterial({
+                        color: 0x161b21,
                         transparent: true,
-                        opacity: 0.5,
-                        envMapIntensity: 0.12,
+                        opacity: 0.6,
                         depthWrite: false,
                     });
                     const canopyGlassMaterial = trackMat(glassLook());
                     applyLiveryGlass(canopyGlassMaterial);
-                    const canopyGlass = new THREE.Mesh(canopyGeo, canopyGlassMaterial);
+                    const canopyGlass = new THREE.Mesh(sinkInside(canopyGeo, GLASS_SINK), canopyGlassMaterial);
                     canopyGlass.castShadow = false;
                     canopyGlass.receiveShadow = false;
                     canopyGlass.renderOrder = 1;
                     mesh.add(canopyGlass);
                     if (split.side) {
                         // The side windows are their own shells, so they are glass all over.
-                        const sideGlass = new THREE.Mesh(trackGeo(split.side), trackMat(glassLook()));
+                        const sideGlass = new THREE.Mesh(sinkInside(trackGeo(split.side), GLASS_SINK), trackMat(glassLook()));
                         sideGlass.castShadow = false;
                         sideGlass.receiveShadow = false;
                         sideGlass.renderOrder = 1;
