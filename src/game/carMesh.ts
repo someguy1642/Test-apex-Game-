@@ -856,12 +856,11 @@ const GT3_DECAL_SIZE = 0.52;
  * where the glass starts. The door number is projected flat from each flank, like the
  * merged livery, so the digits are not mirrored on the left side.
  */
-function applyPorscheLivery(material: THREE.MeshStandardMaterial) {
+function applyPorscheLivery(material: THREE.MeshLambertMaterial) {
     material.color.set(0xffffff);
-    // Low metal and a satin finish: a strong sheen would lift the red toward orange.
-    material.metalness = 0.08;
-    material.roughness = 0.42;
-    material.envMapIntensity = 0.55;
+    // Diffuse only, no specular: this model has no textures, and the studio light's white
+    // sheen on the bare paint is what turned the same red into salmon. Lambert keeps the
+    // red deep in the garage and in the sun on the track.
     material.customProgramCacheKey = () => 'apex-gt3-livery-v1';
     const glsl = (c: [number, number, number]) => `vec3(${c[0].toFixed(3)}, ${c[1].toFixed(3)}, ${c[2].toFixed(3)})`;
     material.onBeforeCompile = (shader) => {
@@ -871,6 +870,9 @@ function applyPorscheLivery(material: THREE.MeshStandardMaterial) {
             .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGt3Pos = position;\nvGt3Normal = objectNormal;');
         shader.fragmentShader = shader.fragmentShader
             .replace('#include <common>', `#include <common>\nvarying vec3 vGt3Pos;\nvarying vec3 vGt3Normal;\nuniform sampler2D gt3Decal;`)
+            // The merged livery forces the paint fully matt, so the studio light cannot break
+            // the red into a pale sheen. Without this line the same red reads as salmon.
+            .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n        roughnessFactor = 1.0;')
             .replace('#include <color_fragment>', `#include <color_fragment>
         float gt3Axis = abs(vGt3Pos.x);
         float gt3Edge = fwidth(gt3Axis) * 1.5 + 0.0008;
@@ -1038,8 +1040,10 @@ function buildPorscheTemplate(gltf: GLTF): Gt3Template {
         // Bucket parts carry their own colour, because they share one material.
         if (role === 'interior' || role === 'body' || role === 'metal') {
             const base = standard.color ? standard.color.clone() : new THREE.Color(0.5, 0.5, 0.5);
+            // The cabin sits behind tinted glass and in direct sun on the track. Near black
+            // keeps the cage and the dash trim from glowing through the panes.
             if (role === 'interior')
-                base.multiplyScalar(0.5);
+                base.multiplyScalar(0.12);
             const count = geometry.getAttribute('position').count;
             const colours = new Float32Array(count * 3);
             for (let i = 0; i < count; i++) {
@@ -2425,9 +2429,7 @@ export function buildCarRig(options: {
         carGroup.rotation.y = Math.PI;
         const fitScale = spec.length / Math.max(0.01, template.size.z);
         carGroup.scale.setScalar(fitScale);
-        const paintMat = trackMat(new THREE.MeshStandardMaterial({
-            color: 0xffffff, metalness: 0.12, roughness: 0.38, envMapIntensity: 0.7,
-        }));
+        const paintMat = trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
         applyPorscheLivery(paintMat);
         // One unlit dark tint for every pane, so no window can catch a highlight and turn pale.
         const glassMat = trackMat(new THREE.MeshBasicMaterial({
@@ -2438,7 +2440,7 @@ export function buildCarRig(options: {
         const discMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3b3e44, metalness: 0.8, roughness: 0.36 }));
         const caliperMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xb31212, metalness: 0.25, roughness: 0.45 }));
         const ringMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xc41414, emissive: 0x2a0000, metalness: 0.3, roughness: 0.4 }));
-        const interiorMat = trackMat(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.05, roughness: 0.9 }));
+        const interiorMat = trackMat(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.0, roughness: 0.95 }));
         const bodyTrimMat = trackMat(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.6 }));
         const metalMat = trackMat(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.85, roughness: 0.3 }));
         const otherMats = new Map<string, THREE.Material>();
