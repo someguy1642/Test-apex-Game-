@@ -400,10 +400,330 @@ const REALISTIC_CAR_FACING_Y = Math.PI;
 // Linear (1, 0, 0) washes out to orange there.
 const LIVERY_RED: [number, number, number] = [0.62, 0.0, 0.006];
 const LIVERY_WHITE: [number, number, number] = [1, 1, 1];
-const LIVERY_STRIPE_INNER = 0.052;
-const LIVERY_STRIPE_OUTER = 0.118;
-const LIVERY_STRIPE_EDGE = 0.008;
-function applyRealisticLivery(material: THREE.MeshStandardMaterial) {
+// One wide white stripe down the centre, with a thin red line inside it.
+// Distances are model metres from the centre line; the body is 0.433 m to each side.
+const LIVERY_STRIPE_HALF = 0.106;
+const LIVERY_STRIPE_CENTRE_HALF = 0.011;
+// Front splitter: the lowest band of the front bumper turns black.
+const LIVERY_SPLITTER_Y = -0.196;
+const LIVERY_SPLITTER_Z = 0.64;
+// The windscreen: the stripe stops at the glass and starts again on the roof.
+const LIVERY_GLASS_Z0 = 0.2;
+const LIVERY_GLASS_Z1 = 0.46;
+const LIVERY_GLASS_Y0 = 0.035;
+const LIVERY_GLASS_Y1 = 0.24;
+// Door number: a white disc with a black 23, drawn flat on each flank.
+const LIVERY_DECAL_Y = -0.088;
+const LIVERY_DECAL_Z = 0.085;
+const LIVERY_DECAL_SIZE = 0.2;
+let liveryDecalTexture: THREE.CanvasTexture | null = null;
+/**
+ * White disc with a black 23. It is drawn once and projected flat onto both flanks,
+ * so the digits keep their shape and are never mirrored on the left side.
+ */
+function getLiveryDecalTexture(): THREE.CanvasTexture {
+    if (liveryDecalTexture)
+        return liveryDecalTexture;
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, size * 0.47, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0b0b0d';
+    ctx.font = `700 ${Math.round(size * 0.5)}px "Arial Narrow", "Helvetica Neue", Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('23', size / 2, size * 0.53);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.anisotropy = 8;
+    tex.needsUpdate = true;
+    liveryDecalTexture = tex;
+    return tex;
+}
+/**
+ * The model's rim texture already holds a thin red lip. The shared wheel colour
+ * darkens it, so this lifts red texels back to a bright ring and leaves the black
+ * tyre and the dark spokes alone.
+ */
+/**
+ * The GLB has one painted body shell and no glass material: the windscreen, the rear
+ * window and the side windows are the same surface as the bonnet and the doors. These
+ * rules pick the glazing faces by position and facing, so they can leave the paint rules
+ * and get their own dark, transparent material.
+ * Model units: the body is 0.433 m to each side and 0.265 m high at the roof.
+ */
+/**
+ * Where the glazing sits on the greenhouse, in model units. The mask is smooth and is
+ * evaluated per pixel, so the window edge is a clean curve even though the mesh is
+ * coarse. The paint and the glass read the same function, so they meet on one line.
+ */
+/** The paint is cut away from PANE_EDGE inward; the glass starts at GLASS_EDGE_LOW, so the
+ *  painted skin overlaps the top of every pane and hides its edge. */
+const PANE_EDGE = 0.62;
+const PANE_EDGE_SEAL = 0.42;
+const GLASS_EDGE_LOW = 0.35;
+const GLASS_EDGE_HIGH = 0.5;
+const LIVERY_GLASS_MASK_GLSL = `
+#define PANE_EDGE ${PANE_EDGE.toFixed(2)}
+#define PANE_EDGE_SEAL ${PANE_EDGE_SEAL.toFixed(2)}
+#define GLASS_EDGE_LOW ${GLASS_EDGE_LOW.toFixed(2)}
+#define GLASS_EDGE_HIGH ${GLASS_EDGE_HIGH.toFixed(2)}
+float liveryGlassMask(vec3 p, vec3 n) {
+    float ax = abs(p.x);
+    if (p.y < 0.085 || p.y > 0.26 || ax > 0.34) return 0.0;
+    // The windscreen sits between the roof header (y = 0.246 at z = 0.06) and the cowl.
+    // The y cap is what keeps the glass off the roof: the roof crown is at y 0.246..0.255.
+    float windscreen = smoothstep(0.060, 0.090, p.z) * (1.0 - smoothstep(0.310, 0.330, p.z))
+        * smoothstep(0.098, 0.112, p.y) * (1.0 - smoothstep(0.232, 0.246, p.y))
+        * (1.0 - smoothstep(0.265, 0.280, ax));
+    return clamp(windscreen, 0.0, 1.0);
+}
+// The rear window is the engine cover behind the cabin: the model has no separate
+// backlight, so the same shell is cut between the roof break and the seatback line.
+float liveryRearPane(vec3 p) {
+    float ax = abs(p.x);
+    if (p.y < 0.185 || p.y > 0.26 || ax > 0.250) return 0.0;
+    // It stops 3 cm behind the roof break, so a lip of red paint always covers its top edge.
+    return smoothstep(-0.440, -0.425, p.z) * (1.0 - smoothstep(-0.345, -0.330, p.z));
+}
+float liveryPaneMask(vec3 p, vec3 n) {
+    return clamp(max(liveryGlassMask(p, n), liveryRearPane(p)), 0.0, 1.0);
+}
+`;
+/**
+ * Dark, see-through glass. The mask above keeps the panes to the canopy, so the paint on
+ * the roof and the pillars stays where it is.
+ */
+function applyLiveryGlass(material: THREE.Material) {
+    // The panes are the model's own surfaces, so the mask only trims them to the opening.
+    material.customProgramCacheKey = () => 'apex-gt-glass-v3';
+    material.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vGlassPos;\nvarying vec3 vGlassNormal;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlassPos = position;\nvGlassNormal = objectNormal;');
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', `#include <common>\nvarying vec3 vGlassPos;\nvarying vec3 vGlassNormal;${LIVERY_GLASS_MASK_GLSL}`)
+            .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nfloat glassMask = liveryPaneMask(vGlassPos, vGlassNormal);\nif (glassMask < GLASS_EDGE_LOW) discard;')
+            .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= smoothstep(GLASS_EDGE_LOW, GLASS_EDGE_HIGH, glassMask);');
+    };
+    material.needsUpdate = true;
+}
+/** How far the panes sit below the body skin, in model units (~1.5 mm on the real car).
+ *  It only has to stop z-fighting; the painted skin overlaps the pane edge itself. */
+const GLASS_SINK = 0.0015;
+/**
+ * Pushes a pane down its own normals, so the painted skin is always in front of the
+ * glass and no pale glass edge can show above the body.
+ */
+function sinkInside(source: THREE.BufferGeometry, depth: number): THREE.BufferGeometry {
+    const position = source.getAttribute('position');
+    const normal = source.getAttribute('normal');
+    const geometry = source.clone();
+    if (!position || !normal)
+        return geometry;
+    const sunk = new Float32Array(position.count * 3);
+    for (let i = 0; i < position.count; i++) {
+        sunk[i * 3] = position.getX(i) - normal.getX(i) * depth;
+        sunk[i * 3 + 1] = position.getY(i) - normal.getY(i) * depth;
+        sunk[i * 3 + 2] = position.getZ(i) - normal.getZ(i) * depth;
+    }
+    geometry.setAttribute('position', new THREE.BufferAttribute(sunk, 3));
+    geometry.computeBoundingSphere();
+    return geometry;
+}
+/**
+ * Moves the glazing triangles into their own geometry. Both geometries keep the source
+ * vertex buffers, so the model data is not copied; only the index lists differ.
+ */
+function splitGlassFaces(source: THREE.BufferGeometry): { body: THREE.BufferGeometry; canopy: THREE.BufferGeometry; side: THREE.BufferGeometry | null } | null {
+    const position = source.getAttribute('position');
+    const normal = source.getAttribute('normal');
+    const index = source.getIndex();
+    if (!position || !normal || !index)
+        return null;
+    const tri = index.array;
+    const bodyIndex: number[] = [];
+    const canopyIndex: number[] = [];
+    const sideIndex: number[] = [];
+    const centre = new THREE.Vector3();
+    const faceNormal = new THREE.Vector3();
+    // The greenhouse is its own shell in this model, so take the whole shell as the glass
+    // group and let the smooth mask above decide which pixels are panes and which are paint.
+    const parent = new Int32Array(position.count);
+    for (let i = 0; i < parent.length; i++)
+        parent[i] = i;
+    const find = (v: number): number => {
+        while (parent[v] !== v) {
+            parent[v] = parent[parent[v]];
+            v = parent[v];
+        }
+        return v;
+    };
+    const join = (a: number, b: number) => {
+        const ra = find(a);
+        const rb = find(b);
+        if (ra !== rb)
+            parent[rb] = ra;
+    };
+    for (let t = 0; t < tri.length; t += 3) {
+        join(tri[t], tri[t + 1]);
+        join(tri[t + 1], tri[t + 2]);
+    }
+    type Island = { tris: number; y: number; ny: number; min: [number, number, number]; max: [number, number, number] };
+    const islands = new Map<number, Island>();
+    for (let t = 0; t < tri.length; t += 3) {
+        const root = find(tri[t]);
+        let island = islands.get(root);
+        if (!island) {
+            island = { tris: 0, y: 0, ny: 0, min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+            islands.set(root, island);
+        }
+        island.tris++;
+        for (let k = 0; k < 3; k++) {
+            const v = tri[t + k];
+            const x = position.getX(v);
+            const y = position.getY(v);
+            const z = position.getZ(v);
+            island.y += y / 3;
+            island.ny += normal.getY(v) / 3;
+            island.min[0] = Math.min(island.min[0], x);
+            island.min[1] = Math.min(island.min[1], y);
+            island.min[2] = Math.min(island.min[2], z);
+            island.max[0] = Math.max(island.max[0], x);
+            island.max[1] = Math.max(island.max[1], y);
+            island.max[2] = Math.max(island.max[2], z);
+        }
+    }
+    // The greenhouse (roof, windscreen, rear window) is the largest island above the
+    // beltline that faces upward. The side windows are their own thin shells on the flanks.
+    let greenhouse: Island | null = null;
+    let greenhouseRoot = -1;
+    for (const [root, island] of islands) {
+        if (island.y / island.tris < 0.1 || island.ny / island.tris < 0.4)
+            continue;
+        if (!greenhouse || island.tris > greenhouse.tris) {
+            greenhouse = island;
+            greenhouseRoot = root;
+        }
+    }
+    if (!greenhouse || greenhouse.tris < 200)
+        return null;
+    const canopyRoots = new Set<number>([find(greenhouseRoot)]);
+    const sideRoots = new Set<number>();
+    for (const [root, island] of islands) {
+        if (island === greenhouse)
+            continue;
+        const spanX = island.max[0] - island.min[0];
+        const spanY = island.max[1] - island.min[1];
+        const spanZ = island.max[2] - island.min[2];
+        const centreX = (island.max[0] + island.min[0]) / 2;
+        const centreY = island.y / island.tris;
+        const sideWindow = spanX > 0.04 && spanX < 0.16 && spanY > 0.08 && spanY < 0.2 && spanZ > 0.35
+            && Math.abs(centreX) > 0.18 && Math.abs(centreX) < 0.36 && centreY > 0.1 && centreY < 0.22;
+        if (sideWindow)
+            sideRoots.add(root);
+    }
+    // The engine cover behind the cabin: those faces leave the body and join the pane
+    // group, so the deck gets a real rear window with the paint around it.
+    const rearPane = (v: number) => {
+        const x = position.getX(v), y = position.getY(v), z = position.getZ(v);
+        return y > 0.175 && y < 0.265 && Math.abs(x) < 0.265 && z > -0.455 && z < -0.300;
+    };
+    // Keep every pane face pointing out of the car, so a one-sided glass material can
+    // never leave a hole where the model's own winding is reversed.
+    const pushFace = (target: number[], a: number, b: number, c: number) => {
+        const ax = position.getX(a), ay = position.getY(a), az = position.getZ(a);
+        const ux = position.getX(b) - ax, uy = position.getY(b) - ay, uz = position.getZ(b) - az;
+        const vx = position.getX(c) - ax, vy = position.getY(c) - ay, vz = position.getZ(c) - az;
+        const nx = uy * vz - uz * vy;
+        const ny = uz * vx - ux * vz;
+        const nz = ux * vy - uy * vx;
+        const sx = normal.getX(a) + normal.getX(b) + normal.getX(c);
+        const sy = normal.getY(a) + normal.getY(b) + normal.getY(c);
+        const sz = normal.getZ(a) + normal.getZ(b) + normal.getZ(c);
+        if (nx * sx + ny * sy + nz * sz < 0)
+            target.push(a, c, b);
+        else
+            target.push(a, b, c);
+    };
+    for (let t = 0; t < tri.length; t += 3) {
+        const a = tri[t];
+        const b = tri[t + 1];
+        const c = tri[t + 2];
+        const root = find(a);
+        if (canopyRoots.has(root))
+            pushFace(canopyIndex, a, b, c);
+        else if (sideRoots.has(root))
+            pushFace(sideIndex, a, b, c);
+        else if (rearPane(a) && rearPane(b) && rearPane(c))
+            pushFace(canopyIndex, a, b, c);
+        else
+            bodyIndex.push(a, b, c);
+    }
+    if (canopyIndex.length === 0)
+        return null;
+    const build = (indices: number[]) => {
+        const geometry = new THREE.BufferGeometry();
+        for (const [name, attribute] of Object.entries(source.attributes))
+            geometry.setAttribute(name, attribute as THREE.BufferAttribute);
+        geometry.setIndex(indices);
+        geometry.computeBoundingSphere();
+        return geometry;
+    };
+    return { body: build(bodyIndex), canopy: build(canopyIndex), side: sideIndex.length > 0 ? build(sideIndex) : null };
+}
+/**
+ * A dark cabin just inside the glass. Without it the open glass would show the empty
+ * inside of the body shell and the road behind the car.
+ */
+function buildCabinInterior(trackGeo: <T extends THREE.BufferGeometry>(g: T) => T, trackMat: <T extends THREE.Material>(m: T) => T): THREE.Group {
+    const cabin = new THREE.Group();
+    // Drawn from the inside and slightly lit by itself, so the glass shows a closed dark
+    // cabin with a floor, a roof lining and seats instead of a hole to the road.
+    const shellMat = trackMat(new THREE.MeshStandardMaterial({
+        color: 0x1c2026, metalness: 0.04, roughness: 0.94, emissive: 0x07090b, side: THREE.BackSide,
+    }));
+    const seatMat = trackMat(new THREE.MeshStandardMaterial({
+        color: 0x14171b, metalness: 0.04, roughness: 0.9, emissive: 0x040506, side: THREE.BackSide,
+    }));
+    const panel = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material = shellMat) => {
+        const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
+        mesh.position.set(x, y, z);
+        cabin.add(mesh);
+        return mesh;
+    };
+    // The body shell itself is the cabin's ceiling and walls (its inner face is drawn dark),
+    // so only the floor, the dashboard and the seats are added here. Everything stays below
+    // y = 0.16, far under the roof skin at y = 0.245.
+    panel(0.32, 0.06, 0.52, 0, 0.1, -0.04); // floor, well under the roof
+    panel(0.28, 0.045, 0.05, 0, 0.135, 0.18); // dashboard
+    panel(0.1, 0.07, 0.05, 0.08, 0.13, -0.13, seatMat); // right seat
+    panel(0.1, 0.07, 0.05, -0.08, 0.13, -0.13, seatMat); // left seat
+    cabin.traverse((obj) => {
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+    });
+    return cabin;
+}
+function applyWheelRedRing(material: THREE.MeshStandardMaterial) {
+    material.customProgramCacheKey = () => 'apex-gt-wheel-ring-v1';
+    material.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        float rimRedness = diffuseColor.r - max(diffuseColor.g, diffuseColor.b);
+        float rimRing = smoothstep(0.02, 0.05, rimRedness);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.68, 0.004, 0.003), rimRing);`);
+    };
+    material.needsUpdate = true;
+}
+function applyRealisticLivery(material: THREE.MeshStandardMaterial, cutGlass = false, rearHole = false) {
     material.color.set(0xffffff);
     // Almost no metal and a matte finish: a white sheen would lighten the red to orange.
     material.metalness = 0.04;
@@ -412,24 +732,70 @@ function applyRealisticLivery(material: THREE.MeshStandardMaterial) {
     // Three.js caches render programs without looking at onBeforeCompile, so the body
     // needs its own cache key. Without it the untouched wheel material shares the
     // body program and the red paint never shows.
-    material.customProgramCacheKey = () => 'apex-gt-livery-v1';
+    material.customProgramCacheKey = () => cutGlass ? 'apex-gt-livery-paint-v3' : rearHole ? 'apex-gt-livery-deck-v1' : 'apex-gt-livery-v2';
     const glsl = (c: [number, number, number]) => `vec3(${c[0].toFixed(3)}, ${c[1].toFixed(3)}, ${c[2].toFixed(3)})`;
     material.onBeforeCompile = (shader) => {
+        shader.uniforms.liveryDecal = { value: getLiveryDecalTexture() };
         shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;')
-            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLiveryPos = position;');
+            .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;\nvarying vec3 vLiveryNormal;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLiveryPos = position;\nvLiveryNormal = objectNormal;');
         shader.fragmentShader = shader.fragmentShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;')
+            .replace('#include <common>', `#include <common>\nvarying vec3 vLiveryPos;\nvarying vec3 vLiveryNormal;\nuniform sampler2D liveryDecal;${LIVERY_GLASS_MASK_GLSL}`)
+            .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        // A matt black keeps the engine cover, the vents and the grilles dark instead of
+        // letting the studio light mirror off them as a pale grey panel.
+        roughnessFactor = mix(1.0, roughnessFactor, paintMask);`)
             .replace('#include <color_fragment>', `#include <color_fragment>
+        // The greenhouse shows its own glass, so the panes are cut out of this paint.
+        float glassCut = liveryPaneMask(vLiveryPos, vLiveryNormal);
+        ${rearHole ? 'if (liveryRearPane(vLiveryPos) > PANE_EDGE) discard;' : ''}
+        ${cutGlass ? 'if (glassCut > PANE_EDGE) discard;' : ''}
         float liveryLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
         // The atlas is stored in sRGB, so the shader sees linear values: the orange paint
         // lands near 0.2 and the black glass, vents and grilles stay under 0.05.
         float paintMask = smoothstep(0.03, 0.09, liveryLum);
         float stripeAxis = abs(vLiveryPos.x);
-        float stripeMask = smoothstep(${LIVERY_STRIPE_INNER.toFixed(3)}, ${(LIVERY_STRIPE_INNER + LIVERY_STRIPE_EDGE).toFixed(3)}, stripeAxis)
-            - smoothstep(${(LIVERY_STRIPE_OUTER - LIVERY_STRIPE_EDGE).toFixed(3)}, ${LIVERY_STRIPE_OUTER.toFixed(3)}, stripeAxis);
-        vec3 liveryColour = mix(${glsl(LIVERY_RED)}, ${glsl(LIVERY_WHITE)}, stripeMask);
-        diffuseColor.rgb = mix(diffuseColor.rgb, liveryColour, paintMask);`);
+        // Antialias the long stripe edges from their screen-space width, so the line stays
+        // crisp on the bonnet and the roof without a stair-step at the panel seams.
+        float stripeEdge = fwidth(stripeAxis) * 1.5 + 0.0005;
+        float stripeMask = 1.0 - smoothstep(${LIVERY_STRIPE_HALF.toFixed(3)} - stripeEdge, ${LIVERY_STRIPE_HALF.toFixed(3)} + stripeEdge, stripeAxis);
+        float centreEdge = fwidth(stripeAxis) * 1.5 + 0.0005;
+        float centreMask = 1.0 - smoothstep(${LIVERY_STRIPE_CENTRE_HALF.toFixed(3)} - centreEdge, ${LIVERY_STRIPE_CENTRE_HALF.toFixed(3)} + centreEdge, stripeAxis);
+        vec3 stripeColour = mix(${glsl(LIVERY_WHITE)}, ${glsl(LIVERY_RED)}, centreMask);
+        // The glass is painted over by the atlas rule above, so stop the stripe on the
+        // windscreen and let it start again on the roof, like the real car.
+        float windscreenMask = smoothstep(${LIVERY_GLASS_Z0.toFixed(3)}, ${(LIVERY_GLASS_Z0 + 0.02).toFixed(3)}, vLiveryPos.z)
+            * (1.0 - smoothstep(${(LIVERY_GLASS_Z1 - 0.02).toFixed(3)}, ${LIVERY_GLASS_Z1.toFixed(3)}, vLiveryPos.z))
+            * smoothstep(${LIVERY_GLASS_Y0.toFixed(3)}, ${(LIVERY_GLASS_Y0 + 0.02).toFixed(3)}, vLiveryPos.y)
+            * (1.0 - smoothstep(${(LIVERY_GLASS_Y1 - 0.02).toFixed(3)}, ${LIVERY_GLASS_Y1.toFixed(3)}, vLiveryPos.y))
+            * (1.0 - smoothstep(0.34, 0.37, abs(vLiveryPos.x)));
+        stripeMask *= 1.0 - windscreenMask;
+        vec3 liveryColour = mix(${glsl(LIVERY_RED)}, stripeColour, stripeMask);
+        // Black splitter across the lower front bumper; the rest of the car keeps its paint.
+        float splitterMask = (1.0 - smoothstep(${LIVERY_SPLITTER_Y.toFixed(3)}, ${(LIVERY_SPLITTER_Y + 0.014).toFixed(3)}, vLiveryPos.y))
+            * smoothstep(${LIVERY_SPLITTER_Z.toFixed(3)}, ${(LIVERY_SPLITTER_Z + 0.035).toFixed(3)}, vLiveryPos.z);
+        liveryColour = mix(liveryColour, vec3(0.012, 0.012, 0.014), splitterMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, liveryColour, paintMask);
+        // Door number, projected flat from the flank. The u axis flips with the side, so
+        // both flanks read 23 the right way round and the digits do not bend.
+        float decalSide = sign(vLiveryPos.x);
+        vec2 decalUv = vec2(
+            0.5 - ((vLiveryPos.z - ${LIVERY_DECAL_Z.toFixed(3)}) / ${LIVERY_DECAL_SIZE.toFixed(3)}) * 0.5 * decalSide,
+            (vLiveryPos.y - ${LIVERY_DECAL_Y.toFixed(3)}) / ${LIVERY_DECAL_SIZE.toFixed(3)} + 0.5
+        );
+        float decalFacing = smoothstep(0.35, 0.62, abs(vLiveryNormal.x));
+        float decalFlank = smoothstep(0.26, 0.32, abs(vLiveryPos.x));
+        float decalInside = step(0.004, decalUv.x) * step(decalUv.x, 0.996) * step(0.004, decalUv.y) * step(decalUv.y, 0.996);
+        vec4 decalTexel = texture2D(liveryDecal, decalUv);
+        float decalMask = decalTexel.a * decalFacing * decalFlank * decalInside;
+        diffuseColor.rgb = mix(diffuseColor.rgb, decalTexel.rgb, decalMask);
+        // A dark seal right where the paint meets the glass, so the window sits in a rim.
+        // The paint is cut away deeper into the pane than the glass reaches, so the skin
+        // overlaps the pane edge and no glimpse of the backdrop shows above it.
+        ${cutGlass ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.010, 0.012), smoothstep(PANE_EDGE_SEAL, PANE_EDGE, glassCut));' : ''}
+        ${rearHole ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.010, 0.012), smoothstep(PANE_EDGE_SEAL, PANE_EDGE, glassCut));' : ''}
+        // Seen from inside the car, the roof and the pillars read as a dark headliner.
+        ${cutGlass || rearHole ? 'if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.014, 0.015, 0.018) + 0.008 * clamp(vLiveryNormal.y, 0.0, 1.0);' : ''}`);
     };
     material.needsUpdate = true;
 }
@@ -1664,8 +2030,55 @@ export function buildCarRig(options: {
             if (mesh.name === 'Body') {
                 // One clone per rig, so the red paint and the white lines belong to this car only.
                 const bodyMaterial = trackMat(source.clone() as THREE.MeshStandardMaterial);
-                applyRealisticLivery(bodyMaterial);
+                // The deck needs the rear pane cut out of it, so the paint stops where the
+                // rear glass starts and the body edge rings the pane.
+                applyRealisticLivery(bodyMaterial, false, true);
+                // The body shell is the cabin's ceiling and walls when you look in through a
+                // pane, so its inner face must be drawn (dark) too.
+                bodyMaterial.side = THREE.DoubleSide;
                 mesh.material = bodyMaterial;
+                // The greenhouse leaves the body for two of its own meshes: the same shape
+                // painted where the roof and the pillars are, and a dark, transparent pane
+                // everywhere else. One smooth mask decides which pixel is which.
+                const split = splitGlassFaces(mesh.geometry);
+                if (split) {
+                    mesh.geometry = trackGeo(split.body);
+                    const canopyGeo = trackGeo(split.canopy);
+                    const canopyPaintMaterial = trackMat(source.clone() as THREE.MeshStandardMaterial);
+                    applyRealisticLivery(canopyPaintMaterial, true);
+                    // The roof is also seen from inside, so it needs its dark inner face.
+                    canopyPaintMaterial.side = THREE.DoubleSide;
+                    const canopyPaint = new THREE.Mesh(canopyGeo, canopyPaintMaterial);
+                    canopyPaint.castShadow = !isSoftwareGl;
+                    canopyPaint.receiveShadow = true;
+                    mesh.add(canopyPaint);
+                    // Dark tint, but not a mirror: a high roughness keeps the pane even under
+                    // the studio light and lets the cabin show through.
+                    // One unlit tint for every pane, so no window can catch the studio
+                    // light and turn pale at a glancing angle. The cabin shows through.
+                    const glassLook = () => new THREE.MeshBasicMaterial({
+                        color: 0x161b21,
+                        transparent: true,
+                        opacity: 0.6,
+                        depthWrite: false,
+                    });
+                    const canopyGlassMaterial = trackMat(glassLook());
+                    applyLiveryGlass(canopyGlassMaterial);
+                    const canopyGlass = new THREE.Mesh(sinkInside(canopyGeo, GLASS_SINK), canopyGlassMaterial);
+                    canopyGlass.castShadow = false;
+                    canopyGlass.receiveShadow = false;
+                    canopyGlass.renderOrder = 1;
+                    mesh.add(canopyGlass);
+                    if (split.side) {
+                        // The side windows are their own shells, so they are glass all over.
+                        const sideGlass = new THREE.Mesh(sinkInside(trackGeo(split.side), GLASS_SINK), trackMat(glassLook()));
+                        sideGlass.castShadow = false;
+                        sideGlass.receiveShadow = false;
+                        sideGlass.renderOrder = 1;
+                        mesh.add(sideGlass);
+                    }
+                    mesh.add(buildCabinInterior(trackGeo, trackMat));
+                }
                 mesh.castShadow = !isSoftwareGl;
                 mesh.receiveShadow = true;
                 mesh.position.set(0, 0, 0);
@@ -1683,6 +2096,7 @@ export function buildCarRig(options: {
                 // shadow instead of a white fan beside the red body.
                 wheelMaterial.color.setHex(0x5f646b);
                 wheelMaterial.roughness = 0.62;
+                applyWheelRedRing(wheelMaterial);
                 if (mesh.geometry) {
                     mesh.geometry.computeBoundingBox();
                     const wheelBox = mesh.geometry.boundingBox;
