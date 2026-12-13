@@ -468,21 +468,17 @@ function getLiveryDecalTexture(): THREE.CanvasTexture {
 const LIVERY_GLASS_MASK_GLSL = `
 float liveryGlassMask(vec3 p, vec3 n) {
     float ax = abs(p.x);
-    if (p.y < 0.10 || p.y > 0.27 || ax > 0.36) return 0.0;
-    float up = smoothstep(0.45, 0.60, n.y);
+    if (p.y < 0.085 || p.y > 0.26 || ax > 0.34) return 0.0;
+    // The roof header sits at z = 0.03..0.05, so the pane starts just ahead of it and can
+    // never climb onto the painted roof. A flat roof is excluded as a second guard.
+    float notRoof = 1.0 - smoothstep(0.986, 0.996, n.y);
     // Windscreen: the canopy ahead of the roof, down to the cowl.
-    float windscreen = smoothstep(0.055, 0.068, p.z) * (1.0 - smoothstep(0.330, 0.345, p.z))
-        * smoothstep(0.085, 0.098, p.y) * (1.0 - smoothstep(0.250, 0.263, p.y))
-        * (1.0 - smoothstep(0.300, 0.315, ax)) * up;
+    float windscreen = smoothstep(0.045, 0.060, p.z) * (1.0 - smoothstep(0.310, 0.325, p.z))
+        * notRoof * (1.0 - smoothstep(0.280, 0.295, ax));
     // Rear window: the hatch behind the roof, ahead of the wing.
-    float rear = smoothstep(-0.600, -0.587, p.z) * (1.0 - smoothstep(-0.460, -0.447, p.z))
-        * smoothstep(0.105, 0.118, p.y)
-        * (1.0 - smoothstep(0.265, 0.280, ax)) * up;
-    // Side windows: the flank band between the beltline and the roof rail.
-    float side = smoothstep(-0.390, -0.377, p.z) * (1.0 - smoothstep(0.090, 0.103, p.z))
-        * smoothstep(0.120, 0.133, p.y) * (1.0 - smoothstep(0.198, 0.211, p.y))
-        * smoothstep(0.180, 0.195, ax);
-    return clamp(max(windscreen, max(rear, side)), 0.0, 1.0);
+    float rear = smoothstep(-0.640, -0.625, p.z) * (1.0 - smoothstep(-0.360, -0.345, p.z))
+        * notRoof * (1.0 - smoothstep(0.265, 0.280, ax));
+    return clamp(max(windscreen, rear), 0.0, 1.0);
 }
 `;
 /**
@@ -490,7 +486,8 @@ float liveryGlassMask(vec3 p, vec3 n) {
  * the roof and the pillars stays where it is.
  */
 function applyLiveryGlass(material: THREE.MeshStandardMaterial) {
-    material.customProgramCacheKey = () => 'apex-gt-glass-v1';
+    // The panes are the model's own surfaces, so the mask only trims them to the opening.
+    material.customProgramCacheKey = () => 'apex-gt-glass-v2';
     material.onBeforeCompile = (shader) => {
         shader.vertexShader = shader.vertexShader
             .replace('#include <common>', '#include <common>\nvarying vec3 vGlassPos;\nvarying vec3 vGlassNormal;')
@@ -506,7 +503,7 @@ function applyLiveryGlass(material: THREE.MeshStandardMaterial) {
  * Moves the glazing triangles into their own geometry. Both geometries keep the source
  * vertex buffers, so the model data is not copied; only the index lists differ.
  */
-function splitGlassFaces(source: THREE.BufferGeometry): { body: THREE.BufferGeometry; glass: THREE.BufferGeometry } | null {
+function splitGlassFaces(source: THREE.BufferGeometry): { body: THREE.BufferGeometry; canopy: THREE.BufferGeometry; side: THREE.BufferGeometry | null } | null {
     const position = source.getAttribute('position');
     const normal = source.getAttribute('normal');
     const index = source.getIndex();
@@ -514,7 +511,8 @@ function splitGlassFaces(source: THREE.BufferGeometry): { body: THREE.BufferGeom
         return null;
     const tri = index.array;
     const bodyIndex: number[] = [];
-    const glassIndex: number[] = [];
+    const canopyIndex: number[] = [];
+    const sideIndex: number[] = [];
     const centre = new THREE.Vector3();
     const faceNormal = new THREE.Vector3();
     // The greenhouse is its own shell in this model, so take the whole shell as the glass
@@ -539,45 +537,90 @@ function splitGlassFaces(source: THREE.BufferGeometry): { body: THREE.BufferGeom
         join(tri[t], tri[t + 1]);
         join(tri[t + 1], tri[t + 2]);
     }
-    const islands = new Map<number, { tris: number; y: number; ny: number }>();
+    type Island = { tris: number; y: number; ny: number; min: [number, number, number]; max: [number, number, number] };
+    const islands = new Map<number, Island>();
     for (let t = 0; t < tri.length; t += 3) {
         const root = find(tri[t]);
         let island = islands.get(root);
         if (!island) {
-            island = { tris: 0, y: 0, ny: 0 };
+            island = { tris: 0, y: 0, ny: 0, min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
             islands.set(root, island);
         }
         island.tris++;
-        for (const v of [tri[t], tri[t + 1], tri[t + 2]]) {
-            island.y += position.getY(v) / 3;
+        for (let k = 0; k < 3; k++) {
+            const v = tri[t + k];
+            const x = position.getX(v);
+            const y = position.getY(v);
+            const z = position.getZ(v);
+            island.y += y / 3;
             island.ny += normal.getY(v) / 3;
+            island.min[0] = Math.min(island.min[0], x);
+            island.min[1] = Math.min(island.min[1], y);
+            island.min[2] = Math.min(island.min[2], z);
+            island.max[0] = Math.max(island.max[0], x);
+            island.max[1] = Math.max(island.max[1], y);
+            island.max[2] = Math.max(island.max[2], z);
         }
     }
-    let greenhouse: { tris: number; y: number; ny: number } | null = null;
-    for (const island of islands.values()) {
+    // The greenhouse (roof, windscreen, rear window) is the largest island above the
+    // beltline that faces upward. The side windows are their own thin shells on the flanks.
+    let greenhouse: Island | null = null;
+    let greenhouseRoot = -1;
+    for (const [root, island] of islands) {
         if (island.y / island.tris < 0.1 || island.ny / island.tris < 0.4)
             continue;
-        if (!greenhouse || island.tris > greenhouse.tris)
+        if (!greenhouse || island.tris > greenhouse.tris) {
             greenhouse = island;
+            greenhouseRoot = root;
+        }
     }
     if (!greenhouse || greenhouse.tris < 200)
         return null;
-    const glassRoots = new Set<number>();
+    const canopyRoots = new Set<number>([find(greenhouseRoot)]);
+    const sideRoots = new Set<number>();
     for (const [root, island] of islands) {
         if (island === greenhouse)
-            glassRoots.add(find(root));
+            continue;
+        const spanX = island.max[0] - island.min[0];
+        const spanY = island.max[1] - island.min[1];
+        const spanZ = island.max[2] - island.min[2];
+        const centreX = (island.max[0] + island.min[0]) / 2;
+        const centreY = island.y / island.tris;
+        const sideWindow = spanX > 0.04 && spanX < 0.16 && spanY > 0.08 && spanY < 0.2 && spanZ > 0.35
+            && Math.abs(centreX) > 0.18 && Math.abs(centreX) < 0.36 && centreY > 0.1 && centreY < 0.22;
+        if (sideWindow)
+            sideRoots.add(root);
     }
+    // Keep every pane face pointing out of the car, so a one-sided glass material can
+    // never leave a hole where the model's own winding is reversed.
+    const pushFace = (target: number[], a: number, b: number, c: number) => {
+        const ax = position.getX(a), ay = position.getY(a), az = position.getZ(a);
+        const ux = position.getX(b) - ax, uy = position.getY(b) - ay, uz = position.getZ(b) - az;
+        const vx = position.getX(c) - ax, vy = position.getY(c) - ay, vz = position.getZ(c) - az;
+        const nx = uy * vz - uz * vy;
+        const ny = uz * vx - ux * vz;
+        const nz = ux * vy - uy * vx;
+        const sx = normal.getX(a) + normal.getX(b) + normal.getX(c);
+        const sy = normal.getY(a) + normal.getY(b) + normal.getY(c);
+        const sz = normal.getZ(a) + normal.getZ(b) + normal.getZ(c);
+        if (nx * sx + ny * sy + nz * sz < 0)
+            target.push(a, c, b);
+        else
+            target.push(a, b, c);
+    };
     for (let t = 0; t < tri.length; t += 3) {
         const a = tri[t];
         const b = tri[t + 1];
         const c = tri[t + 2];
-        if (glassRoots.has(find(a))) {
-            glassIndex.push(a, b, c);
-            continue;
-        }
-        bodyIndex.push(a, b, c);
+        const root = find(a);
+        if (canopyRoots.has(root))
+            pushFace(canopyIndex, a, b, c);
+        else if (sideRoots.has(root))
+            pushFace(sideIndex, a, b, c);
+        else
+            bodyIndex.push(a, b, c);
     }
-    if (glassIndex.length === 0)
+    if (canopyIndex.length === 0)
         return null;
     const build = (indices: number[]) => {
         const geometry = new THREE.BufferGeometry();
@@ -587,7 +630,7 @@ function splitGlassFaces(source: THREE.BufferGeometry): { body: THREE.BufferGeom
         geometry.computeBoundingSphere();
         return geometry;
     };
-    return { body: build(bodyIndex), glass: build(glassIndex) };
+    return { body: build(bodyIndex), canopy: build(canopyIndex), side: sideIndex.length > 0 ? build(sideIndex) : null };
 }
 /**
  * A dark cabin just inside the glass. Without it the open glass would show the empty
@@ -598,10 +641,10 @@ function buildCabinInterior(trackGeo: <T extends THREE.BufferGeometry>(g: T) => 
     // Drawn from the inside and slightly lit by itself, so the glass shows a closed dark
     // cabin with a floor, a roof lining and seats instead of a hole to the road.
     const shellMat = trackMat(new THREE.MeshStandardMaterial({
-        color: 0x3a4048, metalness: 0.04, roughness: 0.92, emissive: 0x121519, side: THREE.BackSide,
+        color: 0x272c33, metalness: 0.04, roughness: 0.92, emissive: 0x0d1013, side: THREE.BackSide,
     }));
     const seatMat = trackMat(new THREE.MeshStandardMaterial({
-        color: 0x262a30, metalness: 0.04, roughness: 0.86, emissive: 0x0c0e11, side: THREE.BackSide,
+        color: 0x1b1f24, metalness: 0.04, roughness: 0.86, emissive: 0x080a0c, side: THREE.BackSide,
     }));
     const panel = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material = shellMat) => {
         const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
@@ -609,10 +652,10 @@ function buildCabinInterior(trackGeo: <T extends THREE.BufferGeometry>(g: T) => 
         cabin.add(mesh);
         return mesh;
     };
-    panel(0.5, 0.12, 0.5, 0, 0.075, -0.05); // lower cabin
-    panel(0.03, 0.1, 0.46, 0.215, 0.175, -0.06); // right door panel
-    panel(0.03, 0.1, 0.46, -0.215, 0.175, -0.06); // left door panel
-    panel(0.42, 0.1, 0.03, 0, 0.175, -0.285); // rear bulkhead
+    panel(0.44, 0.12, 0.46, 0, 0.07, -0.05); // lower cabin
+    panel(0.03, 0.085, 0.42, 0.2, 0.163, -0.06); // right door panel
+    panel(0.03, 0.085, 0.42, -0.2, 0.163, -0.06); // left door panel
+    panel(0.38, 0.085, 0.03, 0, 0.163, -0.27); // rear bulkhead
     panel(0.4, 0.08, 0.04, 0, 0.15, 0.11); // dashboard
     panel(0.12, 0.09, 0.05, 0.1, 0.13, -0.13, seatMat); // right seat
     panel(0.12, 0.09, 0.05, -0.1, 0.13, -0.13, seatMat); // left seat
@@ -694,9 +737,9 @@ function applyRealisticLivery(material: THREE.MeshStandardMaterial, cutGlass = f
         float decalMask = decalTexel.a * decalFacing * decalFlank * decalInside;
         diffuseColor.rgb = mix(diffuseColor.rgb, decalTexel.rgb, decalMask);
         // A dark seal right where the paint meets the glass, so the window sits in a rim.
-        ${cutGlass ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.010, 0.012), smoothstep(0.02, 0.5, glassCut));' : ''}
+        ${cutGlass ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.010, 0.012), smoothstep(0.34, 0.5, glassCut));' : ''}
         // Seen from inside the car, the roof and the pillars read as a dark headliner.
-        ${cutGlass ? 'if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.075, 0.078, 0.084) + 0.035 * clamp(vLiveryNormal.y, 0.0, 1.0);' : ''}`);
+        ${cutGlass ? 'if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.030, 0.032, 0.036) + 0.014 * clamp(vLiveryNormal.y, 0.0, 1.0);' : ''}`);
     };
     material.needsUpdate = true;
 }
@@ -1939,7 +1982,7 @@ export function buildCarRig(options: {
                 const split = splitGlassFaces(mesh.geometry);
                 if (split) {
                     mesh.geometry = trackGeo(split.body);
-                    const canopyGeo = trackGeo(split.glass);
+                    const canopyGeo = trackGeo(split.canopy);
                     const canopyPaintMaterial = trackMat(source.clone() as THREE.MeshStandardMaterial);
                     applyRealisticLivery(canopyPaintMaterial, true);
                     // The roof is also seen from inside, so it needs its dark inner face.
@@ -1948,22 +1991,32 @@ export function buildCarRig(options: {
                     canopyPaint.castShadow = !isSoftwareGl;
                     canopyPaint.receiveShadow = true;
                     mesh.add(canopyPaint);
-                    const glassMaterial = trackMat(new THREE.MeshStandardMaterial({
-                        color: 0x080b0e,
+                    // Dark tint, but not a mirror: a high roughness keeps the pane even under
+                    // the studio light and lets the cabin show through.
+                    const glassLook = () => new THREE.MeshStandardMaterial({
+                        color: 0x0d1015,
                         metalness: 0.0,
-                        roughness: 0.06,
+                        roughness: 0.55,
                         transparent: true,
-                        opacity: 0.34,
-                        envMapIntensity: 1.1,
+                        opacity: 0.5,
+                        envMapIntensity: 0.12,
                         depthWrite: false,
-                        side: THREE.DoubleSide,
-                    }));
-                    applyLiveryGlass(glassMaterial);
-                    const glassMesh = new THREE.Mesh(canopyGeo, glassMaterial);
-                    glassMesh.castShadow = false;
-                    glassMesh.receiveShadow = false;
-                    glassMesh.renderOrder = 1;
-                    mesh.add(glassMesh);
+                    });
+                    const canopyGlassMaterial = trackMat(glassLook());
+                    applyLiveryGlass(canopyGlassMaterial);
+                    const canopyGlass = new THREE.Mesh(canopyGeo, canopyGlassMaterial);
+                    canopyGlass.castShadow = false;
+                    canopyGlass.receiveShadow = false;
+                    canopyGlass.renderOrder = 1;
+                    mesh.add(canopyGlass);
+                    if (split.side) {
+                        // The side windows are their own shells, so they are glass all over.
+                        const sideGlass = new THREE.Mesh(trackGeo(split.side), trackMat(glassLook()));
+                        sideGlass.castShadow = false;
+                        sideGlass.receiveShadow = false;
+                        sideGlass.renderOrder = 1;
+                        mesh.add(sideGlass);
+                    }
                     mesh.add(buildCabinInterior(trackGeo, trackMat));
                 }
                 mesh.castShadow = !isSoftwareGl;
