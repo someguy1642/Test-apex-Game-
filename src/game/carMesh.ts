@@ -453,6 +453,175 @@ function getLiveryDecalTexture(): THREE.CanvasTexture {
  * darkens it, so this lifts red texels back to a bright ring and leaves the black
  * tyre and the dark spokes alone.
  */
+/**
+ * The GLB has one painted body shell and no glass material: the windscreen, the rear
+ * window and the side windows are the same surface as the bonnet and the doors. These
+ * rules pick the glazing faces by position and facing, so they can leave the paint rules
+ * and get their own dark, transparent material.
+ * Model units: the body is 0.433 m to each side and 0.265 m high at the roof.
+ */
+/**
+ * Where the glazing sits on the greenhouse, in model units. The mask is smooth and is
+ * evaluated per pixel, so the window edge is a clean curve even though the mesh is
+ * coarse. The paint and the glass read the same function, so they meet on one line.
+ */
+const LIVERY_GLASS_MASK_GLSL = `
+float liveryGlassMask(vec3 p, vec3 n) {
+    float ax = abs(p.x);
+    if (p.y < 0.10 || p.y > 0.27 || ax > 0.36) return 0.0;
+    float up = smoothstep(0.45, 0.60, n.y);
+    // Windscreen: the canopy ahead of the roof, down to the cowl.
+    float windscreen = smoothstep(0.055, 0.068, p.z) * (1.0 - smoothstep(0.330, 0.345, p.z))
+        * smoothstep(0.085, 0.098, p.y) * (1.0 - smoothstep(0.250, 0.263, p.y))
+        * (1.0 - smoothstep(0.300, 0.315, ax)) * up;
+    // Rear window: the hatch behind the roof, ahead of the wing.
+    float rear = smoothstep(-0.600, -0.587, p.z) * (1.0 - smoothstep(-0.460, -0.447, p.z))
+        * smoothstep(0.105, 0.118, p.y)
+        * (1.0 - smoothstep(0.265, 0.280, ax)) * up;
+    // Side windows: the flank band between the beltline and the roof rail.
+    float side = smoothstep(-0.390, -0.377, p.z) * (1.0 - smoothstep(0.090, 0.103, p.z))
+        * smoothstep(0.120, 0.133, p.y) * (1.0 - smoothstep(0.198, 0.211, p.y))
+        * smoothstep(0.180, 0.195, ax);
+    return clamp(max(windscreen, max(rear, side)), 0.0, 1.0);
+}
+`;
+/**
+ * Dark, see-through glass. The mask above keeps the panes to the canopy, so the paint on
+ * the roof and the pillars stays where it is.
+ */
+function applyLiveryGlass(material: THREE.MeshStandardMaterial) {
+    material.customProgramCacheKey = () => 'apex-gt-glass-v1';
+    material.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vGlassPos;\nvarying vec3 vGlassNormal;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlassPos = position;\nvGlassNormal = objectNormal;');
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', `#include <common>\nvarying vec3 vGlassPos;\nvarying vec3 vGlassNormal;${LIVERY_GLASS_MASK_GLSL}`)
+            .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nfloat glassMask = liveryGlassMask(vGlassPos, vGlassNormal);\nif (glassMask < 0.5) discard;')
+            .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= smoothstep(0.5, 0.62, glassMask);');
+    };
+    material.needsUpdate = true;
+}
+/**
+ * Moves the glazing triangles into their own geometry. Both geometries keep the source
+ * vertex buffers, so the model data is not copied; only the index lists differ.
+ */
+function splitGlassFaces(source: THREE.BufferGeometry): { body: THREE.BufferGeometry; glass: THREE.BufferGeometry } | null {
+    const position = source.getAttribute('position');
+    const normal = source.getAttribute('normal');
+    const index = source.getIndex();
+    if (!position || !normal || !index)
+        return null;
+    const tri = index.array;
+    const bodyIndex: number[] = [];
+    const glassIndex: number[] = [];
+    const centre = new THREE.Vector3();
+    const faceNormal = new THREE.Vector3();
+    // The greenhouse is its own shell in this model, so take the whole shell as the glass
+    // group and let the smooth mask above decide which pixels are panes and which are paint.
+    const parent = new Int32Array(position.count);
+    for (let i = 0; i < parent.length; i++)
+        parent[i] = i;
+    const find = (v: number): number => {
+        while (parent[v] !== v) {
+            parent[v] = parent[parent[v]];
+            v = parent[v];
+        }
+        return v;
+    };
+    const join = (a: number, b: number) => {
+        const ra = find(a);
+        const rb = find(b);
+        if (ra !== rb)
+            parent[rb] = ra;
+    };
+    for (let t = 0; t < tri.length; t += 3) {
+        join(tri[t], tri[t + 1]);
+        join(tri[t + 1], tri[t + 2]);
+    }
+    const islands = new Map<number, { tris: number; y: number; ny: number }>();
+    for (let t = 0; t < tri.length; t += 3) {
+        const root = find(tri[t]);
+        let island = islands.get(root);
+        if (!island) {
+            island = { tris: 0, y: 0, ny: 0 };
+            islands.set(root, island);
+        }
+        island.tris++;
+        for (const v of [tri[t], tri[t + 1], tri[t + 2]]) {
+            island.y += position.getY(v) / 3;
+            island.ny += normal.getY(v) / 3;
+        }
+    }
+    let greenhouse: { tris: number; y: number; ny: number } | null = null;
+    for (const island of islands.values()) {
+        if (island.y / island.tris < 0.1 || island.ny / island.tris < 0.4)
+            continue;
+        if (!greenhouse || island.tris > greenhouse.tris)
+            greenhouse = island;
+    }
+    if (!greenhouse || greenhouse.tris < 200)
+        return null;
+    const glassRoots = new Set<number>();
+    for (const [root, island] of islands) {
+        if (island === greenhouse)
+            glassRoots.add(find(root));
+    }
+    for (let t = 0; t < tri.length; t += 3) {
+        const a = tri[t];
+        const b = tri[t + 1];
+        const c = tri[t + 2];
+        if (glassRoots.has(find(a))) {
+            glassIndex.push(a, b, c);
+            continue;
+        }
+        bodyIndex.push(a, b, c);
+    }
+    if (glassIndex.length === 0)
+        return null;
+    const build = (indices: number[]) => {
+        const geometry = new THREE.BufferGeometry();
+        for (const [name, attribute] of Object.entries(source.attributes))
+            geometry.setAttribute(name, attribute as THREE.BufferAttribute);
+        geometry.setIndex(indices);
+        geometry.computeBoundingSphere();
+        return geometry;
+    };
+    return { body: build(bodyIndex), glass: build(glassIndex) };
+}
+/**
+ * A dark cabin just inside the glass. Without it the open glass would show the empty
+ * inside of the body shell and the road behind the car.
+ */
+function buildCabinInterior(trackGeo: <T extends THREE.BufferGeometry>(g: T) => T, trackMat: <T extends THREE.Material>(m: T) => T): THREE.Group {
+    const cabin = new THREE.Group();
+    // Drawn from the inside and slightly lit by itself, so the glass shows a closed dark
+    // cabin with a floor, a roof lining and seats instead of a hole to the road.
+    const shellMat = trackMat(new THREE.MeshStandardMaterial({
+        color: 0x3a4048, metalness: 0.04, roughness: 0.92, emissive: 0x121519, side: THREE.BackSide,
+    }));
+    const seatMat = trackMat(new THREE.MeshStandardMaterial({
+        color: 0x262a30, metalness: 0.04, roughness: 0.86, emissive: 0x0c0e11, side: THREE.BackSide,
+    }));
+    const panel = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material = shellMat) => {
+        const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
+        mesh.position.set(x, y, z);
+        cabin.add(mesh);
+        return mesh;
+    };
+    panel(0.5, 0.12, 0.5, 0, 0.075, -0.05); // lower cabin
+    panel(0.03, 0.1, 0.46, 0.215, 0.175, -0.06); // right door panel
+    panel(0.03, 0.1, 0.46, -0.215, 0.175, -0.06); // left door panel
+    panel(0.42, 0.1, 0.03, 0, 0.175, -0.285); // rear bulkhead
+    panel(0.4, 0.08, 0.04, 0, 0.15, 0.11); // dashboard
+    panel(0.12, 0.09, 0.05, 0.1, 0.13, -0.13, seatMat); // right seat
+    panel(0.12, 0.09, 0.05, -0.1, 0.13, -0.13, seatMat); // left seat
+    cabin.traverse((obj) => {
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+    });
+    return cabin;
+}
 function applyWheelRedRing(material: THREE.MeshStandardMaterial) {
     material.customProgramCacheKey = () => 'apex-gt-wheel-ring-v1';
     material.onBeforeCompile = (shader) => {
@@ -463,7 +632,7 @@ function applyWheelRedRing(material: THREE.MeshStandardMaterial) {
     };
     material.needsUpdate = true;
 }
-function applyRealisticLivery(material: THREE.MeshStandardMaterial) {
+function applyRealisticLivery(material: THREE.MeshStandardMaterial, cutGlass = false) {
     material.color.set(0xffffff);
     // Almost no metal and a matte finish: a white sheen would lighten the red to orange.
     material.metalness = 0.04;
@@ -472,7 +641,7 @@ function applyRealisticLivery(material: THREE.MeshStandardMaterial) {
     // Three.js caches render programs without looking at onBeforeCompile, so the body
     // needs its own cache key. Without it the untouched wheel material shares the
     // body program and the red paint never shows.
-    material.customProgramCacheKey = () => 'apex-gt-livery-v1';
+    material.customProgramCacheKey = () => cutGlass ? 'apex-gt-livery-paint-v2' : 'apex-gt-livery-v2';
     const glsl = (c: [number, number, number]) => `vec3(${c[0].toFixed(3)}, ${c[1].toFixed(3)}, ${c[2].toFixed(3)})`;
     material.onBeforeCompile = (shader) => {
         shader.uniforms.liveryDecal = { value: getLiveryDecalTexture() };
@@ -480,8 +649,11 @@ function applyRealisticLivery(material: THREE.MeshStandardMaterial) {
             .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;\nvarying vec3 vLiveryNormal;')
             .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLiveryPos = position;\nvLiveryNormal = objectNormal;');
         shader.fragmentShader = shader.fragmentShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vLiveryPos;\nvarying vec3 vLiveryNormal;\nuniform sampler2D liveryDecal;')
+            .replace('#include <common>', `#include <common>\nvarying vec3 vLiveryPos;\nvarying vec3 vLiveryNormal;\nuniform sampler2D liveryDecal;${LIVERY_GLASS_MASK_GLSL}`)
             .replace('#include <color_fragment>', `#include <color_fragment>
+        // The greenhouse shows its own glass, so the panes are cut out of this paint.
+        float glassCut = liveryGlassMask(vLiveryPos, vLiveryNormal);
+        ${cutGlass ? 'if (glassCut > 0.5) discard;' : ''}
         float liveryLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
         // The atlas is stored in sRGB, so the shader sees linear values: the orange paint
         // lands near 0.2 and the black glass, vents and grilles stay under 0.05.
@@ -520,7 +692,11 @@ function applyRealisticLivery(material: THREE.MeshStandardMaterial) {
         float decalInside = step(0.004, decalUv.x) * step(decalUv.x, 0.996) * step(0.004, decalUv.y) * step(decalUv.y, 0.996);
         vec4 decalTexel = texture2D(liveryDecal, decalUv);
         float decalMask = decalTexel.a * decalFacing * decalFlank * decalInside;
-        diffuseColor.rgb = mix(diffuseColor.rgb, decalTexel.rgb, decalMask);`);
+        diffuseColor.rgb = mix(diffuseColor.rgb, decalTexel.rgb, decalMask);
+        // A dark seal right where the paint meets the glass, so the window sits in a rim.
+        ${cutGlass ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.010, 0.012), smoothstep(0.02, 0.5, glassCut));' : ''}
+        // Seen from inside the car, the roof and the pillars read as a dark headliner.
+        ${cutGlass ? 'if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.075, 0.078, 0.084) + 0.035 * clamp(vLiveryNormal.y, 0.0, 1.0);' : ''}`);
     };
     material.needsUpdate = true;
 }
@@ -1757,6 +1933,39 @@ export function buildCarRig(options: {
                 const bodyMaterial = trackMat(source.clone() as THREE.MeshStandardMaterial);
                 applyRealisticLivery(bodyMaterial);
                 mesh.material = bodyMaterial;
+                // The greenhouse leaves the body for two of its own meshes: the same shape
+                // painted where the roof and the pillars are, and a dark, transparent pane
+                // everywhere else. One smooth mask decides which pixel is which.
+                const split = splitGlassFaces(mesh.geometry);
+                if (split) {
+                    mesh.geometry = trackGeo(split.body);
+                    const canopyGeo = trackGeo(split.glass);
+                    const canopyPaintMaterial = trackMat(source.clone() as THREE.MeshStandardMaterial);
+                    applyRealisticLivery(canopyPaintMaterial, true);
+                    // The roof is also seen from inside, so it needs its dark inner face.
+                    canopyPaintMaterial.side = THREE.DoubleSide;
+                    const canopyPaint = new THREE.Mesh(canopyGeo, canopyPaintMaterial);
+                    canopyPaint.castShadow = !isSoftwareGl;
+                    canopyPaint.receiveShadow = true;
+                    mesh.add(canopyPaint);
+                    const glassMaterial = trackMat(new THREE.MeshStandardMaterial({
+                        color: 0x080b0e,
+                        metalness: 0.0,
+                        roughness: 0.06,
+                        transparent: true,
+                        opacity: 0.34,
+                        envMapIntensity: 1.1,
+                        depthWrite: false,
+                        side: THREE.DoubleSide,
+                    }));
+                    applyLiveryGlass(glassMaterial);
+                    const glassMesh = new THREE.Mesh(canopyGeo, glassMaterial);
+                    glassMesh.castShadow = false;
+                    glassMesh.receiveShadow = false;
+                    glassMesh.renderOrder = 1;
+                    mesh.add(glassMesh);
+                    mesh.add(buildCabinInterior(trackGeo, trackMat));
+                }
                 mesh.castShadow = !isSoftwareGl;
                 mesh.receiveShadow = true;
                 mesh.position.set(0, 0, 0);
