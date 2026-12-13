@@ -479,11 +479,11 @@ const LIVERY_GLASS_MASK_GLSL = `
 float liveryGlassMask(vec3 p, vec3 n) {
     float ax = abs(p.x);
     if (p.y < 0.085 || p.y > 0.26 || ax > 0.34) return 0.0;
-    // The roof header sits at z = 0.03..0.05, so the pane starts just ahead of it and can
-    // never climb onto the painted roof.
-    // Windscreen: the canopy ahead of the roof, down to the cowl.
-    float windscreen = smoothstep(0.045, 0.060, p.z) * (1.0 - smoothstep(0.310, 0.325, p.z))
-        * (1.0 - smoothstep(0.280, 0.295, ax));
+    // The windscreen sits between the roof header (y = 0.246 at z = 0.06) and the cowl.
+    // The y cap is what keeps the glass off the roof: the roof crown is at y 0.246..0.255.
+    float windscreen = smoothstep(0.060, 0.090, p.z) * (1.0 - smoothstep(0.310, 0.330, p.z))
+        * smoothstep(0.098, 0.112, p.y) * (1.0 - smoothstep(0.232, 0.246, p.y))
+        * (1.0 - smoothstep(0.265, 0.280, ax));
     return clamp(windscreen, 0.0, 1.0);
 }
 // The rear window is the engine cover behind the cabin: the model has no separate
@@ -700,13 +700,13 @@ function buildCabinInterior(trackGeo: <T extends THREE.BufferGeometry>(g: T) => 
         cabin.add(mesh);
         return mesh;
     };
-    panel(0.44, 0.12, 0.46, 0, 0.07, -0.05); // lower cabin
-    panel(0.03, 0.085, 0.42, 0.2, 0.163, -0.06); // right door panel
-    panel(0.03, 0.085, 0.42, -0.2, 0.163, -0.06); // left door panel
-    panel(0.38, 0.085, 0.03, 0, 0.163, -0.27); // rear bulkhead
-    panel(0.4, 0.08, 0.04, 0, 0.15, 0.11); // dashboard
-    panel(0.12, 0.09, 0.05, 0.1, 0.13, -0.13, seatMat); // right seat
-    panel(0.12, 0.09, 0.05, -0.1, 0.13, -0.13, seatMat); // left seat
+    // The body shell itself is the cabin's ceiling and walls (its inner face is drawn dark),
+    // so only the floor, the dashboard and the seats are added here. Everything stays below
+    // y = 0.16, far under the roof skin at y = 0.245.
+    panel(0.32, 0.06, 0.52, 0, 0.1, -0.04); // floor, well under the roof
+    panel(0.28, 0.045, 0.05, 0, 0.135, 0.18); // dashboard
+    panel(0.1, 0.07, 0.05, 0.08, 0.13, -0.13, seatMat); // right seat
+    panel(0.1, 0.07, 0.05, -0.08, 0.13, -0.13, seatMat); // left seat
     cabin.traverse((obj) => {
         obj.castShadow = false;
         obj.receiveShadow = false;
@@ -795,7 +795,7 @@ function applyRealisticLivery(material: THREE.MeshStandardMaterial, cutGlass = f
         ${cutGlass ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.010, 0.012), smoothstep(PANE_EDGE_SEAL, PANE_EDGE, glassCut));' : ''}
         ${rearHole ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.010, 0.012), smoothstep(PANE_EDGE_SEAL, PANE_EDGE, glassCut));' : ''}
         // Seen from inside the car, the roof and the pillars read as a dark headliner.
-        ${cutGlass ? 'if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.018, 0.020, 0.023) + 0.010 * clamp(vLiveryNormal.y, 0.0, 1.0);' : ''}`);
+        ${cutGlass || rearHole ? 'if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.014, 0.015, 0.018) + 0.008 * clamp(vLiveryNormal.y, 0.0, 1.0);' : ''}`);
     };
     material.needsUpdate = true;
 }
@@ -2033,6 +2033,9 @@ export function buildCarRig(options: {
                 // The deck needs the rear pane cut out of it, so the paint stops where the
                 // rear glass starts and the body edge rings the pane.
                 applyRealisticLivery(bodyMaterial, false, true);
+                // The body shell is the cabin's ceiling and walls when you look in through a
+                // pane, so its inner face must be drawn (dark) too.
+                bodyMaterial.side = THREE.DoubleSide;
                 mesh.material = bodyMaterial;
                 // The greenhouse leaves the body for two of its own meshes: the same shape
                 // painted where the roof and the pillars are, and a dark, transparent pane
