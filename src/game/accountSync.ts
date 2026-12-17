@@ -36,6 +36,13 @@ import { VALID_TRACK_MAP_IDS } from './maps';
 import { ensureTodayMissions } from './missions';
 import { sanitizeLoginStreakState, syncLoginStreak } from './streak';
 import { createFreshDefaultProfile, isCreatorEmail, isKingAdmin } from './storage';
+import {
+  findLeaderboardProfileMismatch,
+  mergeLeaderboardHighs,
+  parseCloudLeaderboardHighs,
+  sanitizeBestLapsByMap,
+  type LeaderboardHighs,
+} from './cloudLogic';
 
 export const SLEIGH_TOTAL_COPIES = 359;
 
@@ -136,32 +143,6 @@ function sanitizeUnlockedTrails(raw: unknown, adventClaims?: Record<number, bool
     set.add('aurora_holiday');
   }
   return Array.from(set).slice(0, 4);
-}
-
-function sanitizeBestLapsByMap(raw: unknown): Partial<Record<TrackMapId, number>> {
-  const clean: Partial<Record<TrackMapId, number>> = {};
-  if (!raw || typeof raw !== 'object') return clean;
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (VALID_TRACK_MAP_IDS.has(k) && typeof v === 'number' && Number.isFinite(v) && v >= 4000 && v <= 3600000) {
-      clean[k as TrackMapId] = Math.round(v);
-    }
-  }
-  return clean;
-}
-
-function mergeBestLapsByMap(
-  a: Partial<Record<TrackMapId, number>> | undefined,
-  b: Partial<Record<TrackMapId, number>> | undefined,
-): Partial<Record<TrackMapId, number>> {
-  const merged: Partial<Record<TrackMapId, number>> = { ...sanitizeBestLapsByMap(a) };
-  const cleanB = sanitizeBestLapsByMap(b);
-  for (const [k, v] of Object.entries(cleanB) as Array<[TrackMapId, number]>) {
-    const cur = merged[k];
-    if (cur === undefined || v < cur) {
-      merged[k] = v;
-    }
-  }
-  return merged;
 }
 
 function sanitizeDailyMissions(raw: DailyMissionState | undefined): DailyMissionState {
@@ -333,14 +314,6 @@ function parseCloudDoc(data: Record<string, unknown>): PlayerProfile {
   };
 }
 
-interface LeaderboardHighs {
-  bestLapMs: number;
-  bestLapsByMap: Partial<Record<TrackMapId, number>>;
-  wins: number;
-  cupsWon: number;
-  racesPlayed: number;
-}
-
 const lastSyncedJsonByUid = new Map<string, string>();
 const userDocExistsByUid = new Map<string, boolean>();
 const userDocNeedsUidRepairByUid = new Map<string, boolean>();
@@ -483,9 +456,10 @@ export async function saveCloudProfile(uid: string, profile: PlayerProfile): Pro
   }
 
   if (!exists) {
-    if (!(isCreatorEmail(auth.currentUser?.email) && auth.currentUser?.emailVerified === true)) {
-      return;
-    }
+    // A missing users/{uid} document must never fail silently. Try to create
+    // it; the rules allow starter profiles for owners (and any profile for an
+    // admin). If the rules reject a non-starter profile, surface the error to
+    // the caller instead of pretending the save succeeded.
     try {
       await setDoc(ref, {
         uid,
@@ -542,21 +516,6 @@ function buildSanitizedLeaderboardPayload(uid: string, profile: PlayerProfile): 
   };
 }
 
-function mergeLeaderboardHighs(
-  payload: LeaderboardEntry,
-  prev?: LeaderboardHighs,
-): LeaderboardEntry {
-  if (!prev) return payload;
-  return {
-    ...payload,
-    bestLapMs: Math.min(payload.bestLapMs, prev.bestLapMs),
-    bestLapsByMap: mergeBestLapsByMap(prev.bestLapsByMap, payload.bestLapsByMap),
-    wins: Math.max(payload.wins, prev.wins),
-    cupsWon: Math.max(payload.cupsWon ?? 0, prev.cupsWon),
-    racesPlayed: Math.max(payload.racesPlayed, prev.racesPlayed),
-  };
-}
-
 function recordLeaderboardHighs(uid: string, entry: LeaderboardEntry): void {
   leaderboardHighsByUid.set(uid, {
     bestLapMs: entry.bestLapMs,
@@ -572,105 +531,78 @@ export async function syncLeaderboardEntry(uid: string, profile: PlayerProfile):
   const payload = buildSanitizedLeaderboardPayload(uid, profile);
   if (!payload) return false;
 
-  // Never attempt to create a leaderboard entry before the backing users/{uid} document exists
-  let userExists = userDocExistsByUid.get(uid);
-  if (userExists !== true) {
-    try {
-      const userSnap = await getDoc(doc(db, 'users', uid));
-      userExists = userSnap.exists();
-      userDocExistsByUid.set(uid, userExists);
-    } catch {
-      return false;
-    }
-  }
-  if (!userExists) return false;
-
   const path = `leaderboard/${uid}`;
   const ref = doc(db, 'leaderboard', uid);
-
-  const readAndMergeCloudLeaderboard = async (): Promise<{
-    exists: boolean;
-    merged: LeaderboardEntry;
-  }> => {
-    const snap = await getDoc(ref);
-    const exists = snap.exists();
-    leaderboardDocExistsByUid.set(uid, exists);
-    if (!exists) {
-      return { exists: false, merged: mergeLeaderboardHighs(payload, leaderboardHighsByUid.get(uid)) };
-    }
-    const d = snap.data() as Record<string, unknown>;
-    const existingBest = typeof d.bestLapMs === 'number' && d.bestLapMs >= 4000 ? Math.round(d.bestLapMs) : Infinity;
-    const cloudHighs: LeaderboardHighs = {
-      bestLapMs: existingBest,
-      bestLapsByMap: d.bestLapsByMap as Partial<Record<TrackMapId, number>>,
-      wins: typeof d.wins === 'number' && d.wins >= 0 ? Math.floor(d.wins) : 0,
-      cupsWon: typeof d.cupsWon === 'number' && d.cupsWon >= 0 ? Math.floor(d.cupsWon) : 0,
-      racesPlayed: typeof d.racesPlayed === 'number' && d.racesPlayed >= 0 ? Math.floor(d.racesPlayed) : 0,
-    };
-    const merged = mergeLeaderboardHighs(
-      mergeLeaderboardHighs(payload, leaderboardHighsByUid.get(uid)),
-      cloudHighs,
-    );
-    recordLeaderboardHighs(uid, merged);
-    return { exists: true, merged };
-  };
-
-  let exists = leaderboardDocExistsByUid.get(uid);
-  let mergedPayload = mergeLeaderboardHighs(payload, leaderboardHighsByUid.get(uid));
-  if (exists === undefined) {
-    try {
-      const res = await readAndMergeCloudLeaderboard();
-      exists = res.exists;
-      mergedPayload = res.merged;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, path);
-    }
-  }
-
-  const serialized = JSON.stringify(mergedPayload);
-  if (lastSyncedLeaderboardJsonByUid.get(uid) === serialized) {
-    return false;
-  }
-
-  const writeMerged = async (docExists: boolean, entry: LeaderboardEntry) => {
-    const entryJson = JSON.stringify(entry);
-    if (docExists) {
-      await updateDoc(ref, {
-        uid,
-        playerName: entry.playerName,
-        carModel: entry.carModel,
-        paintColor: entry.paintColor,
-        bestLapMs: entry.bestLapMs,
-        bestLapsByMap: entry.bestLapsByMap ?? {},
-        wins: entry.wins,
-        cupsWon: entry.cupsWon ?? 0,
-        racesPlayed: entry.racesPlayed,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(ref, {
-        ...entry,
-        updatedAt: serverTimestamp(),
-      });
-      leaderboardDocExistsByUid.set(uid, true);
-    }
-    recordLeaderboardHighs(uid, entry);
-    lastSyncedLeaderboardJsonByUid.set(uid, entryJson);
-  };
+  const userRef = doc(db, 'users', uid);
+  let mergedEntry: LeaderboardEntry | null = null;
+  let wrote = false;
+  let docExists = Boolean(leaderboardDocExistsByUid.get(uid));
 
   try {
-    await writeMerged(Boolean(exists), mergedPayload);
-    return true;
-  } catch (firstError) {
-    // Re-read cloud leaderboard state once in case another tab/device recorded a faster lap or higher wins
-    try {
-      const refreshed = await readAndMergeCloudLeaderboard();
-      await writeMerged(refreshed.exists, refreshed.merged);
-      return true;
-    } catch {
-      handleFirestoreError(firstError, exists ? OperationType.UPDATE : OperationType.CREATE, path);
-    }
+    // Use a transaction so two tabs/devices cannot overwrite each other's
+    // faster lap or higher win totals with a stale read-then-write.
+    await runTransaction(db, async (tx) => {
+      const userSnap = await tx.get(userRef);
+      if (!userSnap.exists()) {
+        userDocExistsByUid.set(uid, false);
+        return;
+      }
+      userDocExistsByUid.set(uid, true);
+      const userData = (userSnap.data() ?? {}) as Record<string, unknown>;
+      const snap = await tx.get(ref);
+      const exists = snap.exists();
+      docExists = exists;
+      leaderboardDocExistsByUid.set(uid, exists);
+
+      let merged = mergeLeaderboardHighs(payload, leaderboardHighsByUid.get(uid));
+      if (exists) {
+        const cloudHighs = parseCloudLeaderboardHighs(snap.data() as Record<string, unknown>);
+        merged = mergeLeaderboardHighs(merged, cloudHighs);
+      }
+
+      const mismatch = findLeaderboardProfileMismatch(merged, userData);
+      if (mismatch) {
+        throw new Error(`Leaderboard entry does not match the saved profile (${mismatch}).`);
+      }
+
+      const entryJson = JSON.stringify(merged);
+      if (exists && lastSyncedLeaderboardJsonByUid.get(uid) === entryJson) {
+        mergedEntry = merged;
+        return;
+      }
+
+      if (exists) {
+        tx.update(ref, {
+          uid,
+          playerName: merged.playerName,
+          carModel: merged.carModel,
+          paintColor: merged.paintColor,
+          bestLapMs: merged.bestLapMs,
+          bestLapsByMap: merged.bestLapsByMap ?? {},
+          wins: merged.wins,
+          cupsWon: merged.cupsWon ?? 0,
+          racesPlayed: merged.racesPlayed,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(ref, {
+          ...merged,
+          updatedAt: serverTimestamp(),
+        });
+        leaderboardDocExistsByUid.set(uid, true);
+      }
+      mergedEntry = merged;
+      wrote = true;
+    });
+  } catch (error) {
+    handleFirestoreError(error, docExists ? OperationType.UPDATE : OperationType.CREATE, path);
   }
+
+  if (mergedEntry) {
+    recordLeaderboardHighs(uid, mergedEntry);
+    lastSyncedLeaderboardJsonByUid.set(uid, JSON.stringify(mergedEntry));
+  }
+  return wrote;
 }
 
 export async function fetchGlobalTop10(): Promise<LeaderboardEntry[]> {

@@ -271,8 +271,9 @@ export function isCreatorEmail(userEmail?: string | null): boolean {
   return (userEmail ?? '').trim().toLowerCase() === CREATOR_EMAIL;
 }
 
-export function isKingAdmin(playerName: string, userEmail?: string | null): boolean {
-  return playerName.trim().toLowerCase() === 'king347' || isCreatorEmail(userEmail);
+export function isKingAdmin(_playerName: string, userEmail?: string | null): boolean {
+  // Admin is granted only by the verified creator account, never by a display name.
+  return isCreatorEmail(userEmail);
 }
 
 export function hasInfiniteCoins(profile: PlayerProfile, userEmail?: string | null): boolean {

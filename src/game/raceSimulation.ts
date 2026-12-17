@@ -30,7 +30,14 @@ import { applyCreditEarnRate, computeCarStats, DEFAULT_CUSTOMIZATION, DEFAULT_TU
 import { DEFAULT_TRACK_MAP_ID, getTrackMapConfig } from './maps';
 import { createProceduralTextures, type ProceduralTextureSet } from './materials';
 import { buildCarRig, prefetchRaceAssets, preloadPublicCarModels, type CarRig } from './carMesh';
-import { createTrackWorld, TRACK_HALF_WIDTH, TRACK_SAMPLES, TOTAL_CHECKPOINTS, type TrackWorld } from './track';
+import { createTrackWorld, TRACK_HALF_WIDTH, TRACK_SAMPLES, type TrackWorld } from './track';
+import {
+  advanceLapProgress,
+  compareRaceOrder,
+  markRacerFinished,
+  shouldSeparateRacers,
+  TOTAL_LAPS,
+} from './raceLogic';
 import {
   buildMilitaryJetRig,
   createMilitaryBaseWorld,
@@ -141,7 +148,6 @@ interface FloatingPopupInternal {
   maxLife: number;
 }
 
-const TOTAL_LAPS = 3;
 
 function rollWeightedPowerUp(
   position: number,
@@ -2548,8 +2554,10 @@ export class RaceSimulationEngine {
             if (remaining.length <= 1) {
               const survivor = remaining[0];
               if (survivor) {
-                survivor.finished = true;
-                survivor.finishTimeMs = Math.max(0, nowMs - this.raceStartTimeMs);
+                markRacerFinished(survivor, Math.max(0, nowMs - this.raceStartTimeMs));
+                if (survivor.body) {
+                  survivor.body.collisionResponse = false;
+                }
                 this.finishRace(this.getPlayerRacer() ?? survivor);
                 return;
               }
@@ -3793,69 +3801,64 @@ export class RaceSimulationEngine {
   }
 
   private updateLapProgress(r: RacerEntity, sampleIdx: number, nowMs: number): void {
-    // A finished racer never crosses the line again for a new time or a new lap.
+    // A finished racer never crosses the line again for a new time, a new lap, or new progress.
     if (r.finished) return;
-    const cp = Math.floor((sampleIdx / TRACK_SAMPLES) * TOTAL_CHECKPOINTS);
-    const diff = (cp - r.checkpoint + TOTAL_CHECKPOINTS) % TOTAL_CHECKPOINTS;
+    const next = advanceLapProgress({
+      lap: r.lap,
+      checkpoint: r.checkpoint,
+      finished: r.finished,
+      totalProgress: r.totalProgress,
+      sampleIdx,
+      nowMs,
+      lapStartTimeMs: r.lapStartTimeMs,
+      raceStartTimeMs: this.raceStartTimeMs,
+      totalLaps: TOTAL_LAPS,
+      sampleCount: TRACK_SAMPLES,
+    });
 
-    // Allow forward checkpoint advancement (1..4 checkpoints per tick)
-    if (diff >= 1 && diff <= 4) {
-      const prevCp = r.checkpoint;
-      // Crossed finish line from checkpoint >= 12 into 0..2
-      if (prevCp >= TOTAL_CHECKPOINTS - 4 && cp < 3) {
-        const lapDuration = nowMs - r.lapStartTimeMs;
-        if (lapDuration > 8000) {
-          r.checkpoint = cp;
-          if (r.bestLapMs === null || lapDuration < r.bestLapMs) {
-            r.bestLapMs = lapDuration;
-            if (r.isPlayer && this.gameMode === 'time_trial' && this.currentLapSamples.length >= 2) {
-              this.bestLapSamples = [...this.currentLapSamples];
-              this.ghostFrames = this.bestLapSamples;
-              if (!this.ghostRig) {
-                this.ghostRig = buildCarRig({
-                  carModel: r.carModel,
-                  paintColor: '#38bdf8',
-                  upgrades: { engine: 2, turbo: 2, handling: 2, armor: 2 },
-                  customization: r.customization,
-                  isSoftwareGl: this.isSoftwareGl,
-                  contactShadowMap: this.textures.contactShadowMap,
-                });
-                this.ghostRig.setGhostMode(true);
-                this.scene.add(this.ghostRig.root);
-              }
-            }
-          }
-          if (r.isPlayer && this.gameMode === 'time_trial') {
-            this.currentLapSamples = [];
-          }
-          r.lapStartTimeMs = nowMs;
-          if (r.isPlayer) this.lapsCompleted++;
-          if (r.lap >= TOTAL_LAPS) {
-            r.finished = true;
-            if (r.finishTimeMs === null) {
-              r.finishTimeMs = Math.max(0, nowMs - this.raceStartTimeMs);
-            }
-          } else {
-            r.lap += 1;
-            if (r.isPlayer) {
-              soundFX.playPowerUpChime();
-              this.showBanner(r.lap === TOTAL_LAPS ? 'FINAL LAP!' : `LAP ${r.lap} / ${TOTAL_LAPS}`, 'info', 1.6);
-            }
+    r.lap = next.lap;
+    r.checkpoint = next.checkpoint;
+    r.totalProgress = next.totalProgress;
+
+    if (next.lapCompleted && next.lapDurationMs !== null) {
+      const lapDuration = next.lapDurationMs;
+      if (r.bestLapMs === null || lapDuration < r.bestLapMs) {
+        r.bestLapMs = lapDuration;
+        if (r.isPlayer && this.gameMode === 'time_trial' && this.currentLapSamples.length >= 2) {
+          this.bestLapSamples = [...this.currentLapSamples];
+          this.ghostFrames = this.bestLapSamples;
+          if (!this.ghostRig) {
+            this.ghostRig = buildCarRig({
+              carModel: r.carModel,
+              paintColor: '#38bdf8',
+              upgrades: { engine: 2, turbo: 2, handling: 2, armor: 2 },
+              customization: r.customization,
+              isSoftwareGl: this.isSoftwareGl,
+              contactShadowMap: this.textures.contactShadowMap,
+            });
+            this.ghostRig.setGhostMode(true);
+            this.scene.add(this.ghostRig.root);
           }
         }
-      } else {
-        r.checkpoint = cp;
       }
-    }
-
-    const t = sampleIdx / TRACK_SAMPLES;
-    // Prevent start-line reversal exploit on any lap when checkpoint <= 2
-    if (r.checkpoint <= 2 && t > 0.75) {
-      r.totalProgress = (r.lap - 1) + (t - 1);
-    } else if (r.checkpoint >= TOTAL_CHECKPOINTS - 3 && t < 0.25) {
-      r.totalProgress = r.lap + t;
-    } else {
-      r.totalProgress = (r.lap - 1) + t;
+      if (r.isPlayer && this.gameMode === 'time_trial') {
+        this.currentLapSamples = [];
+      }
+      r.lapStartTimeMs = nowMs;
+      if (r.isPlayer) this.lapsCompleted++;
+      if (next.finishedNow) {
+        r.finished = true;
+        if (r.finishTimeMs === null) {
+          r.finishTimeMs = next.finishTimeMs ?? Math.max(0, nowMs - this.raceStartTimeMs);
+        }
+        // Finished racers become non-colliding ghosts so they cannot ram live racers.
+        if (r.body) {
+          r.body.collisionResponse = false;
+        }
+      } else if (next.newLapStarted && r.isPlayer) {
+        soundFX.playPowerUpChime();
+        this.showBanner(r.lap === TOTAL_LAPS ? 'FINAL LAP!' : `LAP ${r.lap} / ${TOTAL_LAPS}`, 'info', 1.6);
+      }
     }
   }
 
@@ -4157,10 +4160,10 @@ export class RaceSimulationEngine {
     const minDistSq = minDist * minDist;
     for (let i = 0; i < this.racers.length; i++) {
       const a = this.racers[i];
-      if (!a.body || a.eliminated || a.phaseWarpTimer > 0 || (a.isPlayer && this.militaryMode === 'jet')) continue;
+      if (!a.body || a.eliminated || a.finished || a.phaseWarpTimer > 0 || (a.isPlayer && this.militaryMode === 'jet')) continue;
       for (let j = i + 1; j < this.racers.length; j++) {
         const b = this.racers[j];
-        if (b.eliminated || b.phaseWarpTimer > 0 || (b.isPlayer && this.militaryMode === 'jet') || b.vehicleMode === 'jet') continue;
+        if (!shouldSeparateRacers(a, b) || b.phaseWarpTimer > 0 || (b.isPlayer && this.militaryMode === 'jet') || b.vehicleMode === 'jet') continue;
         const bx = b.body ? b.body.position.x : b.pos.x;
         const by = b.body ? b.body.position.y : b.pos.y + 0.42;
         const bz = b.body ? b.body.position.z : b.pos.z;
@@ -4194,14 +4197,8 @@ export class RaceSimulationEngine {
     soundFX.stopEngineLoop();
     soundFX.playPowerUpChime();
 
-    // Sort racers by finished time first, non-eliminated before eliminated, then totalProgress
-    const sorted = [...this.racers].sort((a, b) => {
-      if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
-      if (a.finished && b.finished) return (a.finishTimeMs ?? 0) - (b.finishTimeMs ?? 0);
-      if (a.finished) return -1;
-      if (b.finished) return 1;
-      return b.totalProgress - a.totalProgress;
-    });
+    // Sort racers by finished time first, non-eliminated before eliminated, then checkpoint-safe progress
+    const sorted = [...this.racers].sort(compareRaceOrder);
 
     const standings: PodiumEntry[] = sorted.map((r, idx) => {
       const place = idx + 1;
@@ -4385,12 +4382,7 @@ export class RaceSimulationEngine {
     const sorted = this.hudSortedScratch;
     sorted.length = 0;
     for (const racer of this.racers) sorted.push(racer);
-    sorted.sort((a, b) => {
-      if (a.finished && b.finished) return (a.finishTimeMs ?? 0) - (b.finishTimeMs ?? 0);
-      if (a.finished) return -1;
-      if (b.finished) return 1;
-      return b.totalProgress - a.totalProgress;
-    });
+    sorted.sort(compareRaceOrder);
     const position = Math.max(1, sorted.findIndex((r) => r.id === player.id) + 1);
 
     const speedKmh = Math.round(Math.abs(player.speed) * 3.6);
