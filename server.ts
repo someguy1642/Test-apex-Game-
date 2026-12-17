@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
+import { applyCupStandingsSubmission } from './src/game/cupLogic.ts';
 import type {
   AiDifficulty,
   ArenaParticipant,
@@ -44,6 +45,7 @@ interface RoomData {
   mode: GameMode;
   aiDifficulty: AiDifficulty;
   cupState: CupStatePayload | null;
+  cupRoundSubmitted: number | null;
   players: Map<string, LobbyPlayer>;
   racers: Map<string, RacerNetState>;
   activeRoster: LobbyPlayer[];
@@ -55,12 +57,114 @@ interface RoomData {
 
 const CREATOR_ADMIN_EMAIL = 'lukas.raganitsch@icloud.com';
 
-function isAdminName(name: string | undefined): boolean {
-  return (name ?? '').trim().toLowerCase() === 'king347';
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isAdminIdentity(name: string | undefined, email?: string | null): boolean {
-  return isAdminName(name) || (email ?? '').trim().toLowerCase() === CREATOR_ADMIN_EMAIL;
+function cleanString(raw: unknown, fallback: string, maxLen: number): string {
+  const text = (typeof raw === 'string' ? raw : '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+  return text || fallback;
+}
+
+function sanitizePaint(raw: unknown, fallback = '#ff3b5c'): string {
+  if (typeof raw !== 'string') return fallback;
+  const clean = raw.trim().slice(0, 16);
+  return clean || fallback;
+}
+
+function sanitizeUpgrades(raw: unknown): UpgradeLevels {
+  const r = isRecord(raw) ? raw : {};
+  const level = (v: unknown) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(1, Math.min(5, Math.floor(v))) : 1;
+  return {
+    engine: level(r.engine),
+    turbo: level(r.turbo),
+    handling: level(r.handling),
+    armor: level(r.armor),
+  };
+}
+
+const FIREBASE_API_KEY = (() => {
+  const fromEnv = process.env.FIREBASE_API_KEY?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, 'firebase-applet-config.json'), 'utf8');
+    const cfg = JSON.parse(raw) as { apiKey?: unknown };
+    return typeof cfg.apiKey === 'string' ? cfg.apiKey.trim() : '';
+  } catch {
+    return '';
+  }
+})();
+
+interface VerifiedFirebaseUser {
+  uid: string;
+  email: string | null;
+  emailVerified: boolean;
+}
+
+const verifiedTokenCache = new Map<string, { expiresAt: number; user: VerifiedFirebaseUser | null }>();
+
+function decodeJwtClaims(idToken: string): { emailVerified: boolean } {
+  try {
+    const part = idToken.split('.')[1];
+    if (!part) return { emailVerified: false };
+    const json = Buffer.from(part, 'base64url').toString('utf8');
+    const claims = JSON.parse(json) as { email_verified?: unknown };
+    return { emailVerified: claims.email_verified === true };
+  } catch {
+    return { emailVerified: false };
+  }
+}
+
+async function verifyFirebaseIdToken(rawToken: unknown): Promise<VerifiedFirebaseUser | null> {
+  if (typeof rawToken !== 'string') return null;
+  const idToken = rawToken.trim();
+  if (!idToken || idToken.length > 4096 || !FIREBASE_API_KEY) return null;
+  const cached = verifiedTokenCache.get(idToken);
+  if (cached && cached.expiresAt > Date.now()) return cached.user;
+  let user: VerifiedFirebaseUser | null = null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4000);
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_API_KEY)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+        signal: controller.signal,
+      },
+    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        users?: Array<{ localId?: unknown; email?: unknown; emailVerified?: unknown }>;
+      };
+      const u = data.users?.[0];
+      if (u && typeof u.localId === 'string' && u.localId) {
+        const claims = decodeJwtClaims(idToken);
+        user = {
+          uid: u.localId,
+          email: typeof u.email === 'string' ? u.email : null,
+          emailVerified: u.emailVerified === true || claims.emailVerified,
+        };
+      }
+    }
+  } catch {
+    user = null;
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (verifiedTokenCache.size > 200) verifiedTokenCache.clear();
+  verifiedTokenCache.set(idToken, { expiresAt: Date.now() + 5 * 60_000, user });
+  return user;
+}
+
+function handleSocketError(socketId: string, eventName: string, error: unknown): void {
+  if (process.env.NODE_ENV === 'test') return;
+  console.error(`[socket ${socketId}] ${eventName} handler failed:`, error);
 }
 
 const CHRISTMAS_TARGET_MS = Date.parse('2026-12-03T01:22:00-08:00');
@@ -322,6 +426,7 @@ function getOrCreateRoom(roomId: string): RoomData {
       mode: arena.mode,
       aiDifficulty: arena.aiDifficulty,
       cupState: null,
+      cupRoundSubmitted: null,
       players: new Map(),
       racers: new Map(),
       activeRoster: [],
@@ -539,10 +644,12 @@ function startGlobalRoomRace(
         mapOrder,
         standings: [],
       };
+      room.cupRoundSubmitted = null;
     }
     arena.cupState = room.cupState;
   } else {
     room.cupState = null;
+    room.cupRoundSubmitted = null;
     arena.cupState = null;
   }
 
@@ -768,7 +875,9 @@ function handleActiveRacePlayerDeparture(io: Server, departedSocketId: string): 
   broadcastArenaState(io);
 }
 
-async function startServer() {
+export async function startServer(options: { port?: number; serveFrontend?: boolean } = {}) {
+  const port = options.port ?? PORT;
+  const serveFrontend = options.serveFrontend ?? true;
   const app = express();
   app.set('trust proxy', 1);
   app.use((req, res, next) => {
@@ -806,7 +915,7 @@ async function startServer() {
         }
       }
     }
-    res.json({ port: PORT, lanIps });
+    res.json({ port, lanIps });
   });
 
   app.get('/api/connection-status', (_req, res) => {
@@ -826,7 +935,67 @@ async function startServer() {
   });
 
   io.on('connection', (socket) => {
-    let lastChatAt = 0;
+    let presenceSeq = 0;
+    const chatQueue: Array<{ roomId: string; playerName: string; playerColor: string; text: string }> = [];
+    let chatFlushTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastChatSentAt = 0;
+
+    const flushChatQueue = () => {
+      chatFlushTimer = null;
+      const next = chatQueue.shift();
+      if (next) {
+        const room = rooms.get(next.roomId);
+        if (room) {
+          const msg: ChatMessage = {
+            id: makeMessageId(),
+            roomId: room.roomId,
+            senderId: socket.id,
+            senderName: next.playerName,
+            senderColor: next.playerColor,
+            text: next.text,
+            timestamp: Date.now(),
+          };
+          pushRoomMessage(room, msg);
+          io.to(room.roomId).emit('chat:message', msg);
+        }
+        lastChatSentAt = Date.now();
+      }
+      if (chatQueue.length > 0) {
+        const wait = Math.max(0, 320 - (Date.now() - lastChatSentAt));
+        chatFlushTimer = setTimeout(flushChatQueue, wait);
+      }
+    };
+
+    const clearChatQueue = () => {
+      if (chatFlushTimer !== null) {
+        clearTimeout(chatFlushTimer);
+        chatFlushTimer = null;
+      }
+      chatQueue.length = 0;
+    };
+
+    // Every socket handler goes through this guard. A malformed payload is
+    // replaced with an empty object, and sync or async handler errors are
+    // caught so a bad packet cannot crash the server process.
+    const on = (event: string, handler: (...args: any[]) => unknown): void => {
+      socket.on(event, (...args: unknown[]) => {
+        let callArgs = args;
+        if (event !== 'disconnect') {
+          const first = args.length > 0 ? args[0] : {};
+          callArgs = [isRecord(first) ? first : {}, ...args.slice(1)];
+        }
+        try {
+          const result = handler(...callArgs);
+          if (result && typeof (result as Promise<unknown>).then === 'function') {
+            (result as Promise<unknown>).then(undefined, (error) => {
+              handleSocketError(socket.id, event, error);
+            });
+          }
+        } catch (error) {
+          handleSocketError(socket.id, event, error);
+        }
+      });
+    };
 
     onlinePlayers.set(socket.id, {
       socketId: socket.id,
@@ -848,7 +1017,7 @@ async function startServer() {
     socket.emit('arena:state', serializeArenaState());
     broadcastAdminDirectory(io, true);
 
-    socket.on('presence:request_directory', () => {
+    on('presence:request_directory', () => {
       const snapshot = getOnlineSnapshot();
       socket.emit('presence:directory', { players: toPublicSnapshot(snapshot) });
     });
@@ -863,12 +1032,12 @@ async function startServer() {
     const getSenderName = (): string => {
       const rid = socketRoomMap.get(socket.id);
       const roomPlayer = rid ? rooms.get(rid)?.players.get(socket.id) : undefined;
-      return roomPlayer?.name ?? onlinePlayers.get(socket.id)?.playerName ?? 'king347';
+      return roomPlayer?.name ?? onlinePlayers.get(socket.id)?.playerName ?? 'Admin';
     };
 
-    socket.on(
+    on(
       'presence:sync',
-      (payload: {
+      async (payload: {
         uid?: string | null;
         email?: string | null;
         playerName?: string;
@@ -877,9 +1046,11 @@ async function startServer() {
         paintColor?: string;
         coins?: number;
         wins?: number;
+        idToken?: string | null;
       }) => {
         const entry = onlinePlayers.get(socket.id);
         if (!entry) return;
+        const seq = ++presenceSeq;
 
         const cleanUid = typeof payload?.uid === 'string' && payload.uid.trim() ? payload.uid.trim().slice(0, 128) : null;
         if (cleanUid && bannedUids.has(cleanUid)) {
@@ -888,21 +1059,30 @@ async function startServer() {
           return;
         }
 
-        const cleanName = (payload?.playerName || entry.playerName || 'RACER')
-          .replace(/[\r\n]+/g, ' ')
-          .trim()
-          .slice(0, 14) || 'RACER';
+        const cleanName = cleanString(payload?.playerName || entry.playerName, 'RACER', 14);
         const nextScreen: OnlineScreenState =
           payload?.screen && VALID_SCREENS.has(payload.screen) ? payload.screen : entry.screen;
 
-        entry.uid = cleanUid;
-        entry.email =
-          typeof payload?.email === 'string' && payload.email.trim()
+        // Never grant admin from a client-supplied name or email. Only a
+        // Firebase-verified ID token for the creator account grants admin.
+        const verified = await verifyFirebaseIdToken(payload?.idToken);
+        if (seq !== presenceSeq) return;
+        if (!onlinePlayers.has(socket.id)) return;
+
+        entry.uid = verified?.uid ? verified.uid.slice(0, 128) : cleanUid;
+        if (entry.uid && bannedUids.has(entry.uid)) {
+          socket.emit('admin:banned', { byName: 'Admin' });
+          socket.disconnect(true);
+          return;
+        }
+        const verifiedEmail = verified?.email ? verified.email.trim().toLowerCase().slice(0, 120) : null;
+        entry.email = verifiedEmail ??
+          (typeof payload?.email === 'string' && payload.email.trim()
             ? payload.email.trim().slice(0, 120)
-            : null;
+            : null);
         entry.playerName = cleanName;
         entry.screen = nextScreen;
-        if (payload?.carModel) entry.carModel = payload.carModel;
+        if (typeof payload?.carModel === 'string') entry.carModel = payload.carModel;
         if (typeof payload?.paintColor === 'string') entry.paintColor = payload.paintColor.slice(0, 16);
         if (typeof payload?.coins === 'number' && Number.isFinite(payload.coins)) {
           entry.coins = Math.max(0, Math.floor(payload.coins));
@@ -910,8 +1090,12 @@ async function startServer() {
         if (typeof payload?.wins === 'number' && Number.isFinite(payload.wins)) {
           entry.wins = Math.max(0, Math.floor(payload.wins));
         }
-        entry.isAdmin = isAdminIdentity(cleanName, entry.email);
-        entry.isMuted = isMutedPlayer(socket.id, cleanUid);
+        entry.isAdmin = Boolean(
+          verified &&
+            verified.emailVerified &&
+            verifiedEmail === CREATOR_ADMIN_EMAIL,
+        );
+        entry.isMuted = isMutedPlayer(socket.id, entry.uid);
 
         const rid = socketRoomMap.get(socket.id);
         if (rid) {
@@ -928,7 +1112,7 @@ async function startServer() {
       },
     );
 
-    socket.on(
+    on(
       'lobby:join',
       (payload: {
         roomId?: string;
@@ -948,7 +1132,8 @@ async function startServer() {
 
         removeSocketFromCurrentRoom(io, socket.id);
 
-        let targetRoomId = (payload.roomId || 'APEX-1').toUpperCase().slice(0, 16);
+        const roomIdInput = typeof payload.roomId === 'string' ? payload.roomId : 'APEX-1';
+        let targetRoomId = roomIdInput.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16) || 'APEX-1';
         let room = getOrCreateRoom(targetRoomId);
         // Never disrupt a full 7-player room; route overflow joiners into a separate room
         if (room.players.size >= MAX_ROOM_PLAYERS) {
@@ -969,8 +1154,8 @@ async function startServer() {
         const isHost = room.players.size === 0 || room.hostId === null;
         if (isHost) room.hostId = socket.id;
 
-        const cleanName = (payload.playerName || 'RACER').slice(0, 14);
-        const playerIsAdmin = isAdminIdentity(cleanName, entry?.email);
+        const cleanName = cleanString(typeof payload.playerName === 'string' ? payload.playerName : entry?.playerName, 'RACER', 14);
+        const playerIsAdmin = entry?.isAdmin === true;
         const player: LobbyPlayer = {
           id: socket.id,
           name: cleanName,
@@ -979,10 +1164,12 @@ async function startServer() {
           isAdmin: playerIsAdmin,
           gridSlot: room.players.size,
           carModel: sanitizeCarModelServer(payload.carModel, playerIsAdmin),
-          paintColor: payload.paintColor || '#ff3b5c',
-          upgrades: payload.upgrades || { engine: 1, turbo: 1, handling: 1, armor: 1 },
-          tuning: payload.tuning,
-          customization: payload.customization,
+          paintColor: sanitizePaint(payload.paintColor),
+          upgrades: sanitizeUpgrades(payload.upgrades),
+          tuning: isRecord(payload.tuning) ? (payload.tuning as TuningConfig) : undefined,
+          customization: isRecord(payload.customization)
+            ? (payload.customization as PlayerCustomization)
+            : undefined,
         };
 
         room.players.set(socket.id, player);
@@ -1016,7 +1203,7 @@ async function startServer() {
       },
     );
 
-    socket.on('chat:send', (payload: { text?: string }) => {
+    on('chat:send', (payload: { text?: string }) => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
@@ -1039,30 +1226,31 @@ async function startServer() {
         return;
       }
 
-      const now = Date.now();
-      if (now - lastChatAt < 320) return;
-
       const cleanText = String(payload?.text ?? '')
         .replace(/[\r\n]+/g, ' ')
         .trim()
         .slice(0, 160);
       if (!cleanText) return;
-
-      lastChatAt = now;
-      const msg: ChatMessage = {
-        id: makeMessageId(),
+      // Queue rapid messages and flush one every 320 ms instead of dropping
+      // anything sent inside the throttle window. Cap the queue against spam.
+      if (chatQueue.length >= 10) return;
+      chatQueue.push({
         roomId: room.roomId,
-        senderId: socket.id,
-        senderName: player.name,
-        senderColor: player.paintColor,
+        playerName: player.name,
+        playerColor: player.paintColor,
         text: cleanText,
-        timestamp: now,
-      };
-      pushRoomMessage(room, msg);
-      io.to(room.roomId).emit('chat:message', msg);
+      });
+      if (chatFlushTimer === null) {
+        const wait = Math.max(0, 320 - (Date.now() - lastChatSentAt));
+        if (wait > 0) {
+          chatFlushTimer = setTimeout(flushChatQueue, wait);
+        } else {
+          flushChatQueue();
+        }
+      }
     });
 
-    socket.on(
+    on(
       'lobby:update_car',
       (payload: {
         carModel: CarModelId;
@@ -1073,28 +1261,32 @@ async function startServer() {
         playerName?: string;
       }) => {
         const entry = onlinePlayers.get(socket.id);
-        const senderName = payload.playerName ? payload.playerName.slice(0, 14) : entry?.playerName;
-        const senderIsAdmin = isAdminIdentity(senderName, entry?.email);
+        const rawName = typeof payload.playerName === 'string'
+          ? payload.playerName.replace(/[\r\n]+/g, ' ').trim().slice(0, 14)
+          : '';
+        const cleanName = rawName || entry?.playerName || 'RACER';
+        const senderIsAdmin = entry?.isAdmin === true;
         const safeCarModel = sanitizeCarModelServer(payload.carModel, senderIsAdmin);
+        const safePaint = sanitizePaint(payload.paintColor, entry?.paintColor || '#ff3b5c');
+        const safeUpgrades = sanitizeUpgrades(payload.upgrades);
         if (entry) {
           entry.carModel = safeCarModel;
-          entry.paintColor = payload.paintColor;
-          if (payload.playerName) {
-            entry.playerName = payload.playerName.slice(0, 14);
-            entry.isAdmin = senderIsAdmin;
+          entry.paintColor = safePaint;
+          if (rawName) {
+            entry.playerName = cleanName;
           }
         }
 
         const queued = arena.nextRaceRoster.get(socket.id);
         if (queued) {
           queued.carModel = safeCarModel;
-          queued.paintColor = payload.paintColor;
-          queued.upgrades = payload.upgrades;
-          if (payload.tuning) queued.tuning = payload.tuning;
-          if (payload.customization) queued.customization = payload.customization;
-          if (payload.playerName) {
-            queued.playerName = payload.playerName.slice(0, 14);
-            queued.isAdmin = isAdminIdentity(queued.playerName, entry?.email);
+          queued.paintColor = safePaint;
+          queued.upgrades = safeUpgrades;
+          if (isRecord(payload.tuning)) queued.tuning = payload.tuning as TuningConfig;
+          if (isRecord(payload.customization)) queued.customization = payload.customization as PlayerCustomization;
+          if (rawName) {
+            queued.playerName = cleanName;
+            queued.isAdmin = senderIsAdmin;
           }
           broadcastArenaState(io);
         }
@@ -1109,13 +1301,13 @@ async function startServer() {
         const player = room.players.get(socket.id);
         if (!player) return;
         player.carModel = safeCarModel;
-        player.paintColor = payload.paintColor;
-        player.upgrades = payload.upgrades;
-        if (payload.tuning) player.tuning = payload.tuning;
-        if (payload.customization) player.customization = payload.customization;
-        if (payload.playerName) {
-          player.name = payload.playerName.slice(0, 14);
-          player.isAdmin = isAdminIdentity(player.name, entry?.email);
+        player.paintColor = safePaint;
+        player.upgrades = safeUpgrades;
+        if (isRecord(payload.tuning)) player.tuning = payload.tuning as TuningConfig;
+        if (isRecord(payload.customization)) player.customization = payload.customization as PlayerCustomization;
+        if (rawName) {
+          player.name = cleanName;
+          player.isAdmin = senderIsAdmin;
         }
         io.to(room.roomId).emit('lobby:state', serializeLobby(room));
         broadcastAdminDirectory(io);
@@ -1167,10 +1359,10 @@ async function startServer() {
       broadcastArenaState(io);
     };
 
-    socket.on('arena:vote_map', handleMapVote);
-    socket.on('arena:set_map', handleMapVote);
+    on('arena:vote_map', handleMapVote);
+    on('arena:set_map', handleMapVote);
 
-    socket.on('arena:set_mode', (payload?: { mode?: string; aiDifficulty?: string }) => {
+    on('arena:set_mode', (payload?: { mode?: string; aiDifficulty?: string }) => {
       if (arena.phase === 'racing') return;
       if (payload?.mode) {
         arena.mode = sanitizeMode(payload.mode);
@@ -1188,7 +1380,7 @@ async function startServer() {
       broadcastArenaState(io);
     });
 
-    socket.on(
+    on(
       'arena:join_next',
       (payload?: {
         playerName?: string;
@@ -1223,30 +1415,36 @@ async function startServer() {
         const entry = onlinePlayers.get(socket.id);
         const joinedRoomId = socketRoomMap.get(socket.id);
         const roomPlayer = joinedRoomId ? rooms.get(joinedRoomId)?.players.get(socket.id) : undefined;
-        const cleanName = (payload?.playerName || roomPlayer?.name || entry?.playerName || 'RACER').slice(0, 14);
-        const racerIsAdmin = isAdminIdentity(cleanName, entry?.email);
+        const cleanName = cleanString(
+          typeof payload?.playerName === 'string' ? payload.playerName : roomPlayer?.name || entry?.playerName,
+          'RACER',
+          14,
+        );
+        const racerIsAdmin = entry?.isAdmin === true;
 
         arena.nextRaceRoster.set(socket.id, {
           socketId: socket.id,
           playerName: cleanName,
           carModel: sanitizeCarModelServer(payload?.carModel || roomPlayer?.carModel || entry?.carModel, racerIsAdmin),
-          paintColor: payload?.paintColor || roomPlayer?.paintColor || entry?.paintColor || '#ff3b5c',
-          upgrades: payload?.upgrades || roomPlayer?.upgrades || { engine: 1, turbo: 1, handling: 1, armor: 1 },
-          tuning: payload?.tuning || roomPlayer?.tuning,
-          customization: payload?.customization || roomPlayer?.customization,
+          paintColor: sanitizePaint(payload?.paintColor, roomPlayer?.paintColor || entry?.paintColor || '#ff3b5c'),
+          upgrades: sanitizeUpgrades(payload?.upgrades ?? roomPlayer?.upgrades),
+          tuning: isRecord(payload?.tuning) ? (payload.tuning as TuningConfig) : roomPlayer?.tuning,
+          customization: isRecord(payload?.customization)
+            ? (payload.customization as PlayerCustomization)
+            : roomPlayer?.customization,
           isAdmin: racerIsAdmin,
         });
         broadcastArenaState(io);
       },
     );
 
-    socket.on('arena:leave_next', () => {
+    on('arena:leave_next', () => {
       if (arena.nextRaceRoster.delete(socket.id)) {
         broadcastArenaState(io);
       }
     });
 
-    socket.on('race:start', () => {
+    on('race:start', () => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
@@ -1274,19 +1472,41 @@ async function startServer() {
       }
       const sender = room.players.get(socket.id);
       const allowed = room.hostId === socket.id || room.players.size <= 1 || Boolean(sender?.isAdmin);
-      if (!allowed) return;
+      if (!allowed) {
+        socket.emit('arena:notice', {
+          text: 'Only the room host can start the race. Wait for the host to launch the race.',
+          tone: 'warning',
+        });
+        return;
+      }
       const winningMap = resolveLeadingVotedMap(true);
       launchRoomRace(room, [], winningMap);
     });
 
-    socket.on('race:finished', () => {
+    on('race:finished', (payload: { racerId?: string; roomId?: string }) => {
       if (arena.phase !== 'racing') return;
-      const wasHuman = arena.activeHumanIds.has(socket.id);
+      let activeId = socket.id;
+      if (!arena.activeHumanIds.has(activeId)) {
+        // A racer can drop and reconnect on a new socket after finishing.
+        // Accept their finish report for the original racer id when it still
+        // belongs to the active race and a human roster slot.
+        const claimedId = typeof payload?.racerId === 'string' ? payload.racerId.slice(0, 64) : '';
+        const claimedRoomId = typeof payload?.roomId === 'string' ? payload.roomId.toUpperCase().slice(0, 16) : null;
+        const activeRoom = arena.activeRoomId ? rooms.get(arena.activeRoomId) : undefined;
+        if (claimedId && arena.activeHumanIds.has(claimedId) && activeRoom) {
+          const roomMatches = !claimedRoomId || claimedRoomId === activeRoom.roomId;
+          const rosterEntry = activeRoom.activeRoster.find((p) => p.id === claimedId);
+          if (roomMatches && rosterEntry && !rosterEntry.isBot) {
+            activeId = claimedId;
+          }
+        }
+      }
+      const wasHuman = arena.activeHumanIds.has(activeId);
       const wasSpectatorOnly = arena.spectatorIds.has(socket.id) && arena.activeHumanIds.size === 0;
       if (!wasHuman && !wasSpectatorOnly) return;
 
       if (wasHuman) {
-        arena.finishedHumanIds.add(socket.id);
+        arena.finishedHumanIds.add(activeId);
       }
 
       if (wasSpectatorOnly || arena.finishedHumanIds.size >= arena.activeHumanIds.size) {
@@ -1311,7 +1531,7 @@ async function startServer() {
       }
     });
 
-    socket.on('admin:request_players', () => {
+    on('admin:request_players', () => {
       if (!isSenderAdmin()) return;
       socket.emit('admin:players_list', {
         players: getOnlineSnapshot(),
@@ -1319,7 +1539,7 @@ async function startServer() {
       });
     });
 
-    socket.on('admin:start_race', (payload?: { spectatorOnly?: boolean; mapId?: TrackMapId }) => {
+    on('admin:start_race', (payload?: { spectatorOnly?: boolean; mapId?: TrackMapId }) => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
@@ -1341,7 +1561,7 @@ async function startServer() {
       launchRoomRace(room, spectatorIds, mapChoice);
     });
 
-    socket.on('admin:spectate_live', () => {
+    on('admin:spectate_live', () => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
@@ -1377,7 +1597,7 @@ async function startServer() {
       }
     });
 
-    socket.on('admin:end_race', () => {
+    on('admin:end_race', () => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
@@ -1407,7 +1627,7 @@ async function startServer() {
       }
     });
 
-    socket.on('admin:reset_room', () => {
+    on('admin:reset_room', () => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
@@ -1429,6 +1649,7 @@ async function startServer() {
       room.racers.clear();
       room.activeRoster = [];
       room.podium = [];
+      room.cupRoundSubmitted = null;
       io.to(room.roomId).emit('race:returned_to_lobby', { byName });
       io.to(room.roomId).emit('lobby:state', serializeLobby(room));
       const msg: ChatMessage = {
@@ -1447,7 +1668,7 @@ async function startServer() {
       broadcastAdminDirectory(io);
     });
 
-    socket.on('admin:kick_player', (payload: { targetId?: string }) => {
+    on('admin:kick_player', (payload: { targetId?: string }) => {
       if (!isSenderAdmin() || !payload?.targetId || payload.targetId === socket.id) return;
       const targetId = payload.targetId;
       const byName = getSenderName();
@@ -1471,11 +1692,11 @@ async function startServer() {
       broadcastAdminDirectory(io);
     });
 
-    socket.on('admin:disconnect_player', () => {
+    on('admin:disconnect_player', () => {
       // Feature disabled: keep all players online
     });
 
-    socket.on('admin:force_logout', (payload: { targetId?: string }) => {
+    on('admin:force_logout', (payload: { targetId?: string }) => {
       if (!isSenderAdmin() || !payload?.targetId || payload.targetId === socket.id) return;
       const targetId = payload.targetId;
       const byName = getSenderName();
@@ -1498,7 +1719,7 @@ async function startServer() {
       broadcastAdminDirectory(io);
     });
 
-    socket.on('admin:toggle_mute', (payload: { targetId?: string }) => {
+    on('admin:toggle_mute', (payload: { targetId?: string }) => {
       if (!isSenderAdmin() || !payload?.targetId || payload.targetId === socket.id) return;
       const targetId = payload.targetId;
       const targetEntry = onlinePlayers.get(targetId);
@@ -1526,7 +1747,7 @@ async function startServer() {
       broadcastAdminDirectory(io);
     });
 
-    socket.on('admin:warn_player', (payload: { targetId?: string; text?: string }) => {
+    on('admin:warn_player', (payload: { targetId?: string; text?: string }) => {
       if (!isSenderAdmin() || !payload?.targetId) return;
       const cleanText = String(payload.text ?? '')
         .replace(/[\r\n]+/g, ' ')
@@ -1542,7 +1763,7 @@ async function startServer() {
       });
     });
 
-    socket.on('admin:gift_coins', (payload: { targetId?: string; amount?: number }) => {
+    on('admin:gift_coins', (payload: { targetId?: string; amount?: number }) => {
       if (!isSenderAdmin() || !payload?.targetId) return;
       const amount = Math.min(100000, Math.max(1, Math.floor(Number(payload.amount) || 0)));
       const targetSocket = io.sockets.sockets.get(payload.targetId);
@@ -1558,7 +1779,7 @@ async function startServer() {
       broadcastAdminDirectory(io);
     });
 
-    socket.on('admin:troll_target', (payload: { targetId?: string; action?: TrollActionType }) => {
+    on('admin:troll_target', (payload: { targetId?: string; action?: TrollActionType }) => {
       if (!isSenderAdmin() || !payload?.targetId || payload.targetId === socket.id) return;
       if (!payload.action || !ALLOWED_ADMIN_TROLL_ACTIONS.has(payload.action)) return;
       const targetRoomId = socketRoomMap.get(payload.targetId);
@@ -1573,7 +1794,7 @@ async function startServer() {
       io.to(targetRoomId).emit('race:troll_effect', trollPayload);
     });
 
-    socket.on('admin:spectate_player_room', (payload: { targetId?: string }) => {
+    on('admin:spectate_player_room', (payload: { targetId?: string }) => {
       if (!isSenderAdmin() || !payload?.targetId || payload.targetId === socket.id) return;
       const targetRoomId = socketRoomMap.get(payload.targetId);
       if (!targetRoomId) return;
@@ -1587,7 +1808,7 @@ async function startServer() {
         socket.join(targetRoom.roomId);
 
         const adminEntry = onlinePlayers.get(socket.id);
-        const cleanName = adminEntry?.playerName || 'king347';
+        const cleanName = adminEntry?.playerName || 'Admin';
         const adminPlayer: LobbyPlayer = {
           id: socket.id,
           name: cleanName,
@@ -1627,7 +1848,7 @@ async function startServer() {
       broadcastAdminDirectory(io);
     });
 
-    socket.on('admin:ban_player', (payload: { targetId?: string }) => {
+    on('admin:ban_player', (payload: { targetId?: string }) => {
       if (!isSenderAdmin() || !payload?.targetId || payload.targetId === socket.id) return;
       const targetId = payload.targetId;
       const byName = getSenderName();
@@ -1645,7 +1866,7 @@ async function startServer() {
       broadcastAdminDirectory(io);
     });
 
-    socket.on('admin:unban_all', () => {
+    on('admin:unban_all', () => {
       if (!isSenderAdmin()) return;
       bannedUids.clear();
       mutedSockets.clear();
@@ -1656,7 +1877,7 @@ async function startServer() {
       broadcastAdminDirectory(io);
     });
 
-    socket.on('admin:announce', (payload: { text?: string }) => {
+    on('admin:announce', (payload: { text?: string }) => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
@@ -1683,9 +1904,10 @@ async function startServer() {
       io.to(room.roomId).emit('chat:message', msg);
     });
 
-    socket.on('race:state', (state: RacerNetState) => {
+    on('race:state', (state: RacerNetState) => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
+      if (typeof state.id !== 'string' || !state.id) return;
       const room = rooms.get(joinedRoomId);
       if (!room || room.status !== 'racing') return;
       // Host is authoritative for bot states; human clients send their own state
@@ -1695,7 +1917,7 @@ async function startServer() {
       socket.to(room.roomId).emit('race:racer_update', state);
     });
 
-    socket.on(
+    on(
       'race:fire_missile',
       (payload: {
         missileId: string;
@@ -1710,19 +1932,19 @@ async function startServer() {
       },
     );
 
-    socket.on('race:emp_pulse', (payload: { ownerId: string; position: Vec3Tuple }) => {
+    on('race:emp_pulse', (payload: { ownerId: string; position: Vec3Tuple }) => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       socket.to(joinedRoomId).emit('race:emp_triggered', payload);
     });
 
-    socket.on('race:cryo_mine', (payload: { mineId: string; ownerId: string; position: Vec3Tuple }) => {
+    on('race:cryo_mine', (payload: { mineId: string; ownerId: string; position: Vec3Tuple }) => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       socket.to(joinedRoomId).emit('race:cryo_mine_spawned', payload);
     });
 
-    socket.on(
+    on(
       'race:ion_strike',
       (payload: { strikeId: string; ownerId: string; targetId: string | null; position: Vec3Tuple }) => {
         const joinedRoomId = socketRoomMap.get(socket.id);
@@ -1731,7 +1953,7 @@ async function startServer() {
       },
     );
 
-    socket.on(
+    on(
       'race:hit_player',
       (payload: { targetId: string; attackerId: string; sourceType: 'missile' | 'emp' | 'cryo' | 'ion' }) => {
         const joinedRoomId = socketRoomMap.get(socket.id);
@@ -1742,30 +1964,28 @@ async function startServer() {
       },
     );
 
-    socket.on('race:cup_submit_standings', (payload: { standings?: PodiumEntry[] }) => {
+    on('race:cup_submit_standings', (payload: { standings?: PodiumEntry[] }) => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId || !Array.isArray(payload?.standings)) return;
       const room = rooms.get(joinedRoomId);
       if (!room || !room.cupState || !room.cupState.active) return;
-      const ptsTable = [10, 7, 5, 3, 2, 1, 1];
-      const mapByName = new Map(room.cupState.standings.map((s) => [s.name, { ...s }]));
-      for (const entry of payload.standings) {
-        const pts = ptsTable[entry.place - 1] ?? 1;
-        const cur = mapByName.get(entry.name) ?? {
-          id: entry.id,
-          name: entry.name,
-          color: entry.paintColor,
-          points: 0,
-        };
-        cur.points += pts;
-        mapByName.set(entry.name, cur);
-      }
-      room.cupState.standings = Array.from(mapByName.values()).sort((a, b) => b.points - a.points);
+      if (room.hostId !== socket.id && !isSenderAdmin()) return;
+      const round = room.cupState.round;
+      const result = applyCupStandingsSubmission(
+        room.cupState.standings,
+        payload.standings,
+        room.cupRoundSubmitted,
+        round,
+      );
+      if (!result.changed) return;
+      room.cupRoundSubmitted = round;
+      room.cupState = { ...room.cupState, standings: result.standings };
       arena.cupState = room.cupState;
       io.to(room.roomId).emit('cup:state', room.cupState);
+      broadcastArenaState(io);
     });
 
-    socket.on('race:advance_cup', () => {
+    on('race:advance_cup', () => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
@@ -1780,17 +2000,18 @@ async function startServer() {
       startGlobalRoomRace(io, room, [], nextCup.mapOrder[nextCup.round - 1], nextCup);
     });
 
-    socket.on('race:troll_action', (payload: TrollEventPayload) => {
+    on('race:troll_action', (payload: TrollEventPayload) => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       socket.to(joinedRoomId).emit('race:troll_effect', payload);
     });
 
-    socket.on('race:item_pickup', (payload: { boxId: string }) => {
+    on('race:item_pickup', (payload: { boxId: string }) => {
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
       if (!room) return;
+      if (typeof payload?.boxId !== 'string' || !payload.boxId) return;
       const now = Date.now();
       const cooldownUntil = room.itemCooldowns.get(payload.boxId) ?? 0;
       if (now < cooldownUntil) return;
@@ -1800,7 +2021,7 @@ async function startServer() {
       io.to(room.roomId).emit('race:item_consumed', { boxId: payload.boxId, respawnAt, respawnInMs });
     });
 
-    socket.on('race:return_lobby', () => {
+    on('race:return_lobby', () => {
       handleActiveRacePlayerDeparture(io, socket.id);
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
@@ -1821,7 +2042,7 @@ async function startServer() {
       broadcastAdminDirectory(io);
     });
 
-    socket.on('wait:enter', () => {
+    on('wait:enter', () => {
       socket.join(TRACK_WAIT_ROOM);
       const entry = onlinePlayers.get(socket.id);
       if (entry) {
@@ -1833,7 +2054,7 @@ async function startServer() {
       });
     });
 
-    socket.on('wait:state', (state: RacerNetState) => {
+    on('wait:state', (state: RacerNetState) => {
       if (!socket.rooms.has(TRACK_WAIT_ROOM)) return;
       if (!state || typeof state !== 'object') return;
       const cleanState: RacerNetState = {
@@ -1845,7 +2066,7 @@ async function startServer() {
       socket.to(TRACK_WAIT_ROOM).emit('wait:racer_update', cleanState);
     });
 
-    socket.on('wait:leave', () => {
+    on('wait:leave', () => {
       leaveTrackWait(io, socket.id);
       const entry = onlinePlayers.get(socket.id);
       if (entry && entry.screen === 'track_wait') {
@@ -1861,6 +2082,7 @@ async function startServer() {
     };
 
     const handleDisconnect = () => {
+      clearChatQueue();
       leaveTrackWait(io, socket.id);
       removeSocketFromCurrentRoom(io, socket.id, (departingName) => `${departingName} left the room`);
       onlinePlayers.delete(socket.id);
@@ -1869,63 +2091,138 @@ async function startServer() {
       broadcastAdminDirectory(io, true);
     };
 
-    socket.on('lobby:leave', handleLeaveRoom);
-    socket.on('disconnect', handleDisconnect);
+    on('lobby:leave', handleLeaveRoom);
+    on('disconnect', handleDisconnect);
   });
 
   const distPath = path.resolve(__dirname, 'dist');
   const distIndex = path.join(distPath, 'index.html');
 
-  if (IS_PROD && fs.existsSync(distIndex)) {
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(distIndex);
-    });
-  } else {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        allowedHosts: true,
-        hmr: false,
-        ws: false,
-      },
-      appType: 'spa',
-    });
-    app.get('/@vite/client', async (_req, res, next) => {
-      try {
-        const result = await vite.transformRequest('/@vite/client');
-        if (!result) {
-          next();
-          return;
+  if (serveFrontend) {
+    if (IS_PROD && fs.existsSync(distIndex)) {
+      app.use(express.static(distPath));
+      app.get('*', (_req, res) => {
+        res.sendFile(distIndex);
+      });
+    } else {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: {
+          middlewareMode: true,
+          allowedHosts: true,
+          hmr: false,
+          ws: false,
+        },
+        appType: 'spa',
+      });
+      app.get('/@vite/client', async (_req, res, next) => {
+        try {
+          const result = await vite.transformRequest('/@vite/client');
+          if (!result) {
+            next();
+            return;
+          }
+          const code = result.code.replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* HMR WebSocket disabled in middleware mode */',
+          );
+          res.type('application/javascript').send(code);
+        } catch (err) {
+          next(err);
         }
-        const code = result.code.replace(
-          'transport.connect(createHMRHandler(handleMessage));',
-          '/* HMR WebSocket disabled in middleware mode */',
-        );
-        res.type('application/javascript').send(code);
-      } catch (err) {
-        next(err);
-      }
-    });
-    app.use(vite.middlewares);
+      });
+      app.use(vite.middlewares);
+    }
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`\nApex Overdrive server running!`);
-    console.log(`  Local (this computer): http://localhost:${PORT}`);
-    const nets = os.networkInterfaces();
-    for (const addrs of Object.values(nets)) {
-      for (const addr of addrs ?? []) {
-        if (addr.family === 'IPv4' && !addr.internal && !addr.address.startsWith('169.254.')) {
-          console.log(`  Network (iPad/phone):  http://${addr.address}:${PORT}`);
+  await new Promise<void>((resolve, reject) => {
+    const onError = (err: Error) => reject(err);
+    httpServer.once('error', onError);
+    httpServer.listen(port, '0.0.0.0', () => {
+      httpServer.off('error', onError);
+      const address = httpServer.address();
+      const boundPort = typeof address === 'object' && address ? address.port : port;
+      if (process.env.NODE_ENV !== 'test') {
+        console.log(`\nApex Overdrive server running!`);
+        console.log(`  Local (this computer): http://localhost:${boundPort}`);
+        const nets = os.networkInterfaces();
+        for (const addrs of Object.values(nets)) {
+          for (const addr of addrs ?? []) {
+            if (addr.family === 'IPv4' && !addr.internal && !addr.address.startsWith('169.254.')) {
+              console.log(`  Network (iPad/phone):  http://${addr.address}:${boundPort}`);
+            }
+          }
         }
       }
-    }
+      resolve();
+    });
   });
+
+  const address = httpServer.address();
+  const boundPort = typeof address === 'object' && address ? address.port : port;
+  return {
+    httpServer,
+    io,
+    port: boundPort,
+    close: async () => {
+      clearArenaTimers();
+      if (directoryBroadcastTimer !== null) {
+        clearTimeout(directoryBroadcastTimer);
+        directoryBroadcastTimer = null;
+      }
+      for (const client of io.sockets.sockets.values()) {
+        client.disconnect(true);
+      }
+      await new Promise<void>((resolve) => {
+        io.close(() => resolve());
+      });
+    },
+  };
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+export interface ApexServerHandle {
+  httpServer: http.Server;
+  io: Server;
+  port: number;
+  close: () => Promise<void>;
+}
+
+export function resetServerStateForTests(): void {
+  clearArenaTimers();
+  if (directoryBroadcastTimer !== null) {
+    clearTimeout(directoryBroadcastTimer);
+    directoryBroadcastTimer = null;
+  }
+  for (const room of rooms.values()) {
+    room.itemCooldowns.clear();
+    room.messages.length = 0;
+  }
+  rooms.clear();
+  onlinePlayers.clear();
+  socketRoomMap.clear();
+  bannedUids.clear();
+  mutedSockets.clear();
+  mutedUids.clear();
+  trackWaiters.clear();
+  arena.phase = 'idle';
+  arena.activeRoomId = null;
+  arena.mode = 'gp';
+  arena.aiDifficulty = 'pro';
+  arena.cupState = null;
+  arena.mapVotes.clear();
+  arena.activeHumanIds.clear();
+  arena.finishedHumanIds.clear();
+  arena.spectatorIds.clear();
+  arena.raceStartedAt = null;
+  arena.joinWindowEndsAt = null;
+  arena.nextRaceRoster.clear();
+  arena.mapId = isChristmasReleasedServer() ? 'christmas' : 'canyon';
+}
+
+const isMainModule = process.argv[1] ? path.resolve(process.argv[1]) === __filename : false;
+if (isMainModule) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
