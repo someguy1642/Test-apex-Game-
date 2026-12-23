@@ -407,25 +407,58 @@ export function createTrackWorld(
   const totalLength = curve.getLength();
 
   // Precompute dense uniform arc-length samples with natural banking
-  const samples: TrackSample[] = [];
+  const rawBank: number[] = [];
+  const rawSamples: Array<{ t: number; point: THREE.Vector3; tangent: THREE.Vector3 }> = [];
   for (let i = 0; i < TRACK_SAMPLES; i++) {
     const t = i / TRACK_SAMPLES;
     const point = curve.getPointAt(t);
     const tangent = curve.getTangentAt(t).normalize();
-
     const prevT = (t - 0.008 + 1) % 1;
     const nextT = (t + 0.008) % 1;
     const tanPrev = curve.getTangentAt(prevT);
     const tanNext = curve.getTangentAt(nextT);
     const curvatureY = tanNext.x * tanPrev.z - tanNext.z * tanPrev.x;
-    const bankAngle = THREE.MathUtils.clamp(curvatureY * 2.2, -0.22, 0.22);
-
+    rawBank.push(THREE.MathUtils.clamp(curvatureY * 2.2, -0.16, 0.16));
+    rawSamples.push({ t, point, tangent });
+  }
+  // Smooth banking over a wide wrapped window: the raw clamp snapped by up
+  // to 18 degrees in one sample at start/finish, rolling cars abruptly.
+  const smoothBank = rawBank.map((_, i) => {
+    let sum = 0;
+    let weight = 0;
+    for (let k = -18; k <= 18; k++) {
+      const w = 1 - Math.abs(k) / 19;
+      sum += rawBank[(i + k + TRACK_SAMPLES) % TRACK_SAMPLES] * w;
+      weight += w;
+    }
+    return sum / weight;
+  });
+  const samples: TrackSample[] = rawSamples.map(({ t, point, tangent }, i) => {
+    const bankAngle = smoothBank[i];
     const flatRight = new THREE.Vector3().crossVectors(tangent, WORLD_UP).normalize();
     const right = flatRight.clone().applyAxisAngle(tangent, bankAngle).normalize();
     const up = new THREE.Vector3().crossVectors(right, tangent).normalize();
-
-    samples.push({ t, point, tangent, right, up, bankAngle });
-  }
+    return { t, point, tangent, right, up, bankAngle };
+  });
+  // Curvature-aware placement: move a feature fraction to the nearest
+  // sample whose corner radius is safe, so boosts/boxes never sit in a
+  // hairpin. Radius from tangent change over +/-6 samples.
+  const sampleRadius = samples.map((sm, i) => {
+    const a = samples[(i - 6 + TRACK_SAMPLES) % TRACK_SAMPLES].tangent;
+    const b = samples[(i + 6) % TRACK_SAMPLES].tangent;
+    const angle = Math.acos(THREE.MathUtils.clamp(a.dot(b), -1, 1));
+    const arc = (totalLength / TRACK_SAMPLES) * 12;
+    return angle > 0.001 ? arc / angle : 9999;
+  });
+  const safeSample = (frac: number, minRadius: number): TrackSample => {
+    const centre = Math.floor(frac * TRACK_SAMPLES) % TRACK_SAMPLES;
+    for (let d = 0; d < TRACK_SAMPLES / 4; d++) {
+      for (const idx of [(centre + d) % TRACK_SAMPLES, (centre - d + TRACK_SAMPLES) % TRACK_SAMPLES]) {
+        if (sampleRadius[idx] >= minRadius) return samples[idx];
+      }
+    }
+    return samples[centre];
+  };
 
   // Minimap points (subsampled)
   const minimapPath: Array<{ x: number; z: number }> = [];
@@ -573,12 +606,12 @@ export function createTrackWorld(
     new THREE.Vector2(2.1, 7.0),
   ];
   const pillarGeo = trackGeo(new THREE.LatheGeometry(pierPts, 10));
-  const pillarCapGeo = trackGeo(new THREE.BoxGeometry(14.5, 0.85, 2.0));
+  const pillarCapGeo = trackGeo(new THREE.BoxGeometry(20, 0.85, 2.0));
   const pillarMat = trackMat(
     new THREE.MeshStandardMaterial({ color: config.pillarColor, roughness: 0.72, metalness: 0.35 }),
   );
   const pillarSamples: TrackSample[] = [];
-  for (let i = 0; i < TRACK_SAMPLES; i += 16) {
+  for (let i = 0; i < TRACK_SAMPLES; i += 8) {
     if (samples[i].point.y > 2.2) {
       pillarSamples.push(samples[i]);
     }
@@ -1703,7 +1736,7 @@ export function createTrackWorld(
 
   const boxRowFractions = [0.14, 0.38, 0.63, 0.86];
   boxRowFractions.forEach((frac, rowIdx) => {
-    const s = samples[Math.floor(frac * TRACK_SAMPLES) % TRACK_SAMPLES];
+    const s = safeSample(frac, 55);
     [-5.2, 0, 5.2].forEach((offset, colIdx) => {
       const boxGroup = new THREE.Group();
       const core = new THREE.Mesh(luckyCoreGeo, luckyFaceMat);
@@ -1784,7 +1817,7 @@ export function createTrackWorld(
   );
   const boostFractions = [0.06, 0.25, 0.45, 0.56, 0.74, 0.93];
   boostFractions.forEach((frac, idx) => {
-    const s = samples[Math.floor(frac * TRACK_SAMPLES) % TRACK_SAMPLES];
+    const s = safeSample(frac, 90);
     const lateral = idx % 2 === 0 ? -3.4 : 3.4;
     const pos = s.point.clone().addScaledVector(s.right, lateral).addScaledVector(s.up, 0.05);
     const mesh = new THREE.Mesh(boostGeo, boostMat);
@@ -1905,9 +1938,11 @@ export function createTrackWorld(
   );
 
   const rampFractions = [0.28, 0.67];
-  rampFractions.forEach((frac) => {
-    const s = samples[Math.floor(frac * TRACK_SAMPLES) % TRACK_SAMPLES];
-    const w = 7.5;
+  rampFractions.forEach((frac, rampIdx) => {
+    const s = safeSample(frac, 80);
+    const w = 5.6;
+    const rampLateral = rampIdx % 2 === 0 ? -4.2 : 4.2;
+    const rampPos = s.point.clone().addScaledVector(s.right, rampLateral);
     const len = 10.5;
     const h = 1.9;
 
@@ -1958,11 +1993,11 @@ export function createTrackWorld(
 
     const basis = new THREE.Matrix4().makeBasis(s.tangent, s.up, s.right);
     rampGroup.quaternion.setFromRotationMatrix(basis);
-    rampGroup.position.copy(s.point);
+    rampGroup.position.copy(rampPos);
     group.add(rampGroup);
 
     ramps.push({
-      position: s.point.clone(),
+      position: rampPos.clone(),
       tangent: s.tangent.clone(),
       right: s.right.clone(),
       up: s.up.clone(),
