@@ -211,6 +211,7 @@ export class GarageTurntableEngine {
       isSoftwareGl: this.isSoftwareGl,
       contactShadowMap: this.contactShadowMap,
       realistic: true,
+      heroLivery: true,
       onModelLoaded: () => this.requestRender(),
     });
     this.carRig.root.position.set(0, 0, 0);

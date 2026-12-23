@@ -36,6 +36,16 @@ interface TrailTreeItem {
 interface SkidItem {
   mesh: THREE.Mesh;
   life: number;
+  maxLife: number;
+}
+
+interface SmokeItem {
+  sprite: THREE.Sprite;
+  vel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  growth: number;
+  spin: number;
 }
 
 interface EmpRingItem {
@@ -109,8 +119,13 @@ export class RaceEffectsManager {
   private skidPool: SkidItem[] = [];
   private skidGeo: THREE.PlaneGeometry;
   private skidMat: THREE.MeshBasicMaterial;
-  private maxSkids = 120;
+  private maxSkids = 260;
   private skidCursor = 0;
+
+  private smokePool: SmokeItem[] = [];
+  private smokeTex: THREE.Texture;
+  private maxSmoke = 180;
+  private smokeCursor = 0;
 
   private empRings: EmpRingItem[] = [];
   private empRingFree: THREE.Mesh[] = [];
@@ -305,10 +320,45 @@ export class RaceEffectsManager {
       polygonOffsetUnits: -3,
     });
     for (let i = 0; i < this.maxSkids; i++) {
-      const m = new THREE.Mesh(this.skidGeo, this.skidMat);
+      // Own material per mark so each one can fade out smoothly.
+      const m = new THREE.Mesh(this.skidGeo, this.skidMat.clone());
       m.visible = false;
       this.scene.add(m);
-      this.skidPool.push({ mesh: m, life: 0 });
+      this.skidPool.push({ mesh: m, life: 0, maxLife: 6 });
+    }
+
+    // 2b. Soft tire-smoke sprites for drifting (radial-gradient puff texture)
+    const smokeCanvas = document.createElement('canvas');
+    smokeCanvas.width = 128;
+    smokeCanvas.height = 128;
+    const sctx = smokeCanvas.getContext('2d')!;
+    const grad = sctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(255,255,255,0.85)');
+    grad.addColorStop(0.45, 'rgba(255,255,255,0.42)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, 0, 128, 128);
+    this.smokeTex = new THREE.CanvasTexture(smokeCanvas);
+    for (let i = 0; i < this.maxSmoke; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: this.smokeTex,
+        color: 0xd7dde6,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      sprite.renderOrder = 3;
+      this.scene.add(sprite);
+      this.smokePool.push({
+        sprite,
+        vel: new THREE.Vector3(),
+        life: 0,
+        maxLife: 1,
+        growth: 2,
+        spin: 0,
+      });
     }
 
     // 3. EMP Ring geometry
@@ -550,7 +600,31 @@ export class RaceEffectsManager {
     item.mesh.rotateX(-Math.PI / 2);
     item.mesh.position.y += 0.04;
     item.mesh.visible = true;
-    item.life = 4.5;
+    item.life = 6;
+    item.maxLife = 6;
+    (item.mesh.material as THREE.MeshBasicMaterial).opacity = 0.62;
+  }
+
+  /** Billowing tire smoke; tier tints the plume (cyan -> orange -> magenta). */
+  public spawnDriftSmoke(pos: THREE.Vector3, backVel: THREE.Vector3, tier: 0 | 1 | 2 | 3, intensity: number): void {
+    const item = this.smokePool[this.smokeCursor];
+    this.smokeCursor = (this.smokeCursor + 1) % this.maxSmoke;
+    item.sprite.position.copy(pos);
+    item.sprite.position.y += 0.32;
+    item.vel.copy(backVel).multiplyScalar(0.16);
+    item.vel.x += (Math.random() - 0.5) * 2.4;
+    item.vel.y += 1.1 + Math.random() * 1.3;
+    item.vel.z += (Math.random() - 0.5) * 2.4;
+    item.life = item.maxLife = 0.75 + Math.random() * 0.65;
+    item.growth = 2.6 + intensity * 2.2;
+    item.spin = (Math.random() - 0.5) * 2.6;
+    const mat = item.sprite.material as THREE.SpriteMaterial;
+    mat.color.setHex(tier >= 3 ? 0xf0abfc : tier === 2 ? 0xfed7aa : tier === 1 ? 0xbae6fd : 0xd7dde6);
+    mat.rotation = Math.random() * Math.PI * 2;
+    mat.opacity = 0.34 + intensity * 0.2;
+    const start = 0.85 + intensity * 0.55;
+    item.sprite.scale.set(start, start, 1);
+    item.sprite.visible = true;
   }
 
   public spawnEmpRing(origin: THREE.Vector3): void {
@@ -790,7 +864,28 @@ export class RaceEffectsManager {
       skid.life -= dt;
       if (skid.life <= 0) {
         skid.mesh.visible = false;
+      } else {
+        const fade = Math.min(1, skid.life / (skid.maxLife * 0.45));
+        (skid.mesh.material as THREE.MeshBasicMaterial).opacity = 0.62 * fade;
       }
+    }
+
+    for (const smoke of this.smokePool) {
+      if (!smoke.sprite.visible) continue;
+      smoke.life -= dt;
+      if (smoke.life <= 0) {
+        smoke.sprite.visible = false;
+        continue;
+      }
+      const t = 1 - smoke.life / smoke.maxLife;
+      smoke.sprite.position.addScaledVector(smoke.vel, dt);
+      smoke.vel.multiplyScalar(Math.exp(-1.6 * dt));
+      smoke.vel.y += dt * 0.7;
+      const size = smoke.sprite.scale.x + smoke.growth * dt;
+      smoke.sprite.scale.set(size, size, 1);
+      const mat = smoke.sprite.material as THREE.SpriteMaterial;
+      mat.rotation += smoke.spin * dt;
+      mat.opacity = (1 - t) * (1 - t) * 0.5;
     }
 
     for (let i = this.empRings.length - 1; i >= 0; i--) {
@@ -832,9 +927,17 @@ export class RaceEffectsManager {
       (tm.material as THREE.Material).dispose();
     }
 
-    this.skidPool.forEach((s) => this.scene.remove(s.mesh));
+    this.skidPool.forEach((s) => {
+      this.scene.remove(s.mesh);
+      (s.mesh.material as THREE.Material).dispose();
+    });
     this.skidGeo.dispose();
     this.skidMat.dispose();
+    this.smokePool.forEach((s) => {
+      this.scene.remove(s.sprite);
+      (s.sprite.material as THREE.Material).dispose();
+    });
+    this.smokeTex.dispose();
     const empMeshes = new Set<THREE.Mesh>(this.empRingFree);
     this.empRings.forEach((r) => {
       this.scene.remove(r.mesh);

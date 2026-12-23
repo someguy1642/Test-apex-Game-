@@ -687,6 +687,7 @@ export class RaceSimulationEngine {
       isSoftwareGl: this.isSoftwareGl,
       contactShadowMap: this.textures.contactShadowMap,
       realistic: true,
+      heroLivery: true,
     });
     const grid = this.track.getGridTransform(0);
     this.titleCarRig.root.position.copy(grid.position);
@@ -827,7 +828,8 @@ export class RaceSimulationEngine {
         customization,
         isSoftwareGl: this.isSoftwareGl,
         contactShadowMap: this.textures.contactShadowMap,
-        realistic: isPlayer,
+        
+        heroLivery: isPlayer,
       });
 
       const grid = this.track.getGridTransform(lp.gridSlot);
@@ -1076,6 +1078,7 @@ export class RaceSimulationEngine {
       isSoftwareGl: this.isSoftwareGl,
       contactShadowMap: this.textures.contactShadowMap,
       realistic: true,
+      heroLivery: true,
     });
     const grid = this.track.getGridTransform(0);
     rig.root.position.copy(grid.position);
@@ -2503,7 +2506,7 @@ export class RaceSimulationEngine {
       // Drift sparks & tire skid marks
       if (r.isDrifting && r.grounded && r.speed > 18) {
         r.skidAccum += dt;
-        if (r.skidAccum >= 0.045) {
+        if (r.skidAccum >= 0.032) {
           r.skidAccum = 0;
           _right.set(1, 0, 0).applyQuaternion(r.quat);
           _forward.set(0, 0, -1).applyQuaternion(r.quat);
@@ -2512,9 +2515,16 @@ export class RaceSimulationEngine {
           this.effects.spawnSkid(_v1, r.quat);
           this.effects.spawnSkid(_v2, r.quat);
 
-          const sparkColor = r.driftCharge >= 1 ? 0xd946ef : r.driftCharge >= 0.7 ? 0xff9f1c : 0x00f0ff;
-          this.effects.spawnBurst(_v1, 1, sparkColor, 4.5, 0.28, 0.65);
-          this.effects.spawnBurst(_v2, 1, sparkColor, 4.5, 0.28, 0.65);
+          const tier = (r.driftCharge >= 1 ? 3 : r.driftCharge >= 0.7 ? 2 : r.driftCharge >= 0.35 ? 1 : 0) as 0 | 1 | 2 | 3;
+          const sparkColor = tier >= 3 ? 0xd946ef : tier === 2 ? 0xff9f1c : 0x00f0ff;
+          const intensity = THREE.MathUtils.clamp(r.speed / 55, 0.3, 1);
+          _v3.copy(_forward).multiplyScalar(-r.speed);
+          this.effects.spawnDriftSmoke(_v1, _v3, tier, intensity);
+          this.effects.spawnDriftSmoke(_v2, _v3, tier, intensity);
+          if (tier >= 1) {
+            this.effects.spawnBurst(_v1, tier, sparkColor, 5.5, 0.32, 0.7);
+            this.effects.spawnBurst(_v2, tier, sparkColor, 5.5, 0.32, 0.7);
+          }
         }
       }
 
