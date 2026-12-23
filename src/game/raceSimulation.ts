@@ -300,6 +300,11 @@ export class RaceSimulationEngine {
   private clock = new THREE.Clock();
   private elapsed = 0;
   private frameId = 0;
+  // Adaptive resolution: scale the render resolution down when frames run
+  // long and back up when there is headroom, keeping motion smooth.
+  private pixelRatioScale = 1;
+  private frameTimeEmaMs = 16.7;
+  private lastResolutionAdjustMs = 0;
   private cancelPendingFrame: (() => void) | null = null;
   private envTexture: THREE.Texture | null = null;
   private disposed = false;
@@ -2271,6 +2276,7 @@ export class RaceSimulationEngine {
       }
 
       this.renderer.render(this.scene, this.camera);
+      this.adaptResolution(rawDt);
 
       if (this.isSoftwareGl) {
         this.cancelPendingFrame = scheduleSoftwareFrame(this.renderer, tick);
@@ -2284,6 +2290,22 @@ export class RaceSimulationEngine {
     } else {
       this.frameId = requestAnimationFrame(tick);
     }
+  }
+
+  private adaptResolution(rawDt: number): void {
+    if (this.isSoftwareGl || rawDt <= 0 || rawDt > 0.25) return;
+    this.frameTimeEmaMs = this.frameTimeEmaMs * 0.95 + rawDt * 1000 * 0.05;
+    const nowMs = performance.now();
+    if (nowMs - this.lastResolutionAdjustMs < 2000) return;
+    let nextScale = this.pixelRatioScale;
+    if (this.frameTimeEmaMs > 20 && nextScale > 0.6) nextScale = Math.max(0.6, nextScale - 0.15);
+    else if (this.frameTimeEmaMs < 13.5 && nextScale < 1) nextScale = Math.min(1, nextScale + 0.1);
+    if (nextScale === this.pixelRatioScale) return;
+    this.pixelRatioScale = nextScale;
+    this.lastResolutionAdjustMs = nowMs;
+    const baseRatio = Math.min(window.devicePixelRatio || 1, 1.25);
+    this.renderer.setPixelRatio(baseRatio * nextScale);
+    this.handleResize();
   }
 
   private updateTitleCamera(dt: number): void {

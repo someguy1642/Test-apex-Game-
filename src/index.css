@@ -120,3 +120,35 @@
   }
 }
 
+
+/* Colourful icons: every Lucide icon gets its own vivid colour instead of
+   inheriting flat grey/white. Specific rules beat Tailwind text-* utilities
+   because they come later in the cascade. */
+svg.lucide { transition: color .15s ease, filter .15s ease; }
+svg.lucide-play { color: #34d399; }
+svg.lucide-coins, svg.lucide-trophy, svg.lucide-crown, svg.lucide-medal { color: #fbbf24; }
+svg.lucide-gift, svg.lucide-heart { color: #f472b6; }
+svg.lucide-flame, svg.lucide-zap { color: #fb923c; }
+svg.lucide-snowflake, svg.lucide-sparkles { color: #38bdf8; }
+svg.lucide-users, svg.lucide-user, svg.lucide-message-square { color: #60a5fa; }
+svg.lucide-target, svg.lucide-flag, svg.lucide-alert-triangle { color: #f87171; }
+svg.lucide-wrench, svg.lucide-settings, svg.lucide-car { color: #a78bfa; }
+svg.lucide-check, svg.lucide-check-circle-2, svg.lucide-shield { color: #4ade80; }
+svg.lucide-lock, svg.lucide-clock, svg.lucide-timer { color: #facc15; }
+svg.lucide-volume-2 { color: #2dd4bf; }
+svg.lucide-volume-x, svg.lucide-x { color: #fb7185; }
+svg.lucide-refresh-cw, svg.lucide-rotate-ccw { color: #22d3ee; }
+svg.lucide-calendar-days, svg.lucide-calendar { color: #e879f9; }
+svg.lucide-map-pin, svg.lucide-map, svg.lucide-navigation { color: #f87171; }
+svg.lucide-package, svg.lucide-box { color: #f59e0b; }
+svg.lucide-star { color: #fde047; }
+svg.lucide-tree-pine { color: #22c55e; }
+svg.lucide-infinity { color: #c084fc; }
+svg.lucide-log-in { color: #34d399; }
+svg.lucide-log-out { color: #fb7185; }
+svg.lucide-pencil { color: #fbbf24; }
+svg.lucide-film, svg.lucide-upload { color: #818cf8; }
+svg.lucide-send { color: #38bdf8; }
+svg.lucide-dices { color: #e879f9; }
+svg.lucide-plane { color: #7dd3fc; }
+button:hover > svg.lucide, button:hover svg.lucide { filter: brightness(1.25) drop-shadow(0 0 6px currentColor); }
