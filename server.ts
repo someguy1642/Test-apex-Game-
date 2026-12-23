@@ -52,6 +52,7 @@ interface RoomData {
   messages: ChatMessage[];
   raceStartTime: number;
   podium: PodiumEntry[];
+  cupSubmittedRound?: number;
 }
 
 // Admin rights are granted only to a verified Firebase account whose email
@@ -203,7 +204,7 @@ function sanitizeMapId(raw: unknown, allowEarly = false): TrackMapId {
 }
 
 function sanitizeCarModelServer(raw: unknown, allowEarly = false): CarModelId {
-  const model = (typeof raw === 'string' && raw ? raw : 'viper') as CarModelId;
+  const model = (typeof raw === 'string' && VALID_CAR_MODELS.has(raw as CarModelId) ? raw : 'viper') as CarModelId;
   if (model === 'sleigh' && !isChristmasReleasedServer() && !allowEarly) {
     return 'viper';
   }
@@ -215,6 +216,63 @@ function sanitizeMode(raw: unknown): GameMode {
     return raw as GameMode;
   }
   return 'gp';
+}
+
+const VALID_CAR_MODELS = new Set<CarModelId>([
+  'viper','interceptor','titan','phantom','volt','valkyrie','kurogane','blockster','nebula','sleigh',
+]);
+
+function isRecord(raw: unknown): raw is Record<string, unknown> {
+  return typeof raw === 'object' && raw !== null && !Array.isArray(raw);
+}
+
+function cleanShortString(raw: unknown, fallback: string, maxLen: number): string {
+  return typeof raw === 'string' && raw.trim() ? raw.replace(/[\r\n]+/g, ' ').trim().slice(0, maxLen) : fallback;
+}
+
+function sanitizePaintColor(raw: unknown): string {
+  return typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : '#ff3b5c';
+}
+
+function clampInt(raw: unknown, min: number, max: number, fallback: number): number {
+  return typeof raw === 'number' && Number.isFinite(raw)
+    ? Math.min(max, Math.max(min, Math.round(raw)))
+    : fallback;
+}
+
+function sanitizeUpgrades(raw: unknown): UpgradeLevels {
+  const u = isRecord(raw) ? raw : {};
+  return {
+    engine: clampInt(u.engine, 1, 5, 1),
+    turbo: clampInt(u.turbo, 1, 5, 1),
+    handling: clampInt(u.handling, 1, 5, 1),
+    armor: clampInt(u.armor, 1, 5, 1),
+  };
+}
+
+function sanitizeTuning(raw: unknown): TuningConfig | undefined {
+  if (!isRecord(raw)) return undefined;
+  return {
+    gearRatio: clampInt(raw.gearRatio, -5, 5, 0),
+    suspension: clampInt(raw.suspension, -5, 5, 0),
+    downforce: clampInt(raw.downforce, -5, 5, 0),
+  };
+}
+
+function sanitizeCustomization(raw: unknown): PlayerCustomization | undefined {
+  if (!isRecord(raw)) return undefined;
+  const livery = ['none','stripes','carbon_hood','two_tone'].includes(raw.livery as string)
+    ? (raw.livery as PlayerCustomization['livery']) : 'none';
+  const rimFinish = ['titanium','bronze','carbon','neon'].includes(raw.rimFinish as string)
+    ? (raw.rimFinish as PlayerCustomization['rimFinish']) : 'titanium';
+  return { livery, rimFinish, underglowColor: sanitizePaintColor(raw.underglowColor) };
+}
+
+function isVec3(raw: unknown): raw is Vec3Tuple {
+  return isRecord(raw)
+    && typeof raw.x === 'number' && Number.isFinite(raw.x) && Math.abs(raw.x) < 10000
+    && typeof raw.y === 'number' && Number.isFinite(raw.y) && Math.abs(raw.y) < 10000
+    && typeof raw.z === 'number' && Number.isFinite(raw.z) && Math.abs(raw.z) < 10000;
 }
 
 function sanitizeDifficulty(raw: unknown): AiDifficulty {
@@ -900,10 +958,27 @@ async function startServer() {
     allowUpgrades: true,
     pingTimeout: 25000,
     pingInterval: 10000,
+    maxHttpBufferSize: 16384,
   });
 
   io.on('connection', (socket) => {
     let lastChatAt = 0;
+    let lastRaceStateAt = 0;
+    const weaponCooldowns = new Map<string, number>();
+    const weaponAllowed = (kind: string, cooldownMs: number): boolean => {
+      const now = Date.now();
+      if (now - (weaponCooldowns.get(kind) ?? 0) < cooldownMs) return false;
+      weaponCooldowns.set(kind, now);
+      return true;
+    };
+    const racingRoom = (): RoomData | null => {
+      const rid = socketRoomMap.get(socket.id);
+      if (!rid) return null;
+      const room = rooms.get(rid);
+      if (!room || room.status !== 'racing') return null;
+      if (!arena.activeHumanIds.has(socket.id) && room.hostId !== socket.id) return null;
+      return room;
+    };
 
     onlinePlayers.set(socket.id, {
       socketId: socket.id,
@@ -970,7 +1045,7 @@ async function startServer() {
           return;
         }
 
-        const cleanName = (payload?.playerName || entry.playerName || 'RACER')
+        const cleanName = (typeof payload?.playerName === 'string' && payload.playerName ? payload.playerName : entry.playerName || 'RACER')
           .replace(/[\r\n]+/g, ' ')
           .trim()
           .slice(0, 14) || 'RACER';
@@ -981,13 +1056,13 @@ async function startServer() {
         entry.email = identity?.email ?? null;
         entry.playerName = cleanName;
         entry.screen = nextScreen;
-        if (payload?.carModel) entry.carModel = payload.carModel;
+        if (payload?.carModel) entry.carModel = sanitizeCarModelServer(payload.carModel, identity?.isAdmin === true);
         if (typeof payload?.paintColor === 'string') entry.paintColor = payload.paintColor.slice(0, 16);
         if (typeof payload?.coins === 'number' && Number.isFinite(payload.coins)) {
-          entry.coins = Math.max(0, Math.floor(payload.coins));
+          entry.coins = Math.min(100_000_000, Math.max(0, Math.floor(payload.coins)));
         }
         if (typeof payload?.wins === 'number' && Number.isFinite(payload.wins)) {
-          entry.wins = Math.max(0, Math.floor(payload.wins));
+          entry.wins = Math.min(1_000_000, Math.max(0, Math.floor(payload.wins)));
         }
         entry.isAdmin = identity?.isAdmin === true;
         entry.isMuted = isMutedPlayer(socket.id, cleanUid);
@@ -1018,6 +1093,7 @@ async function startServer() {
         tuning?: TuningConfig;
         customization?: PlayerCustomization;
       }) => {
+        if (!isRecord(payload)) return;
         const entry = onlinePlayers.get(socket.id);
         if (entry?.uid && bannedUids.has(entry.uid)) {
           socket.emit('admin:banned', { byName: 'Admin' });
@@ -1027,7 +1103,7 @@ async function startServer() {
 
         removeSocketFromCurrentRoom(io, socket.id);
 
-        let targetRoomId = (payload.roomId || 'APEX-1').toUpperCase().slice(0, 16);
+        let targetRoomId = cleanShortString(payload.roomId, 'APEX-1', 16).toUpperCase().replace(/[^A-Z0-9-]/g, '') || 'APEX-1';
         let room = getOrCreateRoom(targetRoomId);
         // Never disrupt a full 7-player room; route overflow joiners into a separate room
         if (room.players.size >= MAX_ROOM_PLAYERS) {
@@ -1048,7 +1124,7 @@ async function startServer() {
         const isHost = room.players.size === 0 || room.hostId === null;
         if (isHost) room.hostId = socket.id;
 
-        const cleanName = (payload.playerName || 'RACER').slice(0, 14);
+        const cleanName = cleanShortString(payload.playerName, 'RACER', 14);
         const playerIsAdmin = entry?.isAdmin === true;
         const player: LobbyPlayer = {
           id: socket.id,
@@ -1058,10 +1134,10 @@ async function startServer() {
           isAdmin: playerIsAdmin,
           gridSlot: room.players.size,
           carModel: sanitizeCarModelServer(payload.carModel, playerIsAdmin),
-          paintColor: payload.paintColor || '#ff3b5c',
-          upgrades: payload.upgrades || { engine: 1, turbo: 1, handling: 1, armor: 1 },
-          tuning: payload.tuning,
-          customization: payload.customization,
+          paintColor: sanitizePaintColor(payload.paintColor),
+          upgrades: sanitizeUpgrades(payload.upgrades),
+          tuning: sanitizeTuning(payload.tuning),
+          customization: sanitizeCustomization(payload.customization),
         };
 
         room.players.set(socket.id, player);
@@ -1151,15 +1227,16 @@ async function startServer() {
         customization?: PlayerCustomization;
         playerName?: string;
       }) => {
+        if (!isRecord(payload)) return;
         const entry = onlinePlayers.get(socket.id);
-        const senderName = payload.playerName ? payload.playerName.slice(0, 14) : entry?.playerName;
+        const senderName = typeof payload.playerName === 'string' && payload.playerName ? payload.playerName.slice(0, 14) : entry?.playerName;
         const senderIsAdmin = entry?.isAdmin === true;
         const safeCarModel = sanitizeCarModelServer(payload.carModel, senderIsAdmin);
         if (entry) {
           entry.carModel = safeCarModel;
-          entry.paintColor = payload.paintColor;
+          entry.paintColor = sanitizePaintColor(payload.paintColor);
           if (payload.playerName) {
-            entry.playerName = payload.playerName.slice(0, 14);
+            entry.playerName = cleanShortString(payload.playerName, entry.playerName, 14);
             entry.isAdmin = senderIsAdmin;
           }
         }
@@ -1167,12 +1244,12 @@ async function startServer() {
         const queued = arena.nextRaceRoster.get(socket.id);
         if (queued) {
           queued.carModel = safeCarModel;
-          queued.paintColor = payload.paintColor;
-          queued.upgrades = payload.upgrades;
-          if (payload.tuning) queued.tuning = payload.tuning;
-          if (payload.customization) queued.customization = payload.customization;
+          queued.paintColor = sanitizePaintColor(payload.paintColor);
+          queued.upgrades = sanitizeUpgrades(payload.upgrades);
+          if (payload.tuning) queued.tuning = sanitizeTuning(payload.tuning);
+          if (payload.customization) queued.customization = sanitizeCustomization(payload.customization);
           if (payload.playerName) {
-            queued.playerName = payload.playerName.slice(0, 14);
+            queued.playerName = cleanShortString(payload.playerName, queued.playerName, 14);
             queued.isAdmin = entry?.isAdmin === true;
           }
           broadcastArenaState(io);
@@ -1188,12 +1265,12 @@ async function startServer() {
         const player = room.players.get(socket.id);
         if (!player) return;
         player.carModel = safeCarModel;
-        player.paintColor = payload.paintColor;
-        player.upgrades = payload.upgrades;
-        if (payload.tuning) player.tuning = payload.tuning;
-        if (payload.customization) player.customization = payload.customization;
+        player.paintColor = sanitizePaintColor(payload.paintColor);
+        player.upgrades = sanitizeUpgrades(payload.upgrades);
+        if (payload.tuning) player.tuning = sanitizeTuning(payload.tuning);
+        if (payload.customization) player.customization = sanitizeCustomization(payload.customization);
         if (payload.playerName) {
-          player.name = payload.playerName.slice(0, 14);
+          player.name = cleanShortString(payload.playerName, player.name, 14);
           player.isAdmin = entry?.isAdmin === true;
         }
         io.to(room.roomId).emit('lobby:state', serializeLobby(room));
@@ -1251,6 +1328,9 @@ async function startServer() {
 
     socket.on('arena:set_mode', (payload?: { mode?: string; aiDifficulty?: string }) => {
       if (arena.phase === 'racing') return;
+      const modeRoomId = socketRoomMap.get(socket.id);
+      const modeRoom = modeRoomId ? rooms.get(modeRoomId) : undefined;
+      if (!isSenderAdmin() && (!modeRoom || modeRoom.hostId !== socket.id)) return;
       if (payload?.mode) {
         arena.mode = sanitizeMode(payload.mode);
       }
@@ -1302,17 +1382,17 @@ async function startServer() {
         const entry = onlinePlayers.get(socket.id);
         const joinedRoomId = socketRoomMap.get(socket.id);
         const roomPlayer = joinedRoomId ? rooms.get(joinedRoomId)?.players.get(socket.id) : undefined;
-        const cleanName = (payload?.playerName || roomPlayer?.name || entry?.playerName || 'RACER').slice(0, 14);
+        const cleanName = cleanShortString(payload?.playerName, roomPlayer?.name || entry?.playerName || 'RACER', 14);
         const racerIsAdmin = entry?.isAdmin === true;
 
         arena.nextRaceRoster.set(socket.id, {
           socketId: socket.id,
           playerName: cleanName,
           carModel: sanitizeCarModelServer(payload?.carModel || roomPlayer?.carModel || entry?.carModel, racerIsAdmin),
-          paintColor: payload?.paintColor || roomPlayer?.paintColor || entry?.paintColor || '#ff3b5c',
-          upgrades: payload?.upgrades || roomPlayer?.upgrades || { engine: 1, turbo: 1, handling: 1, armor: 1 },
-          tuning: payload?.tuning || roomPlayer?.tuning,
-          customization: payload?.customization || roomPlayer?.customization,
+          paintColor: sanitizePaintColor(payload?.paintColor || roomPlayer?.paintColor || entry?.paintColor),
+          upgrades: sanitizeUpgrades(payload?.upgrades || roomPlayer?.upgrades),
+          tuning: sanitizeTuning(payload?.tuning || roomPlayer?.tuning),
+          customization: sanitizeCustomization(payload?.customization || roomPlayer?.customization),
           isAdmin: racerIsAdmin,
         });
         broadcastArenaState(io);
@@ -1763,6 +1843,10 @@ async function startServer() {
     });
 
     socket.on('race:state', (state: RacerNetState) => {
+      if (!isRecord(state) || typeof state.id !== 'string') return;
+      const nowMs = Date.now();
+      if (nowMs - lastRaceStateAt < 25) return;
+      lastRaceStateAt = nowMs;
       const joinedRoomId = socketRoomMap.get(socket.id);
       if (!joinedRoomId) return;
       const room = rooms.get(joinedRoomId);
@@ -1770,6 +1854,9 @@ async function startServer() {
       // Host is authoritative for bot states; human clients send their own state
       if (state.isBot && room.hostId !== socket.id) return;
       if (!state.isBot && state.id !== socket.id) return;
+      // Only roster racers may occupy the map (no fake bot-id flooding)
+      if (!room.activeRoster.some((r) => r.id === state.id)) return;
+      if (!isVec3(state.pos)) return;
       room.racers.set(state.id, state);
       socket.to(room.roomId).emit('race:racer_update', state);
     });
@@ -1783,61 +1870,90 @@ async function startServer() {
         direction: Vec3Tuple;
         targetId: string | null;
       }) => {
-        const joinedRoomId = socketRoomMap.get(socket.id);
-        if (!joinedRoomId) return;
-        socket.to(joinedRoomId).emit('race:missile_spawned', payload);
+        const room = racingRoom();
+        if (!room || !isRecord(payload) || !isVec3(payload.position) || !isVec3(payload.direction)) return;
+        if (!weaponAllowed('missile', 400)) return;
+        socket.to(room.roomId).emit('race:missile_spawned', {
+          missileId: cleanShortString(payload.missileId, `m-${socket.id}-${Date.now()}`, 64),
+          ownerId: socket.id,
+          position: payload.position,
+          direction: payload.direction,
+          targetId: typeof payload.targetId === 'string' ? payload.targetId.slice(0, 64) : null,
+        });
       },
     );
 
     socket.on('race:emp_pulse', (payload: { ownerId: string; position: Vec3Tuple }) => {
-      const joinedRoomId = socketRoomMap.get(socket.id);
-      if (!joinedRoomId) return;
-      socket.to(joinedRoomId).emit('race:emp_triggered', payload);
+      const room = racingRoom();
+      if (!room || !isRecord(payload) || !isVec3(payload.position)) return;
+      if (!weaponAllowed('emp', 800)) return;
+      socket.to(room.roomId).emit('race:emp_triggered', { ownerId: socket.id, position: payload.position });
     });
 
     socket.on('race:cryo_mine', (payload: { mineId: string; ownerId: string; position: Vec3Tuple }) => {
-      const joinedRoomId = socketRoomMap.get(socket.id);
-      if (!joinedRoomId) return;
-      socket.to(joinedRoomId).emit('race:cryo_mine_spawned', payload);
+      const room = racingRoom();
+      if (!room || !isRecord(payload) || !isVec3(payload.position)) return;
+      if (!weaponAllowed('cryo', 800)) return;
+      socket.to(room.roomId).emit('race:cryo_mine_spawned', {
+        mineId: cleanShortString(payload.mineId, `c-${socket.id}-${Date.now()}`, 64),
+        ownerId: socket.id,
+        position: payload.position,
+      });
     });
 
     socket.on(
       'race:ion_strike',
       (payload: { strikeId: string; ownerId: string; targetId: string | null; position: Vec3Tuple }) => {
-        const joinedRoomId = socketRoomMap.get(socket.id);
-        if (!joinedRoomId) return;
-        socket.to(joinedRoomId).emit('race:ion_strike_spawned', payload);
+        const room = racingRoom();
+        if (!room || !isRecord(payload) || !isVec3(payload.position)) return;
+        if (!weaponAllowed('ion', 800)) return;
+        socket.to(room.roomId).emit('race:ion_strike_spawned', {
+          strikeId: cleanShortString(payload.strikeId, `i-${socket.id}-${Date.now()}`, 64),
+          ownerId: socket.id,
+          targetId: typeof payload.targetId === 'string' ? payload.targetId.slice(0, 64) : null,
+          position: payload.position,
+        });
       },
     );
 
     socket.on(
       'race:hit_player',
       (payload: { targetId: string; attackerId: string; sourceType: 'missile' | 'emp' | 'cryo' | 'ion' }) => {
-        const joinedRoomId = socketRoomMap.get(socket.id);
-        if (!joinedRoomId) return;
-        const room = rooms.get(joinedRoomId);
-        if (!room || room.status !== 'racing') return;
-        io.to(joinedRoomId).emit('race:player_hit', payload);
+        const room = racingRoom();
+        if (!room || !isRecord(payload) || typeof payload.targetId !== 'string') return;
+        if (!room.activeRoster.some((r) => r.id === payload.targetId)) return;
+        if (!['missile', 'emp', 'cryo', 'ion'].includes(payload.sourceType)) return;
+        if (!weaponAllowed(`hit:${payload.targetId}`, 350)) return;
+        io.to(room.roomId).emit('race:player_hit', {
+          targetId: payload.targetId,
+          attackerId: socket.id,
+          sourceType: payload.sourceType,
+        });
       },
     );
 
     socket.on('race:cup_submit_standings', (payload: { standings?: PodiumEntry[] }) => {
       const joinedRoomId = socketRoomMap.get(socket.id);
-      if (!joinedRoomId || !Array.isArray(payload?.standings)) return;
+      if (!joinedRoomId || !isRecord(payload) || !Array.isArray(payload.standings)) return;
       const room = rooms.get(joinedRoomId);
       if (!room || !room.cupState || !room.cupState.active) return;
+      if (room.hostId !== socket.id && !isSenderAdmin()) return;
+      if (room.cupSubmittedRound === room.cupState.round) return;
+      room.cupSubmittedRound = room.cupState.round;
       const ptsTable = [10, 7, 5, 3, 2, 1, 1];
       const mapByName = new Map(room.cupState.standings.map((s) => [s.name, { ...s }]));
-      for (const entry of payload.standings) {
-        const pts = ptsTable[entry.place - 1] ?? 1;
-        const cur = mapByName.get(entry.name) ?? {
-          id: entry.id,
-          name: entry.name,
-          color: entry.paintColor,
+      for (const entry of payload.standings.slice(0, 7)) {
+        if (!isRecord(entry) || typeof entry.name !== 'string' || typeof entry.place !== 'number') continue;
+        const pts = ptsTable[Math.min(7, Math.max(1, Math.round(entry.place))) - 1] ?? 1;
+        const safeName = entry.name.slice(0, 14);
+        const cur = mapByName.get(safeName) ?? {
+          id: typeof entry.id === 'string' ? entry.id.slice(0, 64) : safeName,
+          name: safeName,
+          color: sanitizePaintColor(entry.paintColor),
           points: 0,
         };
         cur.points += pts;
-        mapByName.set(entry.name, cur);
+        mapByName.set(safeName, cur);
       }
       room.cupState.standings = Array.from(mapByName.values()).sort((a, b) => b.points - a.points);
       arena.cupState = room.cupState;
@@ -1860,17 +1976,22 @@ async function startServer() {
     });
 
     socket.on('race:troll_action', (payload: TrollEventPayload) => {
-      const joinedRoomId = socketRoomMap.get(socket.id);
-      if (!joinedRoomId) return;
-      socket.to(joinedRoomId).emit('race:troll_effect', payload);
+      const room = racingRoom();
+      if (!room || !isRecord(payload)) return;
+      if (!isSenderAdmin()) return;
+      if (!weaponAllowed('troll', 500)) return;
+      socket.to(room.roomId).emit('race:troll_effect', payload);
     });
 
     socket.on('race:item_pickup', (payload: { boxId: string }) => {
-      const joinedRoomId = socketRoomMap.get(socket.id);
-      if (!joinedRoomId) return;
-      const room = rooms.get(joinedRoomId);
-      if (!room) return;
+      const room = racingRoom();
+      if (!room || !isRecord(payload) || typeof payload.boxId !== 'string') return;
+      if (!/^[A-Za-z0-9_-]{1,48}$/.test(payload.boxId)) return;
       const now = Date.now();
+      for (const [id, until] of room.itemCooldowns) {
+        if (until <= now) room.itemCooldowns.delete(id);
+      }
+      if (room.itemCooldowns.size > 128) return;
       const cooldownUntil = room.itemCooldowns.get(payload.boxId) ?? 0;
       if (now < cooldownUntil) return;
       const respawnInMs = 3000;
