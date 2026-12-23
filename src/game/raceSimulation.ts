@@ -130,6 +130,9 @@ interface RacerEntity {
   targetScale: number;
   currentScale: number;
   hyperChaosTimer: number;
+  botPace?: number;
+  botCornerSkill?: number;
+  botPhase?: number;
 }
 
 interface FloatingPopupInternal {
@@ -2791,7 +2794,16 @@ export class RaceSimulationEngine {
       const targetSample = this.track.samples[lookIdx];
       const farSample = this.track.samples[farIdx];
 
-      let desiredLane = r.botLaneOffset;
+      let desiredLane = r.botLaneOffset + Math.sin(this.elapsed * 0.3 + (r.botPhase ?? r.gridSlot)) * 1.1;
+      // Pull out to overtake a slower racer directly ahead
+      for (const other of this.racers) {
+        if (other.id === r.id || other.eliminated) continue;
+        const ahead = other.totalProgress - r.totalProgress;
+        if (ahead > 0 && ahead < 0.012 && other.speed < r.speed - 2) {
+          desiredLane = THREE.MathUtils.clamp(desiredLane + (r.gridSlot % 2 === 0 ? 4.2 : -4.2), -7.5, 7.5);
+          break;
+        }
+      }
       // Nudge toward active Boost Pads or Lucky Blocks ahead
       if (!r.activePowerUp) {
         for (const box of this.track.itemBoxes) {
@@ -2838,12 +2850,44 @@ export class RaceSimulationEngine {
       const angleErr = Math.atan2(rightDot, fwdDot);
       const upcomingCurve = 1 - Math.max(-1, curSample.tangent.dot(farSample.tangent));
 
+      // Per-bot personality: every bot gets its own pace, cornering skill
+      // and phase so the field spreads out instead of driving in lockstep
+      // at one identical speed.
+      if (r.botPace === undefined) {
+        const seed = Math.sin((r.gridSlot + 1) * 127.1) * 43758.5453;
+        const frac = seed - Math.floor(seed);
+        const seed2 = Math.sin((r.gridSlot + 1) * 311.7) * 12543.123;
+        const frac2 = seed2 - Math.floor(seed2);
+        r.botPace = 0.93 + frac * 0.14; // 0.93 .. 1.07 of car top speed
+        r.botCornerSkill = 0.82 + frac2 * 0.36; // how much speed they carry in corners
+        r.botPhase = frac * Math.PI * 2;
+      }
       const diffSpeedScale =
-        this.aiDifficulty === 'ace' ? 1.03 : this.aiDifficulty === 'pro' ? 0.95 : 0.84;
+        this.aiDifficulty === 'ace' ? 1.05 : this.aiDifficulty === 'pro' ? 0.99 : 0.88;
+
+      // Mild rubber-banding against the player keeps the pack in touch
+      // without making every bot equally fast.
+      const playerRacer = this.racers.find((o) => o.isPlayer);
+      const progressGap = playerRacer ? playerRacer.totalProgress - r.totalProgress : 0;
+      const rubberBand = THREE.MathUtils.clamp(progressGap * 0.55, -0.045, 0.07);
+
+      // Target speed from curvature: fast on straights, each bot brakes
+      // differently for corners instead of one shared binary slowdown.
+      const curveLoad = upcomingCurve * 0.85 + Math.abs(angleErr) * 0.38;
+      const cornerFactor = THREE.MathUtils.clamp(
+        1.12 - curveLoad * (1.25 - (r.botCornerSkill ?? 1) * 0.45),
+        0.5,
+        1.05,
+      );
+      const paceWobble = 1 + Math.sin(this.elapsed * 0.45 + (r.botPhase ?? 0)) * 0.018;
+      const targetSpeed =
+        r.stats.maxSpeed * diffSpeedScale * (r.botPace ?? 1) * (1 + rubberBand) * cornerFactor * paceWobble;
 
       steerInput = THREE.MathUtils.clamp(-angleErr * (this.aiDifficulty === 'ace' ? 2.5 : 2.15), -1, 1);
-      const cornerSlowdown = (Math.abs(angleErr) > 0.62 || upcomingCurve > 0.48) && r.speed > 36;
-      throttle = (cornerSlowdown ? 0.42 : 0.98) * diffSpeedScale;
+      throttle =
+        r.speed < targetSpeed
+          ? THREE.MathUtils.clamp(0.55 + (targetSpeed - r.speed) / 18, 0.55, 1)
+          : THREE.MathUtils.clamp(1 - (r.speed - targetSpeed) / 9, 0.12, 1);
       wantDrift = Math.abs(angleErr) > 0.5 && Math.abs(angleErr) < 1.8 && r.speed > 33 && this.aiDifficulty !== 'rookie';
 
       if (r.activePowerUp && !r.finished) {
@@ -3076,7 +3120,11 @@ export class RaceSimulationEngine {
     const phaseMult = r.phaseWarpTimer > 0 ? 1.28 : 1.0;
     const nitroMult = r.nitroTimer > 0 ? 1.36 : 1.0;
     const slipMult = 1 + r.slipstreamRatio * 0.14;
-    const effectiveMaxSpeed = r.stats.maxSpeed * empPenalty * nitroMult * hyperMult * phaseMult * slipMult;
+    const botSpeedMult = r.isBot
+      ? (this.aiDifficulty === 'ace' ? 1.05 : this.aiDifficulty === 'pro' ? 0.99 : 0.88) * (r.botPace ?? 1)
+      : 1;
+    const effectiveMaxSpeed =
+      r.stats.maxSpeed * botSpeedMult * empPenalty * nitroMult * hyperMult * phaseMult * slipMult;
     const effectiveAccel =
       r.stats.accel * (r.nitroTimer > 0 ? 1.65 : 1.0) * hyperMult * empPenalty * (1 + r.slipstreamRatio * 0.22);
 
