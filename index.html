@@ -15,10 +15,17 @@
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Oxanium:ital,wght@0,600;0,700;0,800;1,700;1,800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
-    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
+    <script async src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#07080d;color:#eef0f5;font-family:system-ui,sans-serif">
+        <div style="font-size:28px;font-weight:800;letter-spacing:.18em">APEX <span style="color:#ff2e55">OVERDRIVE</span></div>
+        <div style="width:180px;height:4px;border-radius:2px;background:rgba(238,240,245,.14);overflow:hidden"><div style="height:100%;width:40%;border-radius:2px;background:linear-gradient(90deg,#ff2e55,#00d2ff);animation:apex-load 1s ease-in-out infinite alternate"></div></div>
+        <div style="font-size:12px;color:#8b93a5;letter-spacing:.08em">LOADING…</div>
+      </div>
+      <style>@keyframes apex-load{from{transform:translateX(-60%)}to{transform:translateX(210%)}}</style>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -140,21 +140,43 @@ import {
   saveStoredMultiplayerUrl,
 } from './game/multiplayerConfig';
 import { RaceHud, type TouchActionKey } from './components/RaceHud';
-import { GarageOverlay } from './components/GarageOverlay';
-import { LobbyModal } from './components/LobbyModal';
-import { PauseModal, PodiumModal } from './components/PodiumModal';
-import { RoomChatDrawer } from './components/ChatPanel';
-import { NamePickerModal } from './components/NamePickerModal';
-import { AdminPanelModal } from './components/AdminPanelModal';
 import { GlobalLeaderboardCard } from './components/GlobalLeaderboardCard';
-import { ReplayOverlay } from './components/ReplayOverlay';
 // Click-only modals: loaded on demand so the menu bundle stays small.
+const GarageOverlay = lazy(() =>
+  import('./components/GarageOverlay').then((m) => ({ default: m.GarageOverlay })),
+);
+const LobbyModal = lazy(() =>
+  import('./components/LobbyModal').then((m) => ({ default: m.LobbyModal })),
+);
+const PauseModal = lazy(() =>
+  import('./components/PodiumModal').then((m) => ({ default: m.PauseModal })),
+);
+const PodiumModal = lazy(() =>
+  import('./components/PodiumModal').then((m) => ({ default: m.PodiumModal })),
+);
+const RoomChatDrawer = lazy(() =>
+  import('./components/ChatPanel').then((m) => ({ default: m.RoomChatDrawer })),
+);
+const NamePickerModal = lazy(() =>
+  import('./components/NamePickerModal').then((m) => ({ default: m.NamePickerModal })),
+);
+const AdminPanelModal = lazy(() =>
+  import('./components/AdminPanelModal').then((m) => ({ default: m.AdminPanelModal })),
+);
+const ReplayOverlay = lazy(() =>
+  import('./components/ReplayOverlay').then((m) => ({ default: m.ReplayOverlay })),
+);
+const LoginStreakHistoryModal = lazy(() =>
+  import('./components/LoginStreakHistoryModal').then((m) => ({ default: m.LoginStreakHistoryModal })),
+);
+const SendMoneyModal = lazy(() =>
+  import('./components/SendMoneyModal').then((m) => ({ default: m.SendMoneyModal })),
+);
 const CaseOpeningModal = lazy(() =>
   import('./components/CaseOpeningModal').then((m) => ({ default: m.CaseOpeningModal })),
 );
 import { WelcomeModal } from './components/WelcomeModal';
 import { LoginStreakCard } from './components/LoginStreakCard';
-import { LoginStreakHistoryModal } from './components/LoginStreakHistoryModal';
 import { ChristmasCountdownBanner } from './components/ChristmasCountdownBanner';
 const ChristmasWheelModal = lazy(() =>
   import('./components/ChristmasWheelModal').then((m) => ({ default: m.ChristmasWheelModal })),
@@ -162,7 +184,6 @@ const ChristmasWheelModal = lazy(() =>
 const AdventCalendarModal = lazy(() =>
   import('./components/AdventCalendarModal').then((m) => ({ default: m.AdventCalendarModal })),
 );
-import { SendMoneyModal } from './components/SendMoneyModal';
 const PresentOpeningModal = lazy(() =>
   import('./components/PresentOpeningModal').then((m) => ({ default: m.PresentOpeningModal })),
 );
@@ -3328,6 +3349,7 @@ export default function App() {
 
       {/* TITLE SCREEN REPLAY THEATER OVERLAY */}
       {screen === 'title' && replayHud.active && (
+        <Suspense fallback={null}>
         <ReplayOverlay
           replayHud={replayHud}
           trackName={activeReplayData?.trackName ?? getTrackMapConfig(selectedMapId).name}
@@ -3341,6 +3363,7 @@ export default function App() {
           onTriggerUpload={() => replayFileInputRef.current?.click()}
           onExit={handleExitReplay}
         />
+        </Suspense>
       )}
 
       {/* Subtle GPU Snowfall on Title & Garage Screens once Christmas update releases */}
@@ -3499,6 +3522,7 @@ export default function App() {
 
           {chatOpen && (
             <div className="fixed top-16 right-5 sm:right-7 md:right-9 z-30">
+              <Suspense fallback={null}>
               <RoomChatDrawer
                 messages={chatMessages}
                 connected={socketConnected}
@@ -3506,6 +3530,7 @@ export default function App() {
                 onSend={handleSendChat}
                 onClose={() => setChatOpen(false)}
               />
+              </Suspense>
             </div>
           )}
 
@@ -3917,6 +3942,7 @@ export default function App() {
 
       {/* 3D GARAGE OVERLAY */}
       {screen === 'garage' && (
+        <Suspense fallback={null}>
         <GarageOverlay
           profile={profile}
           isAdmin={isAdmin}
@@ -3934,6 +3960,7 @@ export default function App() {
           onBack={() => setScreen('title')}
           onStartRace={() => startSoloOrLobbyRace(false)}
         />
+        </Suspense>
       )}
 
       {/* IN-RACE HUD */}
@@ -3998,6 +4025,7 @@ export default function App() {
 
       {/* PAUSE MODAL */}
       {screen === 'paused' && (
+        <Suspense fallback={null}>
         <PauseModal
           trackName={getTrackMapConfig(activeRaceMapId).name}
           isTrackWait={isTrackWait}
@@ -4011,10 +4039,12 @@ export default function App() {
           onRestart={() => (isTrackWait ? enterTrackWait() : startSoloOrLobbyRace(isSpectatorRaceRef.current))}
           onQuitToTitle={isTrackWait ? exitTrackWait : handleReturnTitle}
         />
+        </Suspense>
       )}
 
       {/* PODIUM MODAL */}
       {screen === 'podium' && (
+        <Suspense fallback={null}>
         <PodiumModal
           standings={podiumStandings}
           localPlayerId={racePlayerId}
@@ -4043,10 +4073,12 @@ export default function App() {
           onOpenGarage={() => setScreen('garage')}
           onReturnTitle={handleReturnTitle}
         />
+        </Suspense>
       )}
 
       {/* MULTIPLAYER LOBBY MODAL */}
       {showLobby && (
+        <Suspense fallback={null}>
         <LobbyModal
           connected={socketConnected}
           multiplayerAvailable={multiplayerAvailable}
@@ -4093,20 +4125,24 @@ export default function App() {
           }}
           onClose={() => setShowLobby(false)}
         />
+        </Suspense>
       )}
 
       {/* DRIVER NAME PICKER MODAL (When editing callsign) */}
       {!accountLocked && showNamePicker && screen === 'title' && (
+        <Suspense fallback={null}>
         <NamePickerModal
           initialName={profile.playerName}
           isFirstVisit={false}
           onConfirm={handleConfirmDriverName}
           onCancel={() => setShowNamePicker(false)}
         />
+        </Suspense>
       )}
 
       {/* LOOT CASES GAMBLING MODAL */}
       {!accountLocked && showCases && (
+        <Suspense fallback={null}>
         <CaseOpeningModal
           profile={profile}
           userEmail={authUser?.email ?? null}
@@ -4120,10 +4156,12 @@ export default function App() {
           }}
           onClose={() => setShowCases(false)}
         />
+        </Suspense>
       )}
 
       {/* CHRISTMAS HOLIDAY WHEEL MODAL (359 Limited Crimson Noel Sleigh Copies) */}
       {!accountLocked && showChristmasWheel && (
+        <Suspense fallback={null}>
         <ChristmasWheelModal
           profile={profile}
           authUserUid={authUser?.uid ?? null}
@@ -4147,10 +4185,12 @@ export default function App() {
           }}
           onClose={handleCloseChristmasWheel}
         />
+        </Suspense>
       )}
 
       {/* CHRISTMAS ADVENT CALENDAR MODAL (24 Daily Holiday Doors) */}
       {!accountLocked && showAdventCalendar && (
+        <Suspense fallback={null}>
         <AdventCalendarModal
           profile={profile}
           onUpdateProfile={(updater) => {
@@ -4162,10 +4202,12 @@ export default function App() {
           }}
           onClose={() => setShowAdventCalendar(false)}
         />
+        </Suspense>
       )}
 
       {/* SEND MONEY & PRESENTS MODAL */}
       {!accountLocked && showSendMoney && (
+        <Suspense fallback={null}>
         <SendMoneyModal
           authUid={authUser?.uid ?? null}
           profile={profile}
@@ -4190,6 +4232,7 @@ export default function App() {
           }}
           onClose={() => setShowSendMoney(false)}
         />
+        </Suspense>
       )}
 
       {/* LIVE 3D PRESENT UNBOXING MODAL (When another racer sends you CR) */}
@@ -4197,6 +4240,7 @@ export default function App() {
         const unopened = incomingGifts.filter((g) => g.status === 'pending');
         if (unopened.length === 0) return null;
         return (
+          <Suspense fallback={null}>
           <PresentOpeningModal
             gifts={unopened}
             authUid={authUser.uid}
@@ -4209,6 +4253,7 @@ export default function App() {
             }}
             onClose={() => setActivePresentModalOpen(false)}
           />
+          </Suspense>
         );
       })()}
 
@@ -4231,6 +4276,7 @@ export default function App() {
 
       {/* ADMIN PANEL MODAL (verified creator account only; server re-verifies the Firebase ID token) */}
       {!accountLocked && isAdmin && adminOpen && (
+        <Suspense fallback={null}>
         <AdminPanelModal
           profile={profile}
           userEmail={authUser?.email ?? null}
@@ -4267,6 +4313,7 @@ export default function App() {
           onUnbanAll={handleAdminUnbanAll}
           onClose={() => setAdminOpen(false)}
         />
+        </Suspense>
       )}
 
       {/* OPTIONAL CLOUD ACCOUNT CREATION / SIGN-IN MODAL */}
@@ -4313,6 +4360,7 @@ export default function App() {
 
       {/* LOGIN STREAK HISTORY & MILESTONES MODAL */}
       {!accountLocked && screen === 'title' && showStreakHistory && (
+        <Suspense fallback={null}>
         <LoginStreakHistoryModal
           playerName={profile.playerName}
           loginStreak={profile.loginStreak}
@@ -4320,6 +4368,7 @@ export default function App() {
           onClaimDailyReward={handleClaimDailyLoginReward}
           onClose={() => setShowStreakHistory(false)}
         />
+        </Suspense>
       )}
     </div>
   );
