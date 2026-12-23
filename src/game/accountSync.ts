@@ -1064,7 +1064,8 @@ export async function sendMoneyGiftAtomic(params: {
           ? Math.max(0, Math.floor(senderData.coins))
           : 0;
       const isAdminInfinite =
-        Boolean(senderData.infiniteCoins) && isKingAdmin(cleanSenderName, auth.currentUser?.email);
+        Boolean(senderData.infiniteCoins) &&
+        isKingAdmin(cleanSenderName, auth.currentUser?.email, auth.currentUser?.emailVerified === true);
 
       if (!isAdminInfinite && prevCoins < cleanAmount) {
         throw new Error(`Not enough CR (you have ${prevCoins.toLocaleString()} CR).`);

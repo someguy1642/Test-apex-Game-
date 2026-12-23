@@ -1050,7 +1050,7 @@ const RaceHudInner: React.FC<RaceHudProps> = ({
               <Crown className="w-3.5 h-3.5" strokeWidth={1.75} />
               Admin quick controls
             </span>
-            <span className="font-mono text-[10px] text-[#646b78]">king347</span>
+            <span className="font-mono text-[10px] text-[#646b78]">ADMIN</span>
           </div>
 
           <div className="space-y-1.5">

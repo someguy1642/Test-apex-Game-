@@ -1,5 +1,4 @@
 import type { CarModelId, TrackMapId } from '../shared/types';
-import { isKingAdmin } from './storage';
 
 export const CREATOR_EMAIL = 'lukas.raganitsch@icloud.com';
 export const CHRISTMAS_SLEIGH_TOTAL_COPIES = 359;
@@ -99,18 +98,22 @@ export function isCreatorEmail(userEmail?: string | null): boolean {
 
 export function isChristmasEarlyAccess(
   userEmail?: string | null,
-  playerName?: string | null,
-  isAdminFlag?: boolean,
+  _playerName?: string | null,
+  verifiedAdminFlag?: boolean,
+  emailVerified = false,
 ): boolean {
-  return isCreatorEmail(userEmail) || isKingAdmin(playerName ?? '', userEmail) || Boolean(isAdminFlag);
+  // Player names are not proof of identity; verifiedAdminFlag must only be
+  // computed from a verified Firebase account (see isKingAdmin).
+  return Boolean(verifiedAdminFlag) || (emailVerified && isCreatorEmail(userEmail));
 }
 
 export function canAccessSleigh(
   userEmail?: string | null,
   playerName?: string | null,
   isAdminFlag?: boolean,
+  emailVerified = false,
 ): boolean {
-  return isChristmasReleased() || isChristmasEarlyAccess(userEmail, playerName, isAdminFlag);
+  return isChristmasReleased() || isChristmasEarlyAccess(userEmail, playerName, isAdminFlag, emailVerified);
 }
 
 export function areChristmasPowerupsUnlocked(
