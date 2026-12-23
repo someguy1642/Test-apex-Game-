@@ -2562,8 +2562,20 @@ export function buildCarRig(options: {
                 const clonedMats = mats.map((m: THREE.Material) => {
                     const c = m.clone() as THREE.MeshStandardMaterial;
                     if (c.isMeshStandardMaterial) {
-                        c.envMapIntensity = 1.35;
-                        c.roughness = Math.min(c.roughness ?? 0.5, 0.55);
+                        // These models ship metallicFactor=1 with an ORM map; fully
+                        // metallic paint takes its colour from the environment and
+                        // looks discoloured under the game's coloured lights.
+                        // Treat the texture as paint instead.
+                        c.metalness = 0.12;
+                        c.roughness = 0.42;
+                        c.metalnessMap = null;
+                        c.roughnessMap = null;
+                        if (c.normalScale)
+                            c.normalScale.setScalar(0.55);
+                        c.envMapIntensity = 0.85;
+                        c.color.setHex(0xffffff);
+                        if (c.map)
+                            c.map.colorSpace = THREE.SRGBColorSpace;
                     }
                     trackMat(c);
                     return c;
