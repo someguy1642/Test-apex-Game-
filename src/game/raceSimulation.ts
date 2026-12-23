@@ -828,7 +828,7 @@ export class RaceSimulationEngine {
         customization,
         isSoftwareGl: this.isSoftwareGl,
         contactShadowMap: this.textures.contactShadowMap,
-        
+        realistic: !this.isSoftwareGl,
         heroLivery: isPlayer,
       });
 
@@ -1197,6 +1197,7 @@ export class RaceSimulationEngine {
       paintColor: state.paintColor || '#38bdf8',
       upgrades,
       customization,
+      realistic: !this.isSoftwareGl,
       isSoftwareGl: this.isSoftwareGl,
       contactShadowMap: this.textures.contactShadowMap,
     });
@@ -4744,6 +4745,7 @@ export class RaceSimulationEngine {
         carModel: meta.carModel,
         paintColor: meta.paintColor,
         upgrades: meta.upgrades,
+        realistic: !this.isSoftwareGl,
         isSoftwareGl: this.isSoftwareGl,
         contactShadowMap: this.textures.contactShadowMap,
       });

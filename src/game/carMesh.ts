@@ -411,6 +411,36 @@ const DETAILED_CAR_URLS: Partial<Record<CarModelId, string>> = {
     blockster: 'https://cdn.mint.gg/owned-artifacts/923d5c1272e4ee03bdd461479b6f7f40cd63982599ebe3f777fd1ac49d5c5585', // Muddy Rally Car
     nebula: 'https://cdn.mint.gg/owned-artifacts/46182b549c806b54ce5651fd30923441cdf2ae8084afff13e207e43b3e695d98', // Cyberpunk Sports Car
 };
+
+/** Per-car colour grade + fit, measured from each model's diffuse texture. */
+interface DetailedGrade { sat:number; gamma:number; mult:number; emissive:number; env:number; glass:number; scaleX:number; scaleY:number; offsetY?:number; offsetZ?:number; extra?:string; neon?:boolean }
+const DETAILED_GRADES: Partial<Record<CarModelId, DetailedGrade>> = {
+    viper:       { sat:1.30, gamma:1.34, mult:0.89, emissive:0.05, env:0.15, glass:1.0, scaleX:0.88, scaleY:1.0 },
+    interceptor: { sat:2.10, gamma:1.18, mult:1.00, emissive:0.07, env:0.15, glass:0.7, scaleX:1.16, scaleY:0.99, offsetY:0.03, offsetZ:-0.08 },
+    titan:       { sat:1.30, gamma:1.10, mult:0.88, emissive:0.05, env:0.12, glass:0.15, scaleX:1.08, scaleY:0.82,
+                   extra:'dc *= 1.0 - 0.25 * smoothstep(0.35, 0.75, luma0);' },
+    phantom:     { sat:1.18, gamma:1.10, mult:0.96, emissive:0.08, env:0.15, glass:0.1, scaleX:0.90, scaleY:0.88,
+                   extra:'dc *= vec3(0.96, 1.0, 1.01);' },
+    volt:        { sat:1.15, gamma:1.05, mult:1.08, emissive:0.16, env:0.25, glass:0.2, scaleX:1.0, scaleY:1.0 },
+    valkyrie:    { sat:1.45, gamma:1.12, mult:1.00, emissive:0.16, env:0.15, glass:0.6, scaleX:1.18, scaleY:0.98 },
+    kurogane:    { sat:1.45, gamma:1.12, mult:0.98, emissive:0.09, env:0.15, glass:0.8, scaleX:1.11, scaleY:1.035,
+                   extra:'float cool = smoothstep(0.0, 0.08, dc.b - max(dc.r, dc.g)); dc *= mix(vec3(1.0), vec3(1.22, 0.90, 1.04), cool);' },
+    blockster:   { sat:1.12, gamma:1.08, mult:0.98, emissive:0.06, env:0.15, glass:0.15, scaleX:1.0, scaleY:1.0,
+                   extra:'if (dc.r > dc.g && dc.g > dc.b) { dc = mix(vec3(luma0), dc, 0.85); }' },
+    nebula:      { sat:1.30, gamma:1.10, mult:1.00, emissive:1.0, env:0.08, glass:0.5, scaleX:1.0, scaleY:1.0, neon:true },
+};
+/** Measured wheel geometry in game coordinates (front -Z, ground y=0). */
+const DETAILED_WHEELS: Partial<Record<CarModelId, { front:{z:number;r:number;width:number}; rear:{z:number;r:number;width:number}; outerX:number }>> = {
+    viper:       { front:{z:-1.32,r:0.36,width:0.34},  rear:{z:1.42,r:0.375,width:0.36}, outerX:1.29 },
+    interceptor: { front:{z:-1.56,r:0.31,width:0.28},  rear:{z:1.35,r:0.34,width:0.36},  outerX:0.92 },
+    titan:       { front:{z:-1.48,r:0.47,width:0.38},  rear:{z:1.38,r:0.47,width:0.38},  outerX:1.09 },
+    phantom:     { front:{z:-1.44,r:0.40,width:0.34},  rear:{z:1.48,r:0.42,width:0.34},  outerX:1.22 },
+    volt:        { front:{z:-1.38,r:0.40,width:0.32},  rear:{z:1.58,r:0.40,width:0.34},  outerX:1.07 },
+    valkyrie:    { front:{z:-1.40,r:0.31,width:0.32},  rear:{z:1.72,r:0.33,width:0.40},  outerX:0.89 },
+    kurogane:    { front:{z:-1.38,r:0.34,width:0.32},  rear:{z:1.38,r:0.35,width:0.32},  outerX:0.93 },
+    blockster:   { front:{z:-1.42,r:0.38,width:0.36},  rear:{z:1.48,r:0.38,width:0.36},  outerX:1.14 },
+    nebula:      { front:{z:-1.42,r:0.34,width:0.34},  rear:{z:1.52,r:0.36,width:0.34},  outerX:1.11 },
+};
 /**
  * The player car is always red with two white racing lines.
  * The stripes are described in the model's own units (metres before the fit scale)
@@ -1199,11 +1229,14 @@ function loadPublicGltf(url: string): Promise<GLTF> {
     let promise = gltfPromises.get(url);
     if (!promise) {
         promise = new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('gltf timeout')), 15000);
             gltfLoader.load(url, (gltf) => {
+                clearTimeout(timer);
                 resolvedGltfs.set(url, gltf);
                 resolve(gltf);
-            }, undefined, (err) => reject(err));
+            }, undefined, (err) => { clearTimeout(timer); reject(err); });
         });
+        promise.catch(() => { if (gltfPromises.get(url) === promise) gltfPromises.delete(url); });
         gltfPromises.set(url, promise);
     }
     return promise;
@@ -1232,10 +1265,10 @@ export function preloadPublicCarModels(): void {
     getCarPaintFlakeNormalTexture();
     getTireTreadTexture();
     getDrilledRotorTexture();
-    if (REALISTIC_PLAYER_CAR) {
-        loadPublicGltf(REALISTIC_CAR_URL).catch(() => {
-            // A missing file falls back to no body, then the procedural car when the flag is off.
-        });
+    // Detailed models are the showroom/race bodies now; the Porsche is only an
+    // offline fallback and loads on demand instead of costing 8.2 MB upfront.
+    for (const url of Object.values(DETAILED_CAR_URLS)) {
+        if (url) loadPublicGltf(url).catch(() => {});
     }
 }
 
@@ -1251,10 +1284,8 @@ export function prefetchRaceAssets(): void {
             // A missing model keeps the current fallback mesh.
         });
     }
-    if (REALISTIC_PLAYER_CAR) {
-        loadPublicGltf(REALISTIC_CAR_URL).catch(() => {
-            // Keep the preview car absent rather than blocking the race.
-        });
+    for (const url of Object.values(DETAILED_CAR_URLS)) {
+        if (url) loadPublicGltf(url).catch(() => {});
     }
     getSharedBaseColormapTexture();
     getSharedShieldTexture();
@@ -1872,7 +1903,7 @@ export function buildCarRig(options: {
         const core = new THREE.Mesh(flameCoreGeo, flameCoreMat);
         flame.add(core);
         flame.visible = false;
-        detailGroup.add(flame);
+        bodyGroup.add(flame); // effects stay visible on detailed bodies too
         nitroFlames.push(flame);
     }
     // 6. Smoked Taillight Housings + Glowing Brake Lenses + Central Rain Light
@@ -1895,7 +1926,7 @@ export function buildCarRig(options: {
         const bl = new THREE.Mesh(blGeo, brakeLightMat);
         bl.position.set(bx, by, bz + 0.008);
         bl.visible = false;
-        detailGroup.add(bl);
+        bodyGroup.add(bl);
         brakeLights.push(bl);
     }
     if (!spec.noWheels) {
@@ -1903,7 +1934,7 @@ export function buildCarRig(options: {
         const rainLight = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.1, 0.06)), brakeLightMat);
         rainLight.position.set(0, spec.rearDiffuser.y + 0.07, spec.rearDiffuser.z + 0.14);
         rainLight.visible = false;
-        detailGroup.add(rainLight);
+        bodyGroup.add(rainLight);
         brakeLights.push(rainLight);
     }
     // 7. Model-Specific & Upgrade-Responsive Roof / Aero Assemblies
@@ -2541,9 +2572,12 @@ export function buildCarRig(options: {
         bodyGroup.add(carGroup);
         onModelLoaded?.();
     };
+    let detailedBodyAttached = false;
     const attachDetailedBody = (gltf: GLTF) => {
-        if (disposed)
+        if (disposed || detailedBodyAttached)
             return;
+        detailedBodyAttached = true;
+        const grade = DETAILED_GRADES[carModel] ?? { sat: 1.35, gamma: 1.15, mult: 0.95, emissive: 0.08, env: 0.15, glass: 0.5, scaleX: 1, scaleY: 1 };
         const cloned = gltf.scene.clone(true);
         const box = new THREE.Box3().setFromObject(cloned);
         const size = new THREE.Vector3();
@@ -2553,56 +2587,191 @@ export function buildCarRig(options: {
         const fitScale = spec.length / Math.max(0.01, size.z);
         const wrapper = new THREE.Group();
         wrapper.rotation.y = Math.PI; // model nose +Z, game drives -Z
-        wrapper.scale.setScalar(fitScale);
+        wrapper.scale.set(fitScale * grade.scaleX, fitScale * grade.scaleY, fitScale);
+        wrapper.position.set(0, grade.offsetY ?? 0, grade.offsetZ ?? 0);
         cloned.position.set(-center.x, -box.min.y, -center.z);
+        const makeMaterial = (src: THREE.MeshStandardMaterial) => {
+            const map = src.map ?? null;
+            if (map)
+                map.anisotropy = 8;
+            // Diffuse-only Lambert (see applyPorscheLivery): the texture has
+            // lighting baked in; any specular lobe lays a white veil over it
+            // under this game's bright studio/race rig and turns it milky.
+            const c = new THREE.MeshLambertMaterial({
+                map,
+                color: 0xffffff,
+                emissive: 0xffffff,
+                emissiveMap: map,
+                emissiveIntensity: grade.emissive,
+                envMapIntensity: grade.env,
+            });
+            const f = (n: number) => n.toFixed(3);
+            c.customProgramCacheKey = () => `apex-detailed-v3-${carModel}`;
+            c.onBeforeCompile = (shader) => {
+                shader.fragmentShader = shader.fragmentShader
+                    .replace('#include <common>', [
+                        '#include <common>',
+                        'vec3 apexGradeDetailed(vec3 dc) {',
+                        '  float luma0 = dot(dc, vec3(0.2126, 0.7152, 0.0722));',
+                        '  float mx = max(dc.r, max(dc.g, dc.b));',
+                        '  float mn = min(dc.r, min(dc.g, dc.b));',
+                        '  float sat0 = mx > 0.001 ? (mx - mn) / mx : 0.0;',
+                        // Pale baked glass/lights: mid-bright + desaturated.
+                        // Band protects true white liveries.
+                        '  float pale = smoothstep(0.10, 0.28, luma0) * (1.0 - smoothstep(0.42, 0.60, luma0)) * (1.0 - smoothstep(0.12, 0.38, sat0));',
+                        `  dc = mix(dc, dc * vec3(0.30, 0.34, 0.42), pale * ${f(grade.glass)});`,
+                        // Washed-out red taillights: deepen.
+                        '  float redDom = smoothstep(0.04, 0.16, dc.r - max(dc.g, dc.b)) * (1.0 - smoothstep(0.45, 0.75, sat0)) * smoothstep(0.05, 0.18, dc.r);',
+                        `  dc.g *= 1.0 - redDom * 0.45 * ${f(grade.glass)};`,
+                        `  dc.b *= 1.0 - redDom * 0.45 * ${f(grade.glass)};`,
+                        `  dc.r *= 1.0 + redDom * 0.25 * ${f(grade.glass)};`,
+                        grade.extra ?? '',
+                        '  float luma = dot(dc, vec3(0.2126, 0.7152, 0.0722));',
+                        `  dc = mix(vec3(luma), dc, ${f(grade.sat)});`,
+                        `  dc = pow(max(dc, vec3(0.0)), vec3(${f(grade.gamma)}));`,
+                        `  return dc * ${f(grade.mult)};`,
+                        '}',
+                    ].join('\n'))
+                    .replace('#include <color_fragment>',
+                        '#include <color_fragment>\n diffuseColor.rgb = apexGradeDetailed(diffuseColor.rgb);')
+                    .replace('#include <emissivemap_fragment>', grade.neon
+                        ? ['#include <emissivemap_fragment>',
+                           '#ifdef USE_EMISSIVEMAP',
+                           '  { vec3 ec = totalEmissiveRadiance;',
+                           '    float emx = max(ec.r, max(ec.g, ec.b));',
+                           '    float emn = min(ec.r, min(ec.g, ec.b));',
+                           '    float esat = (emx - emn) / max(emx, 0.0001);',
+                           '    float neon = smoothstep(0.45, 0.75, esat) * smoothstep(0.02, 0.12, emx);',
+                           '    totalEmissiveRadiance *= mix(0.05, 0.65, neon); }',
+                           '#endif'].join('\n')
+                        : ['#include <emissivemap_fragment>',
+                           '#ifdef USE_EMISSIVEMAP',
+                           '  totalEmissiveRadiance = apexGradeDetailed(totalEmissiveRadiance / max(emissiveIntensity, 0.001)) * emissiveIntensity;',
+                           '#endif'].join('\n'));
+            };
+            trackMat(c);
+            return c;
+        };
+        // Split the single mesh into body + 4 spinning/steering wheels using
+        // measured wheel cylinders; falls back to the whole mesh if the
+        // classification looks wrong.
+        const wheelSpec = DETAILED_WHEELS[carModel];
+        let splitDone = false;
         cloned.traverse((obj: THREE.Object3D) => {
-            if ((obj as THREE.Mesh).isMesh) {
-                const mesh = obj as THREE.Mesh;
-                const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-                const clonedMats = mats.map((m: THREE.Material) => {
-                    const src = m as THREE.MeshStandardMaterial;
-                    const map = src.map ?? null;
-                    if (map) {
-                        map.anisotropy = 8;
-                    }
-                    // The diffuse texture already has lighting baked in and is
-                    // vivid as authored; the milkiness came from rendering: this
-                    // game's bright studio rig (RectArea softbox + RoomEnvironment
-                    // + ACES) lays a broad white specular veil over a standard
-                    // material. Same lesson as applyPorscheLivery: diffuse-only
-                    // Lambert keeps the texture colour saturated and clear.
-                    // Normal/ORM maps are dropped (near-flat JPEG noise).
-                    const c = new THREE.MeshLambertMaterial({
-                        map,
-                        color: 0xffffff,
-                        emissive: 0xffffff,
-                        emissiveMap: map,
-                        emissiveIntensity: 0.12,
-                        envMapIntensity: 0.2,
-                    });
-                    // Deepen + saturate before lighting to counter ACES
-                    // desaturation; near-black glass/tyres stay near-black.
-                    c.customProgramCacheKey = () => 'apex-detailed-car-v2';
-                    c.onBeforeCompile = (shader) => {
-                        shader.fragmentShader = shader.fragmentShader.replace(
-                            '#include <color_fragment>',
-                            '#include <color_fragment>\n' +
-                            '{\n' +
-                            '  vec3 dc = diffuseColor.rgb;\n' +
-                            '  float luma = dot(dc, vec3(0.2126, 0.7152, 0.0722));\n' +
-                            '  dc = mix(vec3(luma), dc, 1.5);\n' +
-                            '  dc = pow(max(dc, vec3(0.0)), vec3(1.22));\n' +
-                            '  diffuseColor.rgb = dc * 0.92;\n' +
-                            '}',
-                        );
-                    };
-                    trackMat(c);
-                    return c;
-                });
-                mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
-                mesh.castShadow = false;
+            if (!(obj as THREE.Mesh).isMesh || splitDone)
+                return;
+            const mesh = obj as THREE.Mesh;
+            const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+            const material = makeMaterial(srcMat);
+            const geo = mesh.geometry as THREE.BufferGeometry;
+            const pos = geo.getAttribute('position');
+            const index = geo.getIndex();
+            if (!wheelSpec || !pos || !index) {
+                mesh.material = material;
+                mesh.castShadow = !isSoftwareGl;
                 mesh.receiveShadow = false;
+                return;
             }
+            // Wheel centres in model-local coords (nose +Z, wrapper flips).
+            const sx = fitScale * grade.scaleX, sy = fitScale * grade.scaleY;
+            const wheelsLocal = [
+                { ...wheelSpec.front, front: true }, { ...wheelSpec.rear, front: false },
+            ].map((w) => ({
+                front: w.front,
+                r: w.r, width: w.width,
+                cy: box.min.y + w.r / sy,
+                cz: center.z - (w.z - (grade.offsetZ ?? 0)) / fitScale,
+                rLocalY: w.r / sy, rLocalZ: w.r / fitScale,
+                outerLocalX: wheelSpec.outerX / sx,
+                widthLocal: w.width / sx,
+            }));
+            const buckets: number[][] = [[], [], [], [], []]; // body, FL, FR, RL, RR (local +x = game left)
+            const triCount = index.count / 3;
+            for (let t = 0; t < triCount; t++) {
+                let cx = 0, cy = 0, cz = 0;
+                for (let k = 0; k < 3; k++) {
+                    const vi = index.getX(t * 3 + k);
+                    cx += pos.getX(vi); cy += pos.getY(vi); cz += pos.getZ(vi);
+                }
+                cx /= 3; cy /= 3; cz /= 3;
+                let bucket = 0;
+                for (let wi = 0; wi < 2; wi++) {
+                    const w = wheelsLocal[wi];
+                    const dy = (cy - w.cy) / w.rLocalY;
+                    const dz = (cz - w.cz) / w.rLocalZ;
+                    if (dy * dy + dz * dz < 1.04 && Math.abs(cx - center.x) > w.outerLocalX - 0.46 / sx && cy < box.min.y + (w.r * 1.92) / sy) {
+                        bucket = 1 + wi * 2 + (cx > center.x ? 0 : 1);
+                        break;
+                    }
+                }
+                buckets[bucket].push(t);
+            }
+            const wheelCounts = buckets.slice(1).map((b) => b.length);
+            if (buckets[0].length < 4000 || wheelCounts.some((n) => n < 150)) {
+                mesh.material = material;
+                mesh.castShadow = !isSoftwareGl;
+                mesh.receiveShadow = false;
+                return;
+            }
+            splitDone = true;
+            const buildGeo = (tris: number[], offset: THREE.Vector3) => {
+                const attrs = ['position', 'normal', 'uv'].filter((n) => geo.getAttribute(n));
+                const out = new THREE.BufferGeometry();
+                for (const name of attrs) {
+                    const attr = geo.getAttribute(name);
+                    const itemSize = attr.itemSize;
+                    const arr = new Float32Array(tris.length * 3 * itemSize);
+                    let o = 0;
+                    for (const t of tris) {
+                        for (let k = 0; k < 3; k++) {
+                            const vi = index.getX(t * 3 + k);
+                            for (let cIdx = 0; cIdx < itemSize; cIdx++) {
+                                let v = attr.getComponent(vi, cIdx);
+                                if (name === 'position')
+                                    v -= cIdx === 0 ? offset.x : cIdx === 1 ? offset.y : offset.z;
+                                arr[o++] = v;
+                            }
+                        }
+                    }
+                    out.setAttribute(name, new THREE.BufferAttribute(arr, itemSize));
+                }
+                trackGeo(out);
+                return out;
+            };
+            const bodyMesh = new THREE.Mesh(buildGeo(buckets[0], new THREE.Vector3(0, 0, 0)), material);
+            bodyMesh.castShadow = !isSoftwareGl;
+            bodyMesh.receiveShadow = false;
+            bodyMesh.position.copy(cloned.position);
+            wrapper.add(bodyMesh);
+            const linerMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x0a0a0c, side: THREE.DoubleSide }));
+            for (let wi = 0; wi < 2; wi++) {
+                const w = wheelsLocal[wi];
+                for (let side = 0; side < 2; side++) {
+                    const sign = side === 0 ? 1 : -1; // local +x becomes game left after PI flip
+                    const centreLocal = new THREE.Vector3(
+                        center.x + sign * (w.outerLocalX - w.widthLocal / 2), w.cy, w.cz);
+                    const pivot = new THREE.Group();
+                    pivot.position.set(centreLocal.x - center.x, w.cy - box.min.y, w.cz - center.z);
+                    const spin = new THREE.Group();
+                    const wheelMesh = new THREE.Mesh(buildGeo(buckets[1 + wi * 2 + side], centreLocal), material);
+                    wheelMesh.castShadow = !isSoftwareGl;
+                    spin.add(wheelMesh);
+                    pivot.add(spin);
+                    const liner = new THREE.Mesh(
+                        trackGeo(new THREE.CircleGeometry(w.rLocalY * 1.05, 20)), linerMat);
+                    liner.rotation.y = Math.PI / 2;
+                    liner.position.x = -sign * w.widthLocal * 0.52;
+                    liner.scale.set(1, 1, w.rLocalZ / w.rLocalY);
+                    pivot.add(liner);
+                    wrapper.add(pivot);
+                    wheels.push(spin);
+                    if (w.front)
+                        frontPivots.push(pivot);
+                }
+            }
+            visualWheelRadius = (wheelSpec.front.r + wheelSpec.rear.r) / 2;
+            wheelSpinSign = 1;
+            mesh.visible = false;
         });
         wrapper.add(cloned);
         bodyGroup.add(wrapper);
