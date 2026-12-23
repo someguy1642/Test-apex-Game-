@@ -130,6 +130,7 @@ interface RacerEntity {
   targetScale: number;
   currentScale: number;
   hyperChaosTimer: number;
+  wedgeTimer?: number;
   botPace?: number;
   botCornerSkill?: number;
   botPhase?: number;
@@ -2423,7 +2424,7 @@ export class RaceSimulationEngine {
         if (r.eliminated) continue;
         if (r.isPlayer && this.militaryMode === 'jet') continue;
         if (r.body && (r.isPlayer || (r.isBot && this.isHost))) {
-          this.enforceMapContainment(r);
+          this.enforceMapContainment(r, dt);
         }
       }
     }
@@ -4059,7 +4060,7 @@ export class RaceSimulationEngine {
     this.camera.lookAt(_v2);
   }
 
-  private enforceMapContainment(r: RacerEntity): void {
+  private enforceMapContainment(r: RacerEntity, dt: number): void {
     const body = r.body!;
     body.angularVelocity.set(0, 0, 0);
 
@@ -4135,9 +4136,12 @@ export class RaceSimulationEngine {
       const vn = body.velocity.x * trackRight.x + body.velocity.z * trackRight.z;
       const vTan = body.velocity.x * trackTan.x + body.velocity.z * trackTan.z;
       if (vn * sign > 0) {
-        // Redirect impact cleanly along the curve tangent with a gentle inward kick off the rail
-        const keptTan = vTan * 0.94;
-        const inwardKick = Math.min(7.5, Math.max(2.6, Math.abs(vn) * 0.24));
+        // Redirect impact along the curve tangent but keep most of the speed:
+        // discarding the normal component used to kill ~90% of velocity when
+        // the nose pointed into the rail, wedging the car at crawl speed.
+        const speed = Math.hypot(body.velocity.x, body.velocity.z);
+        const keptTan = Math.sign(vTan || 1) * Math.max(Math.abs(vTan) * 0.98, speed * 0.72);
+        const inwardKick = Math.min(9, Math.max(3.5, Math.abs(vn) * 0.32));
         body.velocity.x = trackTan.x * keptTan - trackRight.x * sign * inwardKick;
         body.velocity.z = trackTan.z * keptTan - trackRight.z * sign * inwardKick;
         if (r.isPlayer && Math.abs(vn) > 7) {
@@ -4158,9 +4162,39 @@ export class RaceSimulationEngine {
         _v3.crossVectors(_up, _right).normalize();
         _m1.makeBasis(_right, _up, _v3.negate());
         _q2.setFromRotationMatrix(_m1);
-        const alignRate = noseIntoWall > 0.45 ? 0.34 : 0.18;
+        const alignRate = 1 - Math.exp(-(noseIntoWall > 0.45 ? 14 : 7) * Math.max(dt, 0.001));
         _q1.slerp(_q2, alignRate).normalize();
         body.quaternion.set(_q1.x, _q1.y, _q1.z, _q1.w);
+      }
+    }
+
+    // Anti-wedge rescue: crawling along the rail under throttle means the
+    // car is stuck against the barrier; free it along the tangent.
+    {
+      const speedNow = Math.hypot(body.velocity.x, body.velocity.z);
+      const throttleOn = r.isPlayer
+        ? this.input.forward || (this.input.joystickActive && this.input.joystickThrottle > 0.15)
+        : true;
+      if (Math.abs(effectiveLat) > maxLat - 0.35 && speedNow < 8 && throttleOn && !r.finished) {
+        r.wedgeTimer = (r.wedgeTimer ?? 0) + dt;
+        if (r.wedgeTimer > 0.6) {
+          const sign = Math.sign(effectiveLat) || 1;
+          const trackTan = nearest.tangent;
+          body.velocity.x = trackTan.x * 14 - trackRight.x * sign * 4;
+          body.velocity.z = trackTan.z * 14 - trackRight.z * sign * 4;
+          _q1.set(body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w);
+          _v2.copy(trackTan).addScaledVector(trackRight, -sign * 0.14).normalize();
+          _up.copy(nearest.up).normalize();
+          _right.crossVectors(_v2, _up).normalize();
+          _v3.crossVectors(_up, _right).normalize();
+          _m1.makeBasis(_right, _up, _v3.negate());
+          _q2.setFromRotationMatrix(_m1);
+          _q1.slerp(_q2, 0.6).normalize();
+          body.quaternion.set(_q1.x, _q1.y, _q1.z, _q1.w);
+          r.wedgeTimer = 0;
+        }
+      } else {
+        r.wedgeTimer = 0;
       }
     }
 
