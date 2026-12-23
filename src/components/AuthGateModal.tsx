@@ -63,7 +63,6 @@ interface AuthGateModalProps {
   onPasswordReset: (email: string) => void;
   onCompleteAccountSetup: (playerName: string) => void;
   onSwitchAccount: () => void;
-  onAdminBypass: (adminName: string) => void;
   onContinueAsGuest?: () => void;
 }
 
@@ -114,7 +113,6 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   onPasswordReset,
   onCompleteAccountSetup,
   onSwitchAccount,
-  onAdminBypass,
   onContinueAsGuest,
 }) => {
   const [authTab, setAuthTab] = useState<'signin' | 'signup'>('signin');
@@ -125,8 +123,6 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
-  const bypassTriggeredRef = useRef(false);
-  const keyBufferRef = useRef('');
 
   useEffect(() => {
     setCallsign(suggestedName);
@@ -146,46 +142,6 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
       passwordInputRef.current?.focus();
     }
   }, [authError]);
-
-  const tryAdminBypass = (rawValue: string): boolean => {
-    const normalized = rawValue.trim().replace(/\s+/g, ' ').toLowerCase();
-    if (normalized === '/admin king347') {
-      if (!bypassTriggeredRef.current) {
-        bypassTriggeredRef.current = true;
-        onAdminBypass('king347');
-      }
-      return true;
-    }
-    return false;
-  };
-
-  // Allow typing `/admin king347` directly anywhere on the login gate (even outside inputs)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || typeof e.key !== 'string') return;
-      if (e.key.length === 1) {
-        keyBufferRef.current = (keyBufferRef.current + e.key).slice(-32);
-        const normalized = keyBufferRef.current.replace(/\s+/g, ' ').toLowerCase();
-        if (normalized.endsWith('/admin king347')) {
-          keyBufferRef.current = '';
-          if (!bypassTriggeredRef.current) {
-            bypassTriggeredRef.current = true;
-            onAdminBypass('king347');
-          }
-        }
-      } else if (e.key === 'Backspace') {
-        keyBufferRef.current = keyBufferRef.current.slice(0, -1);
-      } else if (e.key === 'Escape') {
-        keyBufferRef.current = '';
-        if (!user && !authChecking && onContinueAsGuest) {
-          e.preventDefault();
-          onContinueAsGuest();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [authChecking, onAdminBypass, onContinueAsGuest, user]);
 
   const emailError = authError?.field === 'email' ? authError : null;
   const passwordError = authError?.field === 'password' ? authError : null;
@@ -214,7 +170,6 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
 
   const handleEmailSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (tryAdminBypass(email) || tryAdminBypass(password)) return;
     if (isEmailSubmitLoading) return;
 
     const cleanEmail = email.trim();
@@ -264,7 +219,6 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
 
   const handleSubmitSetup = (e: React.FormEvent) => {
     e.preventDefault();
-    if (tryAdminBypass(callsign)) return;
     const clean = callsign.trim().slice(0, 14);
     if (!clean || loadingStates.createProfile) return;
     onCompleteAccountSetup(clean);
@@ -387,7 +341,6 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                     onChange={(e) => {
                       const next = e.target.value;
                       setEmail(next);
-                      if (tryAdminBypass(next)) return;
                       if (emailError || generalError || authNotice) {
                         onClearFeedback(emailError ? 'email' : undefined);
                       }
@@ -474,7 +427,6 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                     onChange={(e) => {
                       const next = e.target.value;
                       setPassword(next);
-                      if (tryAdminBypass(next)) return;
                       if (passwordError || generalError || authNotice) {
                         onClearFeedback(passwordError ? 'password' : undefined);
                       }
@@ -674,7 +626,6 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                     if (authError) {
                       onClearFeedback();
                     }
-                    tryAdminBypass(next);
                   }}
                   placeholder="Driver callsign"
                   className="flex-1 min-w-0 rounded-md bg-[#11141c] border border-[#eef0f5]/12 px-3.5 py-2.5 text-sm font-semibold text-[#eef0f5] placeholder:text-[#646b78] focus:outline-none focus:border-[#eef0f5]/35"

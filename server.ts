@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -53,14 +54,90 @@ interface RoomData {
   podium: PodiumEntry[];
 }
 
-const CREATOR_ADMIN_EMAIL = 'lukas.raganitsch@icloud.com';
+// Admin rights are granted only to a verified Firebase account whose email
+// is allow-listed here. Player names and client-sent uid/email fields are
+// user-controlled and must never grant privileges.
+const ADMIN_EMAILS = new Set(
+  (process.env.ADMIN_EMAILS || 'lukas.raganitsch@icloud.com')
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean),
+);
+const FIREBASE_PROJECT_ID =
+  process.env.FIREBASE_PROJECT_ID || 'project-c5cc5170-e71f-4131-b8a';
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
-function isAdminName(name: string | undefined): boolean {
-  return (name ?? '').trim().toLowerCase() === 'king347';
+interface VerifiedIdentity {
+  uid: string;
+  email: string | null;
+  emailVerified: boolean;
+  isAdmin: boolean;
 }
 
-function isAdminIdentity(name: string | undefined, email?: string | null): boolean {
-  return isAdminName(name) || (email ?? '').trim().toLowerCase() === CREATOR_ADMIN_EMAIL;
+let firebaseCertsCache: { certs: Record<string, string>; expiresAtMs: number } | null = null;
+
+async function getFirebaseCerts(): Promise<Record<string, string>> {
+  if (firebaseCertsCache && firebaseCertsCache.expiresAtMs > Date.now()) {
+    return firebaseCertsCache.certs;
+  }
+  const response = await fetch(FIREBASE_CERTS_URL);
+  if (!response.ok) throw new Error(`Firebase cert fetch failed: ${response.status}`);
+  const certs = (await response.json()) as Record<string, string>;
+  const maxAgeMatch = /max-age=(\d+)/.exec(response.headers.get('cache-control') || '');
+  const maxAgeMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 60 * 60 * 1000;
+  firebaseCertsCache = { certs, expiresAtMs: Date.now() + maxAgeMs };
+  return certs;
+}
+
+function decodeJwtPart(part: string): Record<string, unknown> {
+  return JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, unknown>;
+}
+
+/**
+ * Verifies a Firebase Auth ID token (RS256 signature against Google's
+ * published certs, plus issuer/audience/expiry claims) without needing the
+ * firebase-admin SDK. Returns null for any invalid or expired token.
+ */
+async function verifyFirebaseIdToken(idToken: unknown): Promise<VerifiedIdentity | null> {
+  if (typeof idToken !== 'string' || idToken.length > 8192) return null;
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const header = decodeJwtPart(parts[0]);
+    const payload = decodeJwtPart(parts[1]);
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string') return null;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (payload.aud !== FIREBASE_PROJECT_ID) return null;
+    if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) return null;
+    if (typeof payload.sub !== 'string' || !payload.sub) return null;
+    if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null;
+    if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) return null;
+    if (typeof payload.auth_time !== 'number' || payload.auth_time > nowSec + 300) return null;
+
+    const certs = await getFirebaseCerts();
+    const cert = certs[header.kid];
+    if (!cert) return null;
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${parts[0]}.${parts[1]}`);
+    verifier.end();
+    if (!verifier.verify(cert, Buffer.from(parts[2], 'base64url'))) return null;
+
+    const email =
+      typeof payload.email === 'string' && payload.email.trim()
+        ? payload.email.trim().toLowerCase().slice(0, 120)
+        : null;
+    const emailVerified = payload.email_verified === true;
+    return {
+      uid: payload.sub.slice(0, 128),
+      email,
+      emailVerified,
+      isAdmin: Boolean(email && emailVerified && ADMIN_EMAILS.has(email)),
+    };
+  } catch {
+    return null;
+  }
 }
 
 const CHRISTMAS_TARGET_MS = Date.parse('2026-12-03T01:22:00-08:00');
@@ -863,14 +940,14 @@ async function startServer() {
     const getSenderName = (): string => {
       const rid = socketRoomMap.get(socket.id);
       const roomPlayer = rid ? rooms.get(rid)?.players.get(socket.id) : undefined;
-      return roomPlayer?.name ?? onlinePlayers.get(socket.id)?.playerName ?? 'king347';
+      return roomPlayer?.name ?? onlinePlayers.get(socket.id)?.playerName ?? 'Admin';
     };
 
+    let presenceSyncSeq = 0;
     socket.on(
       'presence:sync',
-      (payload: {
-        uid?: string | null;
-        email?: string | null;
+      async (payload: {
+        idToken?: string | null;
         playerName?: string;
         screen?: OnlineScreenState;
         carModel?: CarModelId;
@@ -881,7 +958,12 @@ async function startServer() {
         const entry = onlinePlayers.get(socket.id);
         if (!entry) return;
 
-        const cleanUid = typeof payload?.uid === 'string' && payload.uid.trim() ? payload.uid.trim().slice(0, 128) : null;
+        const syncSeq = ++presenceSyncSeq;
+        const identity = await verifyFirebaseIdToken(payload?.idToken);
+        // A newer sync superseded this one while the token was verifying.
+        if (syncSeq !== presenceSyncSeq || !onlinePlayers.has(socket.id)) return;
+
+        const cleanUid = identity?.uid ?? null;
         if (cleanUid && bannedUids.has(cleanUid)) {
           socket.emit('admin:banned', { byName: 'Admin' });
           socket.disconnect(true);
@@ -896,10 +978,7 @@ async function startServer() {
           payload?.screen && VALID_SCREENS.has(payload.screen) ? payload.screen : entry.screen;
 
         entry.uid = cleanUid;
-        entry.email =
-          typeof payload?.email === 'string' && payload.email.trim()
-            ? payload.email.trim().slice(0, 120)
-            : null;
+        entry.email = identity?.email ?? null;
         entry.playerName = cleanName;
         entry.screen = nextScreen;
         if (payload?.carModel) entry.carModel = payload.carModel;
@@ -910,7 +989,7 @@ async function startServer() {
         if (typeof payload?.wins === 'number' && Number.isFinite(payload.wins)) {
           entry.wins = Math.max(0, Math.floor(payload.wins));
         }
-        entry.isAdmin = isAdminIdentity(cleanName, entry.email);
+        entry.isAdmin = identity?.isAdmin === true;
         entry.isMuted = isMutedPlayer(socket.id, cleanUid);
 
         const rid = socketRoomMap.get(socket.id);
@@ -970,7 +1049,7 @@ async function startServer() {
         if (isHost) room.hostId = socket.id;
 
         const cleanName = (payload.playerName || 'RACER').slice(0, 14);
-        const playerIsAdmin = isAdminIdentity(cleanName, entry?.email);
+        const playerIsAdmin = entry?.isAdmin === true;
         const player: LobbyPlayer = {
           id: socket.id,
           name: cleanName,
@@ -1074,7 +1153,7 @@ async function startServer() {
       }) => {
         const entry = onlinePlayers.get(socket.id);
         const senderName = payload.playerName ? payload.playerName.slice(0, 14) : entry?.playerName;
-        const senderIsAdmin = isAdminIdentity(senderName, entry?.email);
+        const senderIsAdmin = entry?.isAdmin === true;
         const safeCarModel = sanitizeCarModelServer(payload.carModel, senderIsAdmin);
         if (entry) {
           entry.carModel = safeCarModel;
@@ -1094,7 +1173,7 @@ async function startServer() {
           if (payload.customization) queued.customization = payload.customization;
           if (payload.playerName) {
             queued.playerName = payload.playerName.slice(0, 14);
-            queued.isAdmin = isAdminIdentity(queued.playerName, entry?.email);
+            queued.isAdmin = entry?.isAdmin === true;
           }
           broadcastArenaState(io);
         }
@@ -1115,7 +1194,7 @@ async function startServer() {
         if (payload.customization) player.customization = payload.customization;
         if (payload.playerName) {
           player.name = payload.playerName.slice(0, 14);
-          player.isAdmin = isAdminIdentity(player.name, entry?.email);
+          player.isAdmin = entry?.isAdmin === true;
         }
         io.to(room.roomId).emit('lobby:state', serializeLobby(room));
         broadcastAdminDirectory(io);
@@ -1224,7 +1303,7 @@ async function startServer() {
         const joinedRoomId = socketRoomMap.get(socket.id);
         const roomPlayer = joinedRoomId ? rooms.get(joinedRoomId)?.players.get(socket.id) : undefined;
         const cleanName = (payload?.playerName || roomPlayer?.name || entry?.playerName || 'RACER').slice(0, 14);
-        const racerIsAdmin = isAdminIdentity(cleanName, entry?.email);
+        const racerIsAdmin = entry?.isAdmin === true;
 
         arena.nextRaceRoster.set(socket.id, {
           socketId: socket.id,
@@ -1587,7 +1666,7 @@ async function startServer() {
         socket.join(targetRoom.roomId);
 
         const adminEntry = onlinePlayers.get(socket.id);
-        const cleanName = adminEntry?.playerName || 'king347';
+        const cleanName = adminEntry?.playerName || 'Admin';
         const adminPlayer: LobbyPlayer = {
           id: socket.id,
           name: cleanName,

@@ -43,6 +43,7 @@ import { hasInfiniteCoins, isKingAdmin } from '../game/storage';
 interface AdminPanelModalProps {
   profile: PlayerProfile;
   userEmail?: string | null;
+  userEmailVerified?: boolean;
   screen: 'title' | 'garage' | 'playing' | 'paused' | 'podium';
   roomState: LobbyRoomState | null;
   socketConnected: boolean;
@@ -99,6 +100,7 @@ const SCREEN_COLOR: Record<OnlineScreenState, string> = {
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   profile,
   userEmail = null,
+  userEmailVerified = false,
   screen,
   roomState,
   socketConnected,
@@ -137,7 +139,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [warnTargetId, setWarnTargetId] = useState<string | null>(null);
   const [warnText, setWarnText] = useState('');
 
-  const infinite = hasInfiniteCoins(profile, userEmail);
+  const infinite = hasInfiniteCoins(profile, userEmail, userEmailVerified);
   const allCarsUnlocked = CAR_MODELS.every((c) => profile.unlockedCars.includes(c.id));
   const allUpgradesMaxed =
     profile.upgrades.engine >= 5 &&
@@ -161,7 +163,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     });
   }, [onlinePlayers, playerQuery]);
 
-  if (!isKingAdmin(profile.playerName, userEmail)) return null;
+  if (!isKingAdmin(profile.playerName, userEmail, userEmailVerified)) return null;
 
   const handleSendAnnounce = (e: React.FormEvent) => {
     e.preventDefault();

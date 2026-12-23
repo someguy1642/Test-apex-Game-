@@ -312,14 +312,13 @@ export default function App() {
   const [publicOnlinePlayers, setPublicOnlinePlayers] = useState<PublicOnlinePlayer[]>([]);
   const [bannedCount, setBannedCount] = useState<number>(0);
   const [adminToast, setAdminToast] = useState<{ text: string; tone: 'warning' | 'info' | 'gift' } | null>(null);
-  const [adminBypassAuth, setAdminBypassAuth] = useState<boolean>(false);
   const [christmasCountdown, setChristmasCountdown] = useState<ChristmasCountdownSnapshot>(() => getChristmasCountdown());
   const christmasReleased = christmasCountdown.released;
 
-  const authModalVisible = !adminBypassAuth && (showAuthModal || Boolean(authUser && needsProfileSetup));
+  const authModalVisible = showAuthModal || Boolean(authUser && needsProfileSetup);
   const accountLocked = authModalVisible;
-  const isAdmin = isKingAdmin(profile.playerName, authUser?.email);
-  const infiniteTokens = hasInfiniteCoins(profile, authUser?.email);
+  const isAdmin = isKingAdmin(profile.playerName, authUser?.email, authUser?.emailVerified === true);
+  const infiniteTokens = hasInfiniteCoins(profile, authUser?.email, authUser?.emailVerified === true);
   const streakMultiplier = getStreakMultiplier(profile.loginStreak?.currentStreak ?? 1);
 
   // Multiplayer Socket.io state
@@ -454,8 +453,6 @@ export default function App() {
   const accountLockedRef = useRef(accountLocked);
   accountLockedRef.current = accountLocked;
 
-  const adminBypassAuthRef = useRef(adminBypassAuth);
-  adminBypassAuthRef.current = adminBypassAuth;
 
   const hadSignedInUserRef = useRef(false);
   const cloudSyncTimerRef = useRef<number | null>(null);
@@ -489,7 +486,7 @@ export default function App() {
       const earlyAccess = isChristmasEarlyAccess(
         authUserRef.current?.email,
         profileRef.current.playerName,
-        isKingAdmin(profileRef.current.playerName, authUserRef.current?.email),
+        isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true),
       );
       if (!snap.released && !earlyAccess) {
         if (profileRef.current.carModel === 'sleigh') {
@@ -646,7 +643,7 @@ export default function App() {
       mapIdOverride?: TrackMapId,
     ) => {
       const email = authUserRef.current?.email;
-      const adminFlag = isKingAdmin(profileRef.current.playerName, email);
+      const adminFlag = isKingAdmin(profileRef.current.playerName, email, authUserRef.current?.emailVerified === true);
       const chosenMap = sanitizePlayableMapId(
         mapIdOverride ?? selectedMapIdRef.current ?? DEFAULT_TRACK_MAP_ID,
         Date.now(),
@@ -716,7 +713,7 @@ export default function App() {
       document.activeElement.blur();
     }
     const email = authUserRef.current?.email;
-    const adminFlag = isKingAdmin(profileRef.current.playerName, email);
+    const adminFlag = isKingAdmin(profileRef.current.playerName, email, authUserRef.current?.emailVerified === true);
     const targetMap = sanitizePlayableMapId(
       socketRef.current?.connected && arenaStateRef.current?.mapId
         ? arenaStateRef.current.mapId
@@ -785,7 +782,7 @@ export default function App() {
             Date.now(),
             user.email,
             cloud.playerName,
-            isKingAdmin(cloud.playerName, user.email),
+            isKingAdmin(cloud.playerName, user.email, user.emailVerified === true),
           ),
           dailyMissions: ensureTodayMissions(cloud.dailyMissions),
           loginStreak: streakSync.streak,
@@ -876,7 +873,7 @@ export default function App() {
 
   // Real-time Firestore listener for incoming player-to-player coin presents
   useEffect(() => {
-    if (!authUser || needsProfileSetup || adminBypassAuth) {
+    if (!authUser || needsProfileSetup) {
       setIncomingGifts([]);
       seenGiftIdsRef.current.clear();
       pendingPresentAutoOpenRef.current = false;
@@ -904,7 +901,7 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, [authUser, needsProfileSetup, adminBypassAuth]);
+  }, [authUser, needsProfileSetup]);
 
   // Trigger queued 3D present unboxing once a race ends
   useEffect(() => {
@@ -1010,13 +1007,12 @@ export default function App() {
     if (
       !accountLocked &&
       screen === 'title' &&
-      !adminBypassAuth &&
       (profile.racesPlayed ?? 0) === 0 &&
       !hasSeenWelcomeGuide()
     ) {
       setShowWelcomeModal(true);
     }
-  }, [accountLocked, screen, adminBypassAuth, authUser?.uid, profile.racesPlayed]);
+  }, [accountLocked, screen, authUser?.uid, profile.racesPlayed]);
 
   // Listen to Firebase Auth state and load player's cloud account profile (preserving Guest local saves)
   useEffect(() => {
@@ -1024,10 +1020,6 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (cancelled) return;
       if (!user) {
-        if (adminBypassAuthRef.current) {
-          setAuthChecking(false);
-          return;
-        }
         const wasSignedIn = hadSignedInUserRef.current;
         hadSignedInUserRef.current = false;
         clearCloudSyncCache();
@@ -1074,7 +1066,6 @@ export default function App() {
       }
 
       hadSignedInUserRef.current = true;
-      setAdminBypassAuth(false);
       setAuthUser(user);
       await hydrateAuthenticatedUser(user, () => cancelled);
     });
@@ -1164,16 +1155,21 @@ export default function App() {
           : isTrackWaitRef.current && (screenRef.current === 'playing' || screenRef.current === 'paused')
             ? 'track_wait'
             : screenRef.current;
-        s.emit('presence:sync', {
-          uid: u?.uid ?? null,
-          email: u?.email ?? null,
-          playerName: p.playerName,
-          screen: currentScreen,
-          carModel: p.carModel,
-          paintColor: p.paintColor,
-          coins: p.coins,
-          wins: p.wins,
-        });
+        // The server derives uid/email/admin solely from this verified
+        // Firebase ID token; client-sent identity fields are not trusted.
+        void (async () => {
+          const idToken = u ? await u.getIdToken().catch(() => null) : null;
+          if (!s.connected) return;
+          s.emit('presence:sync', {
+            idToken,
+            playerName: p.playerName,
+            screen: currentScreen,
+            carModel: p.carModel,
+            paintColor: p.paintColor,
+            coins: p.coins,
+            wins: p.wins,
+          });
+        })();
         s.emit('lobby:join', {
           roomId: roomStateRef.current?.roomId || initialInviteRoomRef.current || 'APEX-1',
           playerName: p.playerName,
@@ -1184,7 +1180,7 @@ export default function App() {
         if (isTrackWaitRef.current) {
           s.emit('wait:enter');
         }
-        if (isKingAdmin(p.playerName, u?.email)) {
+        if (isKingAdmin(p.playerName, u?.email, u?.emailVerified === true)) {
           s.emit('admin:request_players');
         }
         s.emit('presence:request_directory');
@@ -1222,7 +1218,7 @@ export default function App() {
             Date.now(),
             email,
             pName,
-            isKingAdmin(pName, email),
+            isKingAdmin(pName, email, authUserRef.current?.emailVerified === true),
           );
           saveSelectedMapId(safeMapId);
           setSelectedMapId(safeMapId);
@@ -1306,7 +1302,7 @@ export default function App() {
             Date.now(),
             email,
             pName,
-            isKingAdmin(pName, email),
+            isKingAdmin(pName, email, authUserRef.current?.emailVerified === true),
           );
           launchSimulation(payload.racers, myId, isHost, localStartTime, true, spectator, mapId);
         },
@@ -1462,8 +1458,7 @@ export default function App() {
         setIsTrackWait(false);
         pendingTrackWaitRef.current = false;
         pendingWaitersRef.current = [];
-        setAdminBypassAuth(false);
-        setRoomState(null);
+          setRoomState(null);
         setShowLobby(false);
         setChatOpen(false);
         setTrollOpen(false);
@@ -1499,8 +1494,7 @@ export default function App() {
         setIsTrackWait(false);
         pendingTrackWaitRef.current = false;
         pendingWaitersRef.current = [];
-        setAdminBypassAuth(false);
-        setRoomState(null);
+          setRoomState(null);
         setShowLobby(false);
         setChatOpen(false);
         setTrollOpen(false);
@@ -1543,26 +1537,38 @@ export default function App() {
       : isTrackWait && (screen === 'playing' || screen === 'paused')
         ? 'track_wait'
         : screen;
-    socketRef.current.emit('presence:sync', {
-      uid: authUser?.uid ?? null,
-      email: authUser?.email ?? null,
-      playerName: profile.playerName,
-      screen: currentScreen,
-      carModel: profile.carModel,
-      paintColor: profile.paintColor,
-      coins: profile.coins,
-      wins: profile.wins,
-    });
-    if (isAdmin) {
-      socketRef.current.emit('admin:request_players');
-    }
+    const socket = socketRef.current;
+    let cancelled = false;
+    const emitPresence = async () => {
+      const idToken = authUser ? await authUser.getIdToken().catch(() => null) : null;
+      if (cancelled || !socket.connected) return;
+      socket.emit('presence:sync', {
+        idToken,
+        playerName: profile.playerName,
+        screen: currentScreen,
+        carModel: profile.carModel,
+        paintColor: profile.paintColor,
+        coins: profile.coins,
+        wins: profile.wins,
+      });
+      if (isAdmin) {
+        socket.emit('admin:request_players');
+      }
+    };
+    void emitPresence();
+    // Firebase ID tokens expire after an hour; re-verify periodically so a
+    // long-lived socket does not keep stale admin rights.
+    const refreshTimer = window.setInterval(() => void emitPresence(), 30 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(refreshTimer);
+    };
   }, [
     socketConnected,
     accountLocked,
     screen,
     isTrackWait,
-    authUser?.uid,
-    authUser?.email,
+    authUser,
     profile.playerName,
     profile.carModel,
     profile.paintColor,
@@ -1675,7 +1681,7 @@ export default function App() {
 
     const initEmail = authUserRef.current?.email;
     const initName = profileRef.current.playerName;
-    const initAdmin = isKingAdmin(initName, initEmail);
+    const initAdmin = isKingAdmin(initName, initEmail, authUserRef.current?.emailVerified === true);
     const safeInitialMap = sanitizePlayableMapId(selectedMapIdRef.current, Date.now(), initEmail, initName, initAdmin);
     engine.setTrackMap(safeInitialMap);
     setMinimapPath(engine.getMinimapPath());
@@ -1812,7 +1818,7 @@ export default function App() {
     (mapId: TrackMapId) => {
       const email = authUserRef.current?.email;
       const pName = profileRef.current.playerName;
-      if (!isTrackMapUnlocked(mapId, Date.now(), email, pName, isKingAdmin(pName, email))) {
+      if (!isTrackMapUnlocked(mapId, Date.now(), email, pName, isKingAdmin(pName, email, authUserRef.current?.emailVerified === true))) {
         showAdminNoticeToast(
           'North Pole Express GP unlocks when the Christmas countdown hits 00:00:00!',
           'warning',
@@ -2415,7 +2421,7 @@ export default function App() {
           if (screenRef.current === 'playing') setTrollOpen(true);
           return;
         }
-        if (isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) {
+        if (isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) {
           if (cmd === '/start') {
             setChatOpen(false);
             if (socketRef.current?.connected) {
@@ -2735,40 +2741,11 @@ export default function App() {
     }
   };
 
-  const handleAdminBypassLogin = useCallback(
-    (adminName = 'king347') => {
-      const clean = adminName.trim().slice(0, 14) || 'king347';
-      setActiveStorageScope('admin_bypass');
-      const stored = loadProfile();
-      const next: PlayerProfile = {
-        ...stored,
-        playerName: clean,
-        nameChosen: true,
-      };
-      saveProfile(next);
-      soundFX.playPowerUpChime();
-      setAuthError(null);
-      setAuthNotice(null);
-      setNeedsProfileSetup(false);
-      setShowAuthModal(false);
-      setAuthChecking(false);
-      setProfile(next);
-      setAdminBypassAuth(true);
-      showAdminNoticeToast(`Admin override active (${clean}).`, 'info');
-      if (pendingInviteLobbyRef.current) {
-        pendingInviteLobbyRef.current = false;
-        setShowLobby(true);
-      }
-    },
-    [showAdminNoticeToast],
-  );
-
   const handleSignOut = async () => {
     setAuthLoading((prev) => ({ ...prev, switchAccount: true }));
     try {
       // Flush pending cloud progress before returning to persistent Guest mode
       await flushCloudSync();
-      setAdminBypassAuth(false);
       setAdminOpen(false);
       setShowAuthModal(false);
       setActiveStorageScope('guest');
@@ -2800,7 +2777,7 @@ export default function App() {
         .replace(/[\uD800-\uDFFF]/g, '')
         .trim()
         .slice(0, 14) || 'APEX-01';
-    const nextIsAdmin = isKingAdmin(clean, authUserRef.current?.email);
+    const nextIsAdmin = isKingAdmin(clean, authUserRef.current?.email, authUserRef.current?.emailVerified === true);
     if (!nextIsAdmin) setAdminOpen(false);
     soundFX.playUpgradeClick();
     const prev = profileRef.current;
@@ -2826,7 +2803,7 @@ export default function App() {
     const spec = PAINT_OPTIONS.find((p) => p.hex.toLowerCase() === hexLower);
     const paintCost = spec?.cost ?? 0;
     const current = profileRef.current;
-    const infinite = isAdmin && hasInfiniteCoins(current, authUser?.email ?? null);
+    const infinite = isAdmin && hasInfiniteCoins(current, authUser?.email ?? null, authUser?.emailVerified === true);
     const unlockedSet = new Set(loadUnlockedShopPaints(current.paintColor));
     const alreadyOwned = paintCost <= 0 || unlockedSet.has(hexLower) || infinite;
 
@@ -2933,7 +2910,7 @@ export default function App() {
   const handleSelectOrUnlockCar = (carId: CarModelId) => {
     soundFX.ensureUnlocked();
     const email = authUserRef.current?.email;
-    const adminFlag = isKingAdmin(profileRef.current.playerName, email);
+    const adminFlag = isKingAdmin(profileRef.current.playerName, email, authUserRef.current?.emailVerified === true);
     if (carId === 'sleigh' && !canAccessSleigh(email, profileRef.current.playerName, adminFlag)) {
       showAdminNoticeToast(
         'Crimson Noel Sleigh & Holiday Wheel unlock when the Christmas countdown hits 00:00:00!',
@@ -3056,7 +3033,7 @@ export default function App() {
 
   const handleToggleInfiniteCoins = () => {
     const email = authUserRef.current?.email;
-    const next = setInfiniteCoins(profileRef.current, !hasInfiniteCoins(profileRef.current, email), email);
+    const next = setInfiniteCoins(profileRef.current, !hasInfiniteCoins(profileRef.current, email, authUserRef.current?.emailVerified === true), email, authUserRef.current?.emailVerified === true);
     if (next) {
       soundFX.playPowerUpChime();
       setProfile(next);
@@ -3065,7 +3042,7 @@ export default function App() {
   };
 
   const handleAddAdminCoins = (amount: number) => {
-    const next = addAdminCoins(profileRef.current, amount, authUserRef.current?.email);
+    const next = addAdminCoins(profileRef.current, amount, authUserRef.current?.email, authUserRef.current?.emailVerified === true);
     if (next) {
       soundFX.playUpgradeClick();
       setProfile(next);
@@ -3074,7 +3051,7 @@ export default function App() {
   };
 
   const handleUnlockAll = (alsoInfinite: boolean) => {
-    const next = grantAllUnlocks(profileRef.current, alsoInfinite, authUserRef.current?.email);
+    const next = grantAllUnlocks(profileRef.current, alsoInfinite, authUserRef.current?.email, authUserRef.current?.emailVerified === true);
     if (next) {
       soundFX.playPowerUpChime();
       setProfile(next);
@@ -3084,11 +3061,11 @@ export default function App() {
 
   const handleEquipAdminSleigh = useCallback(() => {
     const email = authUserRef.current?.email;
-    if (!canAccessSleigh(email, profileRef.current.playerName, true)) {
+    if (!canAccessSleigh(email, profileRef.current.playerName, false, authUserRef.current?.emailVerified === true)) {
       showAdminNoticeToast('Crimson Noel Sleigh unlocks when the Christmas countdown hits 00:00:00!', 'warning');
       return;
     }
-    const next = equipAdminSleigh(profileRef.current, authUserRef.current?.email);
+    const next = equipAdminSleigh(profileRef.current, authUserRef.current?.email, authUserRef.current?.emailVerified === true);
     if (!next) return;
     soundFX.playPowerUpChime();
     profileRef.current = next;
@@ -3103,7 +3080,7 @@ export default function App() {
 
   const handleAdminStartRoomRace = useCallback(
     (spectatorOnly: boolean) => {
-      if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+      if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
       if (socketRef.current?.connected) {
         socketRef.current.emit('admin:start_race', {
           spectatorOnly,
@@ -3117,7 +3094,7 @@ export default function App() {
   );
 
   const handleAdminSpectateLive = useCallback(() => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     if (socketRef.current?.connected) {
       socketRef.current.emit('admin:spectate_live');
     } else {
@@ -3126,7 +3103,7 @@ export default function App() {
   }, [startSoloOrLobbyRace]);
 
   const handleAdminEndRace = useCallback(() => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     if (isMultiRaceActiveRef.current && socketRef.current?.connected) {
       socketRef.current.emit('admin:end_race');
       return;
@@ -3141,7 +3118,7 @@ export default function App() {
   }, []);
 
   const handleAdminResetRoom = useCallback(() => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     if (socketRef.current?.connected) {
       socketRef.current.emit('admin:reset_room');
     } else {
@@ -3154,60 +3131,60 @@ export default function App() {
   }, []);
 
   const handleAdminKickPlayer = useCallback((targetId: string) => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     socketRef.current?.emit('admin:kick_player', { targetId });
   }, []);
 
   const handleAdminRefreshPlayers = useCallback(() => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     socketRef.current?.emit('admin:request_players');
   }, []);
 
   const handleAdminForceLogoutPlayer = useCallback((targetId: string) => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     socketRef.current?.emit('admin:force_logout', { targetId });
   }, []);
 
   const handleAdminToggleMutePlayer = useCallback((targetId: string) => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     socketRef.current?.emit('admin:toggle_mute', { targetId });
   }, []);
 
   const handleAdminWarnPlayer = useCallback((targetId: string, text: string) => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     const clean = text.trim().slice(0, 120);
     if (!clean) return;
     socketRef.current?.emit('admin:warn_player', { targetId, text: clean });
   }, []);
 
   const handleAdminGiftCoinsPlayer = useCallback((targetId: string, amount: number) => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     socketRef.current?.emit('admin:gift_coins', { targetId, amount });
   }, []);
 
   const handleAdminTrollPlayer = useCallback((targetId: string, action: TrollActionType) => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     socketRef.current?.emit('admin:troll_target', { targetId, action });
   }, []);
 
   const handleAdminSpectatePlayerRoom = useCallback((targetId: string) => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     socketRef.current?.emit('admin:spectate_player_room', { targetId });
   }, []);
 
   const handleAdminBanPlayer = useCallback((targetId: string) => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     socketRef.current?.emit('admin:ban_player', { targetId });
   }, []);
 
   const handleAdminUnbanAll = useCallback(() => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     socketRef.current?.emit('admin:unban_all');
   }, []);
 
   const handleAdminAnnounce = useCallback(
     (text: string) => {
-      if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+      if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
       const clean = text.trim().slice(0, 120);
       if (!clean) return;
       if (socketRef.current?.connected) {
@@ -3221,7 +3198,7 @@ export default function App() {
   );
 
   const handleAdminToggleSpectate = useCallback(() => {
-    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email)) return;
+    if (!isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) return;
     raceEngineRef.current?.setSpectating(!hudRef.current.isSpectating);
   }, []);
 
@@ -3252,7 +3229,7 @@ export default function App() {
 
   const handleJoinRoom = (roomId: string, playerName: string) => {
     const cleanName = playerName.trim().slice(0, 14) || 'APEX-01';
-    const nextIsAdmin = isKingAdmin(cleanName, authUserRef.current?.email);
+    const nextIsAdmin = isKingAdmin(cleanName, authUserRef.current?.email, authUserRef.current?.emailVerified === true);
     if (!nextIsAdmin) setAdminOpen(false);
     const cleanRoom =
       roomId
@@ -3396,7 +3373,7 @@ export default function App() {
               </span>
               <span className="hidden md:inline text-[#646b78]" aria-hidden="true">·</span>
               <span className="hidden md:inline text-[#a1a7b3]">{getTrackMapConfig(selectedMapId).name}</span>
-              {authUser || adminBypassAuth ? (
+              {authUser ? (
                 <button
                   type="button"
                   onClick={() => void handleSignOut()}
@@ -3944,6 +3921,7 @@ export default function App() {
           profile={profile}
           isAdmin={isAdmin}
           userEmail={authUser?.email ?? null}
+          userEmailVerified={authUser?.emailVerified === true}
           onOpenAdmin={() => setAdminOpen(true)}
           onOpenAdvent={() => setShowAdventCalendar(true)}
           onSelectPaint={handleSelectPaint}
@@ -4132,6 +4110,7 @@ export default function App() {
         <CaseOpeningModal
           profile={profile}
           userEmail={authUser?.email ?? null}
+          userEmailVerified={authUser?.emailVerified === true}
           onUpdateProfile={(updater) => {
             const next = typeof updater === 'function' ? updater(profileRef.current) : updater;
             profileRef.current = next;
@@ -4149,6 +4128,7 @@ export default function App() {
           profile={profile}
           authUserUid={authUser?.uid ?? null}
           userEmail={authUser?.email ?? null}
+          userEmailVerified={authUser?.emailVerified === true}
           isAdmin={isAdmin}
           coins={profile.coins}
           infiniteTokens={infiniteTokens}
@@ -4249,11 +4229,12 @@ export default function App() {
         </div>
       )}
 
-      {/* ADMIN PANEL MODAL (Strictly restricted to driver name king347 or creator email) */}
+      {/* ADMIN PANEL MODAL (verified creator account only; server re-verifies the Firebase ID token) */}
       {!accountLocked && isAdmin && adminOpen && (
         <AdminPanelModal
           profile={profile}
           userEmail={authUser?.email ?? null}
+          userEmailVerified={authUser?.emailVerified === true}
           screen={screen}
           roomState={roomState}
           socketConnected={socketConnected}
@@ -4309,7 +4290,6 @@ export default function App() {
           onPasswordReset={(email) => void handlePasswordReset(email)}
           onCompleteAccountSetup={(name) => void handleCompleteAccountSetup(name)}
           onSwitchAccount={() => void handleSignOut()}
-          onAdminBypass={handleAdminBypassLogin}
           onContinueAsGuest={!authUser ? () => setShowAuthModal(false) : undefined}
         />
       )}

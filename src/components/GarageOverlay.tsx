@@ -19,6 +19,7 @@ interface GarageOverlayProps {
   profile: PlayerProfile;
   isAdmin: boolean;
   userEmail?: string | null;
+  userEmailVerified?: boolean;
   onOpenAdmin: () => void;
   onOpenAdvent?: () => void;
   onSelectPaint: (hex: string) => void;
@@ -36,6 +37,7 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
   profile,
   isAdmin,
   userEmail = null,
+  userEmailVerified = false,
   onOpenAdmin,
   onOpenAdvent,
   onSelectPaint,
@@ -52,7 +54,7 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
   const [collapsed, setCollapsed] = useState(false);
   const [activePreset, setActivePreset] = useState<'hero' | 'front' | 'rear'>('hero');
   const [countdown, setCountdown] = useState<ChristmasCountdownSnapshot>(() => getChristmasCountdown());
-  const infiniteTokens = isAdmin && hasInfiniteCoins(profile, userEmail);
+  const infiniteTokens = isAdmin && hasInfiniteCoins(profile, userEmail, userEmailVerified);
   const christmasReleased = countdown.released;
   const holidayActive = christmasReleased || isChristmasEarlyAccess(userEmail, profile.playerName, isAdmin);
   const sleighAccessible = canAccessSleigh(userEmail, profile.playerName, isAdmin);

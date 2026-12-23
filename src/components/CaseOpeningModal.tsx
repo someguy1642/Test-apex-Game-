@@ -167,6 +167,7 @@ interface RewardOutcome {
 interface CaseOpeningModalProps {
   profile: PlayerProfile;
   userEmail?: string | null;
+  userEmailVerified?: boolean;
   onUpdateProfile: (updater: PlayerProfile | ((prev: PlayerProfile) => PlayerProfile)) => void;
   onClose: () => void;
 }
@@ -349,6 +350,7 @@ function rollWeightedWinner(lootCase: LootCaseDefinition): CaseItem {
 export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
   profile,
   userEmail = null,
+  userEmailVerified = false,
   onUpdateProfile,
   onClose,
 }) => {
@@ -370,7 +372,7 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
   const latestProfileRef = useRef<PlayerProfile>(profile);
   latestProfileRef.current = profile;
 
-  const infiniteTokens = hasInfiniteCoins(profile, userEmail);
+  const infiniteTokens = hasInfiniteCoins(profile, userEmail, userEmailVerified);
 
   const rawParsed = Number.parseInt(openCountInput, 10);
   const parsedOpenCount = Number.isFinite(rawParsed)
@@ -480,7 +482,7 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
   const startOpening = () => {
     if (phase === 'unboxing3d' || phase === 'spinning' || phase === 'locked') return;
     const current = latestProfileRef.current;
-    const isFree = hasInfiniteCoins(current, userEmail);
+    const isFree = hasInfiniteCoins(current, userEmail, userEmailVerified);
 
     if (!isFree && current.coins < totalCost) {
       setErrorNotice(`Need ${totalCost.toLocaleString()} CR to open ${parsedOpenCount}x ${selectedCase.name}.`);
@@ -501,7 +503,7 @@ export const CaseOpeningModal: React.FC<CaseOpeningModalProps> = ({
       const paidAmount = isFree ? 0 : totalCost;
 
       onUpdateProfile((prev) => {
-        const freeAccount = hasInfiniteCoins(prev, userEmail);
+        const freeAccount = hasInfiniteCoins(prev, userEmail, userEmailVerified);
         if (!freeAccount && prev.coins < totalCost) {
           insufficient = true;
           return prev;

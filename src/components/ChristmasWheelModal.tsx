@@ -35,6 +35,7 @@ interface ChristmasWheelModalProps {
   profile: PlayerProfile;
   authUserUid: string | null;
   userEmail?: string | null;
+  userEmailVerified?: boolean;
   isAdmin?: boolean;
   coins: number;
   infiniteTokens: boolean;
@@ -79,6 +80,7 @@ export const ChristmasWheelModal: React.FC<ChristmasWheelModalProps> = ({
   profile,
   authUserUid,
   userEmail = null,
+  userEmailVerified = false,
   isAdmin = false,
   coins,
   infiniteTokens,
