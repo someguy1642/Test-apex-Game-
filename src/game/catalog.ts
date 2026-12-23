@@ -229,8 +229,8 @@ export function computeCarStats(
   const downforce = clampTune(tuning?.downforce);
 
   return {
-    maxSpeed: 58 + spec.baseSpeedBonus + eng * 4.8 + gearRatio * 0.85 - downforce * 0.45,
-    accel: 36 + trb * 4.2 - gearRatio * 1.15,
+    maxSpeed: 36 + spec.baseSpeedBonus * 0.7 + eng * 3.0 + gearRatio * 0.55 - downforce * 0.3,
+    accel: 22 + trb * 2.6 - gearRatio * 0.8,
     turnRate: 2.02 + spec.baseHandlingBonus * 3.0 + hnd * 0.15 + downforce * 0.045,
     lateralGrip: 10.2 + hnd * 1.25 + suspension * 0.48,
     driftChargeRate: Math.max(0.55, 0.78 + hnd * 0.14 - suspension * 0.045),
