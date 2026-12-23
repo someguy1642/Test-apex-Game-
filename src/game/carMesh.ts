@@ -396,6 +396,22 @@ const REALISTIC_CAR_URL = PLAYER_CAR_SOURCE === 'porsche-911-gt3'
 /** The GLB nose points at +Z, the game drives toward -Z. */
 const REALISTIC_CAR_FACING_Y = Math.PI;
 /**
+ * Detailed CC0 models (Mint, CC0 1.0, ~19k triangles each with PBR textures),
+ * one distinct silhouette per car. Served from Mint's CDN (CORS-enabled);
+ * if a download fails the Porsche body below is used as fallback.
+ */
+const DETAILED_CAR_URLS: Partial<Record<CarModelId, string>> = {
+    viper: 'https://cdn.mint.gg/owned-artifacts/0550bc19beea7e892e22f4d18bdfc7fc334998e40f9e31718b34ad017a1130f2', // Widebody Supercar
+    interceptor: 'https://cdn.mint.gg/owned-artifacts/63e3728e1ed8a06904fe111832a63cb8ed1b875874a087b5fb8c794310598aaa', // Drag Racing Muscle Car
+    titan: 'https://cdn.mint.gg/owned-artifacts/c7f629b8be7af98c4cbffd8a18c95ae96a27ab42b9f9f5666c67427e5676e486', // Rally Raid SUV
+    phantom: 'https://cdn.mint.gg/owned-artifacts/542ecc07af01e517479bd5f372eb7d81385b29fd6560c89174bcda7bb452854e', // Group B Rally Car
+    volt: 'https://cdn.mint.gg/owned-artifacts/1495d1869e98c9a1b51583a08fd4453417ec7c2b292acb8b7b286ff43016f111', // Electric Hypercar
+    valkyrie: 'https://cdn.mint.gg/owned-artifacts/910d4e6be612e3bccbd79783ba2126b5b72afb91560347752eca1d1a215bee6b', // Formula Race Car
+    kurogane: 'https://cdn.mint.gg/owned-artifacts/925ca97df63c57783b5a6fa5c456f2c91a097e42342f5af345553e3425cda555', // JDM Tuner Sports Car
+    blockster: 'https://cdn.mint.gg/owned-artifacts/923d5c1272e4ee03bdd461479b6f7f40cd63982599ebe3f777fd1ac49d5c5585', // Muddy Rally Car
+    nebula: 'https://cdn.mint.gg/owned-artifacts/46182b549c806b54ce5651fd30923441cdf2ae8084afff13e207e43b3e695d98', // Cyberpunk Sports Car
+};
+/**
  * The player car is always red with two white racing lines.
  * The stripes are described in the model's own units (metres before the fit scale)
  * and run along the car, so they cross the hood, the roof and the tail on both sides
@@ -1359,139 +1375,6 @@ function buildProceduralSleigh(options: {
   return group;
 }
 
-
-/**
- * Per-model body kit on the shared Porsche-quality body: each car gets its
- * own silhouette (wing, scoop, lightbar, push-bar, fenders, light signature)
- * from a handful of cheap primitives. Coordinates: nose -Z, ground y=0,
- * flanks x ~ +/-1.15, roof ~1.35.
- */
-function buildModelKit(
-    carModel: CarModelId,
-    accentHex: number,
-    trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
-    trackMat: <T extends THREE.Material>(m: T) => T,
-): THREE.Group {
-    const kit = new THREE.Group();
-    const carbon = trackMat(new THREE.MeshStandardMaterial({ color: 0x14171d, metalness: 0.35, roughness: 0.5 }));
-    const accent = trackMat(new THREE.MeshStandardMaterial({ color: accentHex, metalness: 0.3, roughness: 0.42 }));
-    const glow = trackMat(new THREE.MeshBasicMaterial({ color: accentHex }));
-    const lamp = trackMat(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
-    const box = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material, rx = 0, ry = 0, rz = 0) => {
-        const m = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
-        m.position.set(x, y, z);
-        m.rotation.set(rx, ry, rz);
-        kit.add(m);
-        return m;
-    };
-    const cyl = (r: number, len: number, x: number, y: number, z: number, mat: THREE.Material, rx = 0, rz = 0) => {
-        const m = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(r, r, len, 12)), mat);
-        m.position.set(x, y, z);
-        m.rotation.set(rx, 0, rz);
-        kit.add(m);
-        return m;
-    };
-    // Shared aero base
-    if (carModel !== 'titan') box(2.18, 0.045, 0.42, 0, 0.16, -2.28, carbon);
-    box(0.12, 0.06, 1.5, -1.13, 0.24, 0, carbon);
-    box(0.12, 0.06, 1.5, 1.13, 0.24, 0, carbon);
-    box(1.95, 0.05, 0.36, 0, 0.22, 2.34, carbon, 0.16);
-    for (const fx of [-0.72, -0.24, 0.24, 0.72]) box(0.035, 0.15, 0.34, fx, 0.2, 2.36, accent, 0.16);
-    const wing = (y: number, w = 1.9, tilt = 0.14, endplates = true) => {
-        box(w, 0.055, 0.36, 0, y, 2.08, carbon, tilt);
-        box(0.07, y - 0.95, 0.07, -0.55, (y + 0.95) / 2, 2.02, carbon);
-        box(0.07, y - 0.95, 0.07, 0.55, (y + 0.95) / 2, 2.02, carbon);
-        if (endplates) {
-            box(0.04, 0.26, 0.44, -w / 2, y, 2.08, accent);
-            box(0.04, 0.26, 0.44, w / 2, y, 2.08, accent);
-        }
-    };
-    switch (carModel) {
-        case 'viper':
-            for (const side of [-1, 1]) {
-                box(0.06, 0.34, 0.85, side * 1.12, 0.62, 0.55, carbon);
-                box(0.07, 0.05, 0.85, side * 1.12, 0.81, 0.55, accent);
-            }
-            for (let i = 0; i < 4; i++) box(0.9, 0.02, 0.09, 0, 1.02 - i * 0.027, 1.15 + i * 0.13, carbon, -0.3);
-            box(1.7, 0.04, 0.28, 0, 0.98, 2.18, accent, 0.18);
-            break;
-        case 'interceptor':
-            cyl(0.035, 1.5, 0, 0.42, -2.44, carbon, 0, Math.PI / 2);
-            cyl(0.035, 1.5, 0, 0.62, -2.44, carbon, 0, Math.PI / 2);
-            box(0.07, 0.42, 0.07, -0.55, 0.52, -2.44, carbon);
-            box(0.07, 0.42, 0.07, 0.55, 0.52, -2.44, carbon);
-            box(1.25, 0.11, 0.3, 0, 1.42, -0.1, carbon);
-            box(0.56, 0.09, 0.32, -0.31, 1.43, -0.1, trackMat(new THREE.MeshBasicMaterial({ color: 0x2563eb })));
-            box(0.56, 0.09, 0.32, 0.31, 1.43, -0.1, trackMat(new THREE.MeshBasicMaterial({ color: 0xdc2626 })));
-            wing(1.18, 1.8, 0.1);
-            break;
-        case 'titan':
-            box(1.7, 0.04, 0.7, 0, 0.3, -2.2, accent, 0.35);
-            for (const lx of [-0.52, -0.18, 0.18, 0.52]) cyl(0.085, 0.12, lx, 1.52, -0.35, lamp, Math.PI / 2);
-            box(1.3, 0.06, 0.08, 0, 1.44, -0.35, carbon);
-            for (const side of [-1, 1]) {
-                box(0.05, 0.34, 1.15, side * 0.98, 0.98, 1.62, carbon);
-                box(0.34, 0.4, 0.03, side * 1.05, 0.32, 1.95, carbon);
-            }
-            box(1.95, 0.34, 0.05, 0, 0.98, 2.2, carbon);
-            break;
-        case 'phantom':
-            box(0.44, 0.13, 0.6, 0, 1.42, -0.05, carbon);
-            box(0.36, 0.09, 0.04, 0, 1.42, -0.36, accent);
-            wing(1.5);
-            for (const lx of [-0.66, -0.22, 0.22, 0.66]) cyl(0.095, 0.08, lx, 0.72, -2.32, lamp, Math.PI / 2);
-            for (const side of [-1, 1]) box(0.36, 0.42, 0.03, side * 1.05, 0.34, 1.95, accent);
-            break;
-        case 'volt':
-            box(1.85, 0.045, 0.03, 0, 0.68, -2.36, glow);
-            box(1.85, 0.045, 0.03, 0, 0.78, 2.38, trackMat(new THREE.MeshBasicMaterial({ color: 0xef4444 })));
-            box(0.035, 0.22, 1.5, 0, 1.3, 0.75, accent, -0.06);
-            wing(1.28, 1.7, 0.08, false);
-            break;
-        case 'valkyrie':
-            box(2.05, 0.035, 0.3, 0, 0.14, -2.48, carbon);
-            box(2.05, 0.035, 0.22, 0, 0.26, -2.44, accent, -0.18);
-            box(0.04, 0.2, 0.42, -1.02, 0.2, -2.46, carbon);
-            box(0.04, 0.2, 0.42, 1.02, 0.2, -2.46, carbon);
-            cyl(0.13, 0.34, 0, 1.42, 0.35, carbon, Math.PI / 2.4);
-            wing(1.42, 1.75, 0.3);
-            for (const side of [-1, 1]) box(0.03, 0.3, 0.7, side * 1.02, 0.35, -0.55, accent, 0, -side * 0.25);
-            break;
-        case 'kurogane':
-            for (const side of [-1, 1]) {
-                box(0.16, 0.3, 1.05, side * 1.16, 0.72, 1.35, carbon);
-                box(0.14, 0.26, 0.95, side * 1.14, 0.68, -1.35, carbon);
-            }
-            wing(1.52, 1.85, 0.16);
-            box(0.4, 0.09, 0.5, 0.32, 0.94, -1.25, carbon);
-            cyl(0.08, 0.22, -0.62, 0.34, 2.42, accent, Math.PI / 2);
-            break;
-        case 'blockster':
-            box(1.5, 0.05, 1.7, 0, 1.52, 0.25, carbon);
-            for (const rz of [-0.5, 0, 0.5, 1.0]) box(1.5, 0.04, 0.07, 0, 1.56, rz - 0.25, accent);
-            cyl(0.04, 1.6, 0, 0.55, -2.46, carbon, 0, Math.PI / 2);
-            cyl(0.04, 1.6, 0, 0.78, -2.46, carbon, 0, Math.PI / 2);
-            for (const side of [-1, 1]) {
-                box(0.22, 0.05, 1.7, side * 1.2, 0.34, 0.1, carbon);
-                box(0.18, 0.42, 1.15, side * 1.14, 0.66, -1.35, carbon);
-                box(0.18, 0.42, 1.15, side * 1.14, 0.66, 1.35, carbon);
-            }
-            cyl(0.36, 0.24, 0, 0.85, 2.44, carbon, Math.PI / 2);
-            cyl(0.18, 0.26, 0, 0.85, 2.44, accent, Math.PI / 2);
-            break;
-        case 'nebula':
-            for (const side of [-1, 1]) {
-                box(0.02, 0.035, 2.6, side * 1.16, 0.58, 0.1, glow);
-                box(0.82, 0.04, 0.3, side * 0.52, 1.34, 2.14, carbon, 0.12, 0, -side * 0.1);
-                box(0.85, 0.04, 0.03, side * 0.48, 0.66, -2.34, glow, 0, side * 0.5);
-            }
-            box(0.03, 0.15, 1.6, 0, 1.26, 0.7, accent, -0.05);
-            break;
-        default:
-            wing(1.3, 1.8, 0.12);
-    }
-    return kit;
-}
 
 export function buildCarRig(options: {
   carModel: CarModelId;
@@ -2656,11 +2539,57 @@ export function buildCarRig(options: {
         }
         visualWheelRadius = template.wheelRadius * fitScale;
         bodyGroup.add(carGroup);
-        bodyGroup.add(buildModelKit(carModel, spec.accentHex, trackGeo, trackMat));
         onModelLoaded?.();
     };
-    // Wheeled cars use sculpted pro automotive meshes. The sleigh is built in code.
-    if (usePorscheCar) {
+    const attachDetailedBody = (gltf: GLTF) => {
+        if (disposed)
+            return;
+        const cloned = gltf.scene.clone(true);
+        const box = new THREE.Box3().setFromObject(cloned);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+        const fitScale = spec.length / Math.max(0.01, size.z);
+        const wrapper = new THREE.Group();
+        wrapper.rotation.y = Math.PI; // model nose +Z, game drives -Z
+        wrapper.scale.setScalar(fitScale);
+        cloned.position.set(-center.x, -box.min.y, -center.z);
+        cloned.traverse((obj: THREE.Object3D) => {
+            if ((obj as THREE.Mesh).isMesh) {
+                const mesh = obj as THREE.Mesh;
+                const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                const clonedMats = mats.map((m: THREE.Material) => {
+                    const c = m.clone() as THREE.MeshStandardMaterial;
+                    if (c.isMeshStandardMaterial) {
+                        c.envMapIntensity = 1.35;
+                        c.roughness = Math.min(c.roughness ?? 0.5, 0.55);
+                    }
+                    trackMat(c);
+                    return c;
+                });
+                mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+                mesh.castShadow = false;
+                mesh.receiveShadow = false;
+            }
+        });
+        wrapper.add(cloned);
+        bodyGroup.add(wrapper);
+        onModelLoaded?.();
+    };
+    const detailedUrl = useRealisticCar ? DETAILED_CAR_URLS[carModel] : undefined;
+    if (detailedUrl) {
+        void loadPublicGltf(detailedUrl)
+            .then((gltf) => attachDetailedBody(gltf))
+            .catch(() => {
+                // CDN unreachable: fall back to the Porsche body.
+                void getPorscheTemplate().then((template) => {
+                    if (template)
+                        attachPorscheBody(template);
+                });
+            });
+    }
+    else if (usePorscheCar) {
         void getPorscheTemplate().then((template) => {
             if (template)
                 attachPorscheBody(template);
