@@ -2560,23 +2560,42 @@ export function buildCarRig(options: {
                 const mesh = obj as THREE.Mesh;
                 const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
                 const clonedMats = mats.map((m: THREE.Material) => {
-                    const c = m.clone() as THREE.MeshStandardMaterial;
-                    if (c.isMeshStandardMaterial) {
-                        // These models ship metallicFactor=1 with an ORM map; fully
-                        // metallic paint takes its colour from the environment and
-                        // looks discoloured under the game's coloured lights.
-                        // Treat the texture as paint instead.
-                        c.metalness = 0.12;
-                        c.roughness = 0.42;
-                        c.metalnessMap = null;
-                        c.roughnessMap = null;
-                        if (c.normalScale)
-                            c.normalScale.setScalar(0.55);
-                        c.envMapIntensity = 0.85;
-                        c.color.setHex(0xffffff);
-                        if (c.map)
-                            c.map.colorSpace = THREE.SRGBColorSpace;
+                    const src = m as THREE.MeshStandardMaterial;
+                    const map = src.map ?? null;
+                    if (map) {
+                        map.anisotropy = 8;
                     }
+                    // The diffuse texture already has lighting baked in and is
+                    // vivid as authored; the milkiness came from rendering: this
+                    // game's bright studio rig (RectArea softbox + RoomEnvironment
+                    // + ACES) lays a broad white specular veil over a standard
+                    // material. Same lesson as applyPorscheLivery: diffuse-only
+                    // Lambert keeps the texture colour saturated and clear.
+                    // Normal/ORM maps are dropped (near-flat JPEG noise).
+                    const c = new THREE.MeshLambertMaterial({
+                        map,
+                        color: 0xffffff,
+                        emissive: 0xffffff,
+                        emissiveMap: map,
+                        emissiveIntensity: 0.12,
+                        envMapIntensity: 0.2,
+                    });
+                    // Deepen + saturate before lighting to counter ACES
+                    // desaturation; near-black glass/tyres stay near-black.
+                    c.customProgramCacheKey = () => 'apex-detailed-car-v2';
+                    c.onBeforeCompile = (shader) => {
+                        shader.fragmentShader = shader.fragmentShader.replace(
+                            '#include <color_fragment>',
+                            '#include <color_fragment>\n' +
+                            '{\n' +
+                            '  vec3 dc = diffuseColor.rgb;\n' +
+                            '  float luma = dot(dc, vec3(0.2126, 0.7152, 0.0722));\n' +
+                            '  dc = mix(vec3(luma), dc, 1.5);\n' +
+                            '  dc = pow(max(dc, vec3(0.0)), vec3(1.22));\n' +
+                            '  diffuseColor.rgb = dc * 0.92;\n' +
+                            '}',
+                        );
+                    };
                     trackMat(c);
                     return c;
                 });
