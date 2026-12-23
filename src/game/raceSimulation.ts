@@ -2516,15 +2516,20 @@ export class RaceSimulationEngine {
           this.effects.spawnSkid(_v2, r.quat);
 
           const tier = (r.driftCharge >= 1 ? 3 : r.driftCharge >= 0.7 ? 2 : r.driftCharge >= 0.35 ? 1 : 0) as 0 | 1 | 2 | 3;
-          const sparkColor = tier >= 3 ? 0xd946ef : tier === 2 ? 0xff9f1c : 0x00f0ff;
-          const intensity = THREE.MathUtils.clamp(r.speed / 55, 0.3, 1);
+          const intensity = THREE.MathUtils.clamp(r.speed / 55, 0.35, 1);
           _v3.copy(_forward).multiplyScalar(-r.speed);
-          this.effects.spawnDriftSmoke(_v1, _v3, tier, intensity);
-          this.effects.spawnDriftSmoke(_v2, _v3, tier, intensity);
-          if (tier >= 1) {
-            this.effects.spawnBurst(_v1, tier, sparkColor, 5.5, 0.32, 0.7);
-            this.effects.spawnBurst(_v2, tier, sparkColor, 5.5, 0.32, 0.7);
+          // Dense comic smoke: two puffs per rear wheel per tick for the
+          // player, one for bots, so the cloud billows like the reference.
+          const puffs = r.isPlayer ? 2 : 1;
+          for (let k = 0; k < puffs; k++) {
+            this.effects.spawnDriftSmoke(_v1, _v3, tier, intensity);
+            this.effects.spawnDriftSmoke(_v2, _v3, tier, intensity);
           }
+          // Big orange spark explosions at both rear tires, always.
+          this.effects.spawnBurst(_v1, 3 + tier * 2, 0xff8a00, 8.5, 0.38, 0.85);
+          this.effects.spawnBurst(_v2, 3 + tier * 2, 0xffb000, 8.5, 0.38, 0.85);
+          this.effects.spawnBurst(_v1, 2, 0xfff3b0, 6, 0.26, 0.6);
+          this.effects.spawnBurst(_v2, 2, 0xfff3b0, 6, 0.26, 0.6);
         }
       }
 

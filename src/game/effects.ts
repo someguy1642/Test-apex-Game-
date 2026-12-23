@@ -119,12 +119,12 @@ export class RaceEffectsManager {
   private skidPool: SkidItem[] = [];
   private skidGeo: THREE.PlaneGeometry;
   private skidMat: THREE.MeshBasicMaterial;
-  private maxSkids = 260;
+  private maxSkids = 420;
   private skidCursor = 0;
 
   private smokePool: SmokeItem[] = [];
   private smokeTex: THREE.Texture;
-  private maxSmoke = 180;
+  private maxSmoke = 340;
   private smokeCursor = 0;
 
   private empRings: EmpRingItem[] = [];
@@ -309,7 +309,7 @@ export class RaceEffectsManager {
     }
 
     // 2. Pooled Tire Skid Marks
-    this.skidGeo = new THREE.PlaneGeometry(0.42, 1.35);
+    this.skidGeo = new THREE.PlaneGeometry(0.46, 1.9);
     this.skidMat = new THREE.MeshBasicMaterial({
       color: 0x090b10,
       transparent: true,
@@ -332,12 +332,22 @@ export class RaceEffectsManager {
     smokeCanvas.width = 128;
     smokeCanvas.height = 128;
     const sctx = smokeCanvas.getContext('2d')!;
-    const grad = sctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-    grad.addColorStop(0, 'rgba(255,255,255,0.85)');
-    grad.addColorStop(0.45, 'rgba(255,255,255,0.42)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    sctx.fillStyle = grad;
-    sctx.fillRect(0, 0, 128, 128);
+    // Comic cloud: overlapping lobes with a bright core and blue-grey belly,
+    // like the reference art, instead of a soft radial fog blob.
+    const lobes: Array<[number, number, number]> = [
+      [64, 62, 40], [38, 70, 27], [90, 70, 28], [50, 46, 26], [80, 44, 24], [64, 84, 30], [30, 86, 18], [98, 86, 18],
+    ];
+    for (const [lx, ly, lr] of lobes) {
+      const g = sctx.createRadialGradient(lx, ly - lr * 0.35, 2, lx, ly, lr);
+      g.addColorStop(0, 'rgba(255,255,255,0.95)');
+      g.addColorStop(0.62, 'rgba(240,246,252,0.82)');
+      g.addColorStop(0.88, 'rgba(185,199,212,0.45)');
+      g.addColorStop(1, 'rgba(185,199,212,0)');
+      sctx.fillStyle = g;
+      sctx.beginPath();
+      sctx.arc(lx, ly, lr, 0, Math.PI * 2);
+      sctx.fill();
+    }
     this.smokeTex = new THREE.CanvasTexture(smokeCanvas);
     for (let i = 0; i < this.maxSmoke; i++) {
       const mat = new THREE.SpriteMaterial({
@@ -600,9 +610,9 @@ export class RaceEffectsManager {
     item.mesh.rotateX(-Math.PI / 2);
     item.mesh.position.y += 0.04;
     item.mesh.visible = true;
-    item.life = 6;
-    item.maxLife = 6;
-    (item.mesh.material as THREE.MeshBasicMaterial).opacity = 0.62;
+    item.life = 9;
+    item.maxLife = 9;
+    (item.mesh.material as THREE.MeshBasicMaterial).opacity = 0.82;
   }
 
   /** Billowing tire smoke; tier tints the plume (cyan -> orange -> magenta). */
@@ -615,14 +625,14 @@ export class RaceEffectsManager {
     item.vel.x += (Math.random() - 0.5) * 2.4;
     item.vel.y += 1.1 + Math.random() * 1.3;
     item.vel.z += (Math.random() - 0.5) * 2.4;
-    item.life = item.maxLife = 0.75 + Math.random() * 0.65;
-    item.growth = 2.6 + intensity * 2.2;
+    item.life = item.maxLife = 1.35 + Math.random() * 0.85;
+    item.growth = 3.6 + intensity * 2.6;
     item.spin = (Math.random() - 0.5) * 2.6;
     const mat = item.sprite.material as THREE.SpriteMaterial;
-    mat.color.setHex(tier >= 3 ? 0xf0abfc : tier === 2 ? 0xfed7aa : tier === 1 ? 0xbae6fd : 0xd7dde6);
+    mat.color.setHex(tier >= 3 && Math.random() < 0.22 ? 0xf5d0fe : tier === 2 && Math.random() < 0.18 ? 0xffedd5 : 0xffffff);
     mat.rotation = Math.random() * Math.PI * 2;
-    mat.opacity = 0.34 + intensity * 0.2;
-    const start = 0.85 + intensity * 0.55;
+    mat.opacity = 0.62 + intensity * 0.22;
+    const start = 1.25 + intensity * 0.8;
     item.sprite.scale.set(start, start, 1);
     item.sprite.visible = true;
   }
@@ -866,7 +876,7 @@ export class RaceEffectsManager {
         skid.mesh.visible = false;
       } else {
         const fade = Math.min(1, skid.life / (skid.maxLife * 0.45));
-        (skid.mesh.material as THREE.MeshBasicMaterial).opacity = 0.62 * fade;
+        (skid.mesh.material as THREE.MeshBasicMaterial).opacity = 0.82 * fade;
       }
     }
 
@@ -885,7 +895,7 @@ export class RaceEffectsManager {
       smoke.sprite.scale.set(size, size, 1);
       const mat = smoke.sprite.material as THREE.SpriteMaterial;
       mat.rotation += smoke.spin * dt;
-      mat.opacity = (1 - t) * (1 - t) * 0.5;
+      mat.opacity = (t < 0.08 ? t / 0.08 : t < 0.55 ? 1 : 1 - (t - 0.55) / 0.45) * 0.78;
     }
 
     for (let i = this.empRings.length - 1; i >= 0; i--) {
