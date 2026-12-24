@@ -415,19 +415,19 @@ const DETAILED_CAR_URLS: Partial<Record<CarModelId, string>> = {
 /** Per-car colour grade + fit, measured from each model's diffuse texture. */
 interface DetailedGrade { sat:number; gamma:number; mult:number; emissive:number; env:number; glass:number; scaleX:number; scaleY:number; offsetY?:number; offsetZ?:number; extra?:string; neon?:boolean }
 const DETAILED_GRADES: Partial<Record<CarModelId, DetailedGrade>> = {
-    viper:       { sat:1.30, gamma:1.34, mult:0.89, emissive:0.05, env:0.15, glass:1.0, scaleX:0.88, scaleY:1.0 },
-    interceptor: { sat:2.10, gamma:1.18, mult:1.00, emissive:0.07, env:0.15, glass:0.7, scaleX:1.16, scaleY:0.99, offsetY:0.03, offsetZ:-0.08 },
-    titan:       { sat:1.30, gamma:1.10, mult:0.88, emissive:0.05, env:0.12, glass:0.15, scaleX:1.08, scaleY:0.82,
+    viper:       { sat:1.85, gamma:1.56, mult:0.79, emissive:0.02, env:0.05, glass:1.0, scaleX:0.88, scaleY:1.0 },
+    interceptor: { sat:2.65, gamma:1.40, mult:0.90, emissive:0.02, env:0.05, glass:0.7, scaleX:1.16, scaleY:0.99, offsetY:0.03, offsetZ:-0.08 },
+    titan:       { sat:1.85, gamma:1.32, mult:0.78, emissive:0.02, env:0.05, glass:0.15, scaleX:1.08, scaleY:0.82,
                    extra:'dc *= 1.0 - 0.25 * smoothstep(0.35, 0.75, luma0);' },
-    phantom:     { sat:1.18, gamma:1.10, mult:0.96, emissive:0.08, env:0.15, glass:0.1, scaleX:0.90, scaleY:0.88,
+    phantom:     { sat:1.73, gamma:1.32, mult:0.86, emissive:0.03, env:0.05, glass:0.1, scaleX:0.90, scaleY:0.88,
                    extra:'dc *= vec3(0.96, 1.0, 1.01);' },
-    volt:        { sat:1.15, gamma:1.05, mult:1.08, emissive:0.16, env:0.25, glass:0.2, scaleX:1.0, scaleY:1.0 },
-    valkyrie:    { sat:1.45, gamma:1.12, mult:1.00, emissive:0.16, env:0.15, glass:0.6, scaleX:1.18, scaleY:0.98 },
-    kurogane:    { sat:1.45, gamma:1.12, mult:0.98, emissive:0.09, env:0.15, glass:0.8, scaleX:1.11, scaleY:1.035,
+    volt:        { sat:1.70, gamma:1.27, mult:0.98, emissive:0.06, env:0.05, glass:0.2, scaleX:1.0, scaleY:1.0 },
+    valkyrie:    { sat:2.00, gamma:1.34, mult:0.90, emissive:0.06, env:0.05, glass:0.6, scaleX:1.18, scaleY:0.98 },
+    kurogane:    { sat:2.00, gamma:1.34, mult:0.88, emissive:0.03, env:0.05, glass:0.8, scaleX:1.11, scaleY:1.035,
                    extra:'float cool = smoothstep(0.0, 0.08, dc.b - max(dc.r, dc.g)); dc *= mix(vec3(1.0), vec3(1.22, 0.90, 1.04), cool);' },
-    blockster:   { sat:1.12, gamma:1.08, mult:0.98, emissive:0.06, env:0.15, glass:0.15, scaleX:1.0, scaleY:1.0,
+    blockster:   { sat:1.67, gamma:1.30, mult:0.88, emissive:0.02, env:0.05, glass:0.15, scaleX:1.0, scaleY:1.0,
                    extra:'if (dc.r > dc.g && dc.g > dc.b) { dc = mix(vec3(luma0), dc, 0.85); }' },
-    nebula:      { sat:1.30, gamma:1.10, mult:1.00, emissive:1.0, env:0.08, glass:0.5, scaleX:1.0, scaleY:1.0, neon:true },
+    nebula:      { sat:1.85, gamma:1.32, mult:0.90, emissive:1.00, env:0.05, glass:0.5, scaleX:1.0, scaleY:1.0, neon:true },
 };
 /** Measured wheel geometry in game coordinates (front -Z, ground y=0). */
 const DETAILED_WHEELS: Partial<Record<CarModelId, { front:{z:number;r:number;width:number}; rear:{z:number;r:number;width:number}; outerX:number }>> = {
@@ -2606,7 +2606,7 @@ export function buildCarRig(options: {
                 envMapIntensity: grade.env,
             });
             const f = (n: number) => n.toFixed(3);
-            c.customProgramCacheKey = () => `apex-detailed-v3-${carModel}`;
+            c.customProgramCacheKey = () => `apex-detailed-v4-${carModel}`;
             c.onBeforeCompile = (shader) => {
                 shader.fragmentShader = shader.fragmentShader
                     .replace('#include <common>', [
@@ -2646,7 +2646,7 @@ export function buildCarRig(options: {
                            '#endif'].join('\n')
                         : ['#include <emissivemap_fragment>',
                            '#ifdef USE_EMISSIVEMAP',
-                           '  totalEmissiveRadiance = apexGradeDetailed(totalEmissiveRadiance / max(emissiveIntensity, 0.001)) * emissiveIntensity;',
+                           `  totalEmissiveRadiance = apexGradeDetailed(totalEmissiveRadiance / ${f(Math.max(grade.emissive, 0.001))}) * ${f(grade.emissive)};`,
                            '#endif'].join('\n'));
             };
             trackMat(c);

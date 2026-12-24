@@ -53,7 +53,7 @@ export class GarageTurntableEngine {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       this.scene.environment = this.envTexture;
-      this.scene.environmentIntensity = 0.45;
+      this.scene.environmentIntensity = 0.35;
       pmrem.dispose();
     } catch {
       this.envTexture = null;
@@ -79,10 +79,10 @@ export class GarageTurntableEngine {
     this.controls.update();
 
     // 3-point studio lighting + softboxes on GPU (key illuminates front 3/4, cyan rim silhouettes rear)
-    const hemi = new THREE.HemisphereLight(0x9bc5ff, 0x1b1525, 0.4);
+    const hemi = new THREE.HemisphereLight(0x9bc5ff, 0x1b1525, 0.32);
     this.scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.6);
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.4);
     keyLight.position.set(5.5, 8.5, -5.5);
     keyLight.castShadow = !this.isSoftwareGl;
     keyLight.shadow.mapSize.set(1024, 1024);
@@ -101,7 +101,7 @@ export class GarageTurntableEngine {
 
     if (!this.isSoftwareGl) {
       RectAreaLightUniformsLib.init();
-      const softbox = new THREE.RectAreaLight(0xffffff, 1.4, 6, 2.2);
+      const softbox = new THREE.RectAreaLight(0xffffff, 1.05, 6, 2.2);
       softbox.position.set(0, 5.2, -0.8);
       softbox.lookAt(0, 0.5, 0);
       this.scene.add(softbox);
