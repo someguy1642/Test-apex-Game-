@@ -98,8 +98,8 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
 
   // Normalized 0..100 visual gauges across max tuned Valkyrie vs base Viper
   const statBars = [
-    { label: 'Speed', pct: Math.min(100, Math.round(((liveStats.maxSpeed - 46) / 40) * 100)) },
-    { label: 'Accel', pct: Math.min(100, Math.round(((liveStats.accel - 26) / 28) * 100)) },
+    { label: 'Speed', pct: Math.min(100, Math.round(((liveStats.maxSpeed - 34) / 18) * 100)) },
+    { label: 'Accel', pct: Math.min(100, Math.round(((liveStats.accel - 20) / 14) * 100)) },
     { label: 'Grip', pct: Math.min(100, Math.round(((liveStats.turnRate - 1.45) / 1.35) * 100)) },
     { label: 'Armor', pct: Math.min(100, Math.round(((liveStats.shieldDuration - 5.5) / 9) * 100)) },
   ];
@@ -130,15 +130,16 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
               {christmasReleased ? 'Winter holiday garage · Drag to orbit' : '3D performance garage · Drag to orbit'}
             </div>
             <div className="text-[10px] text-[#646b78]">
-              Car model:{' '}
+              Car model: detailed CC0 model via{' '}
               <a
-                href="https://sketchfab.com/3d-models/porsche-911-gt3-78d5c47ab2554c2592b7e499179a0792"
+                href="https://mint.gg/free-3d-models/collection/racing-and-motorsport-vehicles/realistic"
                 target="_blank"
                 rel="noreferrer"
                 className="underline underline-offset-2 hover:text-[#eef0f5]"
               >
-                “Porsche 911 GT3” by ChevroletSS, CC BY 4.0
+                Mint (CC0 1.0)
               </a>
+              {' '}· fallback “Porsche 911 GT3” by ChevroletSS, CC BY 4.0
             </div>
           </div>
         </div>

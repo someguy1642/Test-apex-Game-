@@ -47,12 +47,13 @@ export class GarageTurntableEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0b0f1b);
-    this.scene.fog = new THREE.FogExp2(0x0b0f1b, 0.022);
+    this.scene.fog = new THREE.FogExp2(0x0b0f1b, 0.012);
 
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       this.scene.environment = this.envTexture;
+      this.scene.environmentIntensity = 0.35;
       pmrem.dispose();
     } catch {
       this.envTexture = null;
@@ -78,10 +79,10 @@ export class GarageTurntableEngine {
     this.controls.update();
 
     // 3-point studio lighting + softboxes on GPU (key illuminates front 3/4, cyan rim silhouettes rear)
-    const hemi = new THREE.HemisphereLight(0x9bc5ff, 0x1b1525, 0.65);
+    const hemi = new THREE.HemisphereLight(0x9bc5ff, 0x1b1525, 0.32);
     this.scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.95);
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.4);
     keyLight.position.set(5.5, 8.5, -5.5);
     keyLight.castShadow = !this.isSoftwareGl;
     keyLight.shadow.mapSize.set(1024, 1024);
@@ -94,13 +95,13 @@ export class GarageTurntableEngine {
     keyLight.shadow.bias = -0.0005;
     this.scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x00e5ff, 1.2);
+    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.55);
     rimLight.position.set(-6, 4.5, 5.5);
     this.scene.add(rimLight);
 
     if (!this.isSoftwareGl) {
       RectAreaLightUniformsLib.init();
-      const softbox = new THREE.RectAreaLight(0xffffff, 3.2, 6, 2.2);
+      const softbox = new THREE.RectAreaLight(0xffffff, 1.05, 6, 2.2);
       softbox.position.set(0, 5.2, -0.8);
       softbox.lookAt(0, 0.5, 0);
       this.scene.add(softbox);
