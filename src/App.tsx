@@ -280,6 +280,14 @@ function getInitialRoomFromUrl(): string | null {
   }
 }
 
+function resolveCircuitMapId(
+  socketConnected: boolean,
+  arenaState: ArenaStatePayload | null,
+  selectedMapId: TrackMapId,
+): TrackMapId {
+  return socketConnected && arenaState?.mapId ? arenaState.mapId : selectedMapId;
+}
+
 export default function App() {
   const initialInviteRoomRef = useRef<string | null>(getInitialRoomFromUrl());
   const pendingInviteLobbyRef = useRef<boolean>(Boolean(initialInviteRoomRef.current));
@@ -465,6 +473,8 @@ export default function App() {
 
   const isSpectatorRaceRef = useRef(false);
   const isMultiRaceActiveRef = useRef(false);
+  const pendingRaceFinishedRef = useRef(false);
+  const cloudSaveWarningShownRef = useRef(false);
   const [isTrackWait, setIsTrackWait] = useState(false);
   const isTrackWaitRef = useRef(false);
   isTrackWaitRef.current = isTrackWait;
@@ -494,6 +504,17 @@ export default function App() {
       adminToastTimerRef.current = null;
     }, 5500);
     raceEngineRef.current?.showAdminBanner(text);
+  }, []);
+
+  const flushPendingRaceFinished = useCallback(() => {
+    const s = socketRef.current;
+    if (!pendingRaceFinishedRef.current || !s?.connected) return;
+    const payload = {
+      racerId: racePlayerIdRef.current,
+      roomId: roomStateRef.current?.roomId ?? null,
+    };
+    pendingRaceFinishedRef.current = false;
+    s.emit('race:finished', payload);
   }, []);
 
   useEffect(() => {
@@ -602,9 +623,21 @@ export default function App() {
       if (inFlightCloudSyncRef.current) {
         await inFlightCloudSyncRef.current.catch(() => {});
       }
-      await saveCloudProfile(pending.uid, pending.profile).catch((err) => {
-        console.warn('Cloud profile sync failed (saved locally):', err);
-      });
+      await saveCloudProfile(pending.uid, pending.profile).then(
+        () => {
+          cloudSaveWarningShownRef.current = false;
+        },
+        (err) => {
+          console.warn('Cloud profile sync failed (saved locally):', err);
+          if (!cloudSaveWarningShownRef.current) {
+            cloudSaveWarningShownRef.current = true;
+            showAdminNoticeToast(
+              'Cloud save failed. Progress is kept on this device. Check your connection and try again.',
+              'warning',
+            );
+          }
+        },
+      );
       void syncRacerDirectoryEntry(pending.uid, pending.profile).catch(() => {});
       if (pending.profile.bestLapMs !== null && pending.profile.bestLapMs > 0) {
         await syncLeaderboardEntry(pending.uid, pending.profile)
@@ -626,7 +659,7 @@ export default function App() {
     });
     inFlightCloudSyncRef.current = syncPromise;
     return syncPromise;
-  }, [loadLeaderboard]);
+  }, [loadLeaderboard, showAdminNoticeToast]);
 
   // Debounce rapid cosmetic/garage updates to minimize Firestore write operations (zero runaway write costs)
   const syncProfileToCloud = useCallback(
@@ -699,6 +732,7 @@ export default function App() {
       setReplayHud(INITIAL_REPLAY_HUD);
       isSpectatorRaceRef.current = spectator;
       isMultiRaceActiveRef.current = useSocket;
+      pendingRaceFinishedRef.current = false;
       setRacePlayerId(localId);
       racePlayerIdRef.current = localId;
       setScreen('playing');
@@ -749,6 +783,7 @@ export default function App() {
 
     isSpectatorRaceRef.current = false;
     isMultiRaceActiveRef.current = false;
+    pendingRaceFinishedRef.current = false;
     isTrackWaitRef.current = true;
     setIsTrackWait(true);
     pendingRaceStartRef.current = null;
@@ -816,6 +851,13 @@ export default function App() {
         if (streakSync.changed) {
           void saveCloudProfile(user.uid, hydrated).catch((err) => {
             console.warn('Cloud streak sync failed (saved locally):', err);
+            if (!cloudSaveWarningShownRef.current) {
+              cloudSaveWarningShownRef.current = true;
+              showAdminNoticeToast(
+                'Cloud save failed. Progress is kept on this device. Check your connection and try again.',
+                'warning',
+              );
+            }
           });
         }
         void syncRacerDirectoryEntry(user.uid, hydrated).catch(() => {});
@@ -1201,6 +1243,7 @@ export default function App() {
         if (isTrackWaitRef.current) {
           s.emit('wait:enter');
         }
+        flushPendingRaceFinished();
         if (isKingAdmin(p.playerName, u?.email, u?.emailVerified === true)) {
           s.emit('admin:request_players');
         }
@@ -1552,13 +1595,14 @@ export default function App() {
 
   // Continuously keep global server presence directory synced with screen, auth user, and profile
   useEffect(() => {
-    if (!socketConnected || !socketRef.current?.connected) return;
+    const s = socketRef.current;
+    if (!socketConnected || !s?.connected) return;
     const currentScreen: OnlineScreenState = accountLocked
       ? 'auth'
       : isTrackWait && (screen === 'playing' || screen === 'paused')
         ? 'track_wait'
         : screen;
-    const socket = socketRef.current;
+    const socket = s;
     let cancelled = false;
     const emitPresence = async () => {
       const idToken = authUser ? await authUser.getIdToken().catch(() => null) : null;
@@ -1623,8 +1667,10 @@ export default function App() {
           setLastReplay(raceEngineRef.current?.getLastReplay() ?? null);
           setScreen('podium');
 
-          if (isMultiRaceActiveRef.current && socketRef.current?.connected) {
-            socketRef.current.emit('race:finished');
+          if (isMultiRaceActiveRef.current) {
+            // Queue the finish report and send it now or as soon as the socket reconnects.
+            pendingRaceFinishedRef.current = true;
+            flushPendingRaceFinished();
           }
 
           if (isSpectatorRaceRef.current) {
@@ -1913,6 +1959,7 @@ export default function App() {
             'Only 1 race can run at a time. Wait for it to finish, then join during the 45s window!',
             'warning',
           );
+          raceEngineRef.current?.clearInputs();
           setShowLobby(true);
           return;
         }
@@ -1923,6 +1970,19 @@ export default function App() {
           if (!alreadyInQueue) {
             handleJoinNextRace();
           }
+          raceEngineRef.current?.clearInputs();
+          setShowLobby(true);
+          return;
+        }
+        const room = roomStateRef.current;
+        const localSocketId = socketRef.current.id;
+        const localIsAdmin = isKingAdmin(p.playerName, authUserRef.current?.email);
+        if (room && room.players.length > 1 && room.hostId !== localSocketId && !localIsAdmin) {
+          showAdminNoticeToast(
+            'Only the room host can start the race. Wait for the host, or open Multiplayer to vote.',
+            'warning',
+          );
+          raceEngineRef.current?.clearInputs();
           setShowLobby(true);
           return;
         }
@@ -2145,14 +2205,22 @@ export default function App() {
         e.preventDefault();
         setChatOpen(false);
         setTrackMapOpen(false);
-        setTrollOpen((prev) => !prev);
+        setTrollOpen((prev) => {
+          const next = !prev;
+          if (next) raceEngineRef.current?.clearInputs();
+          return next;
+        });
         return;
       }
 
       if (e.code === 'KeyM' && !e.repeat && screenRef.current === 'playing') {
         e.preventDefault();
         setTrollOpen(false);
-        setTrackMapOpen((prev) => !prev);
+        setTrackMapOpen((prev) => {
+          const next = !prev;
+          if (next) raceEngineRef.current?.clearInputs();
+          return next;
+        });
         return;
       }
 
@@ -2290,8 +2358,26 @@ export default function App() {
   const handleAdminBoost = useCallback(() => {
     raceEngineRef.current?.grantAdminBoost();
   }, []);
-  const handleOpenAdminPanel = useCallback(() => setAdminOpen(true), []);
+  const handleOpenAdminPanel = useCallback(() => {
+    raceEngineRef.current?.clearInputs();
+    setChatOpen(false);
+    setTrollOpen(false);
+    setTrackMapOpen(false);
+    setAdminOpen(true);
+  }, []);
   const handleStartMultiplayerRace = useCallback(() => {
+    const room = roomStateRef.current;
+    const localSocketId = socketRef.current?.id;
+    const localIsAdmin = isKingAdmin(profileRef.current.playerName, authUserRef.current?.email);
+    if (room && room.players.length > 1 && room.hostId !== localSocketId && !localIsAdmin) {
+      showAdminNoticeToast(
+        'Only the room host can start the race. Wait for the host to launch it.',
+        'warning',
+      );
+      raceEngineRef.current?.clearInputs();
+      setShowLobby(true);
+      return;
+    }
     if ((arenaStateRef.current?.totalMapVotes ?? 0) === 0) {
       showAdminNoticeToast('Vote for a map first before launching the race!', 'warning');
       return;
@@ -2299,7 +2385,10 @@ export default function App() {
     socketRef.current?.emit('race:start', { mapId: selectedMapIdRef.current });
   }, [showAdminNoticeToast]);
   const handleOpenLobbyFromTrack = useCallback(() => {
+    raceEngineRef.current?.clearInputs();
     setChatOpen(false);
+    setTrollOpen(false);
+    setTrackMapOpen(false);
     setUnreadChatCount(0);
     socketRef.current?.emit('presence:request_directory');
     setShowLobby(true);
@@ -2314,6 +2403,7 @@ export default function App() {
     setScreen('paused');
   }, []);
   const handleOpenChristmasWheel = useCallback(() => {
+    raceEngineRef.current?.clearInputs();
     setChatOpen(false);
     setShowChristmasWheel(true);
   }, []);
@@ -2347,6 +2437,8 @@ export default function App() {
     setTrackMapOpen((prev) => {
       const next = !prev;
       if (next) {
+        raceEngineRef.current?.clearInputs();
+        setChatOpen(false);
         setTrollOpen(false);
       }
       return next;
@@ -2439,7 +2531,10 @@ export default function App() {
         }
         if (cmd === '/troll') {
           setChatOpen(false);
-          if (screenRef.current === 'playing') setTrollOpen(true);
+          if (screenRef.current === 'playing') {
+            raceEngineRef.current?.clearInputs();
+            setTrollOpen(true);
+          }
           return;
         }
         if (isKingAdmin(profileRef.current.playerName, authUserRef.current?.email, authUserRef.current?.emailVerified === true)) {
@@ -3395,7 +3490,7 @@ export default function App() {
                 {profile.bestLapMs !== null ? ` · ${(profile.bestLapMs / 1000).toFixed(2)}s` : ''}
               </span>
               <span className="hidden md:inline text-[#646b78]" aria-hidden="true">·</span>
-              <span className="hidden md:inline text-[#a1a7b3]">{getTrackMapConfig(selectedMapId).name}</span>
+              <span className="hidden md:inline text-[#a1a7b3]">{getTrackMapConfig(resolveCircuitMapId(socketConnected, arenaState, selectedMapId)).name}</span>
               {authUser ? (
                 <button
                   type="button"
@@ -3425,7 +3520,7 @@ export default function App() {
               {isAdmin && (
                 <button
                   type="button"
-                  onClick={() => setAdminOpen(true)}
+                  onClick={handleOpenAdminPanel}
                   className="h-9 px-3 rounded-md bg-[#0b0d14]/88 border border-amber-400/35 hover:bg-[#191d28] text-amber-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
                   title="Admin panel"
                 >
@@ -3724,6 +3819,13 @@ export default function App() {
                   const inQueue = Boolean(
                     localSocketId && arenaState?.nextRaceRoster.some((r) => r.socketId === localSocketId),
                   );
+                  const waitingForHost = Boolean(
+                    socketConnected &&
+                      roomState &&
+                      roomState.players.length > 1 &&
+                      roomState.hostId !== localSocketId &&
+                      !isAdmin,
+                  );
                   return (
                     <button
                       onClick={() => startSoloOrLobbyRace(false)}
@@ -3736,7 +3838,9 @@ export default function App() {
                               : 'bg-emerald-500 hover:bg-emerald-400 text-[#07080d]'
                             : needsMapVote
                               ? 'bg-[#0b0d14]/90 border border-amber-400/50 text-amber-200 hover:bg-[#191d28]'
-                              : 'bg-[#ff3b1f] hover:bg-[#ff5138] text-[#eef0f5]'
+                              : waitingForHost
+                                ? 'bg-[#0b0d14]/90 border border-amber-400/40 text-amber-200 hover:bg-[#191d28]'
+                                : 'bg-[#ff3b1f] hover:bg-[#ff5138] text-[#eef0f5]'
                       }`}
                     >
                       {racingLock ? (
@@ -3753,6 +3857,11 @@ export default function App() {
                         <>
                           <MapPin className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
                           Vote map to race
+                        </>
+                      ) : waitingForHost ? (
+                        <>
+                          <Users className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
+                          Waiting for host
                         </>
                       ) : (
                         <>
@@ -3783,7 +3892,10 @@ export default function App() {
 
                 <button
                   onClick={() => {
+                    raceEngineRef.current?.clearInputs();
                     setChatOpen(false);
+                    setTrollOpen(false);
+                    setTrackMapOpen(false);
                     setUnreadChatCount(0);
                     socketRef.current?.emit('presence:request_directory');
                     setShowLobby(true);
@@ -3948,7 +4060,7 @@ export default function App() {
           isAdmin={isAdmin}
           userEmail={authUser?.email ?? null}
           userEmailVerified={authUser?.emailVerified === true}
-          onOpenAdmin={() => setAdminOpen(true)}
+          onOpenAdmin={handleOpenAdminPanel}
           onOpenAdvent={() => setShowAdventCalendar(true)}
           onSelectPaint={handleSelectPaint}
           onSelectLivery={handleSelectLivery}

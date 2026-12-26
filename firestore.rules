@@ -336,6 +336,21 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isLeaderboardProfileBound(data, userId) {
+      let profile = get(/databases/$(database)/documents/users/$(userId)).data;
+      return profile.playerName == data.playerName &&
+        profile.carModel == data.carModel &&
+        profile.paintColor == data.paintColor &&
+        data.wins <= profile.wins &&
+        data.racesPlayed <= profile.racesPlayed &&
+        (!('cupsWon' in data) || (
+          !('cupsWon' in profile) ? data.cupsWon == 0 : data.cupsWon <= profile.cupsWon
+        )) &&
+        ('bestLapMs' in profile) &&
+        profile.bestLapMs is number &&
+        data.bestLapMs >= profile.bestLapMs;
+    }
+
     function isValidSleighEvent(data) {
       return data is map &&
         data.keys().hasAll(['totalCopies', 'claimedCount', 'updatedAt']) &&
@@ -512,7 +527,8 @@ service cloud.firestore {
         isValidLeaderboardEntry(incoming(), userId) &&
         incoming().uid == request.auth.uid &&
         incoming().updatedAt == request.time &&
-        exists(/databases/$(database)/documents/users/$(userId));
+        exists(/databases/$(database)/documents/users/$(userId)) &&
+        isLeaderboardProfileBound(incoming(), userId);
 
       allow update: if isSignedIn() &&
         isValidId(userId) &&
@@ -525,6 +541,8 @@ service cloud.firestore {
             : incoming().uid == existing().uid
         ) &&
         incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(userId)) &&
+        isLeaderboardProfileBound(incoming(), userId) &&
         (
           isAdmin() ||
           (
